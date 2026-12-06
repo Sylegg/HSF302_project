@@ -1,0 +1,89 @@
+@startuml
+' DRAFT — FOR TEAM REVIEW
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam defaultFontName "DejaVu Sans"
+skinparam linetype polyline
+title Tournament và lịch trận
+package "Tài khoản và xác minh" as G1 #EDF4FF {
+  class "account" as L01 {
+    PK account_id
+    FK staff_branch_id
+  }
+}
+
+package "Chi nhánh, sân và giá" as G2 #E9F8F2 {
+  class "branch" as L03 {
+    PK branch_id
+  }
+  class "court_allocation" as L09 {
+    PK allocation_id
+    FK court_id
+    FK booking_id
+    FK maintenance_id
+    FK match_tournament_id, match_no
+  }
+}
+
+package "Giải đấu" as G7 #F0F6E4 {
+  class "tournament" as L30 {
+    PK tournament_id
+    FK branch_id
+    FK created_by_account_id
+  }
+  class "team" as L31 {
+    PK tournament_id, team_no
+    FK tournament_id
+    FK submitted_by_account_id
+  }
+  class "team_member" as L32 {
+    PK tournament_id, customer_account_id
+    FK tournament_id, team_no
+    FK customer_account_id
+  }
+  class "match" as L33 {
+    PK tournament_id, match_no
+    FK tournament_id
+  }
+  class "match_team" as L34 {
+    PK tournament_id, match_no, team_slot
+    FK tournament_id, match_no
+    FK tournament_id, team_no
+  }
+  class "match_result_revision" as L35 {
+    PK tournament_id, match_no, revision_no
+    FK tournament_id, match_no
+    FK tournament_id, winner_team_no
+    FK recorded_by_account_id
+  }
+  class "match_progression" as L36 {
+    PK tournament_id, target_match_no, target_slot
+    FK tournament_id, target_match_no
+    FK tournament_id, source_match_no
+    FK tournament_id, bye_team_no
+  }
+}
+
+L09 "0..*" -- "0..1" L33 : L-09-F4 · match_tournament_id, match_no
+L30 "0..*" -- "1" L03 : L-30-F1 · branch_id
+L30 "0..*" -- "1" L01 : L-30-F2 · created_by_account_id
+L31 "0..*" -- "1" L30 : L-31-F1 · tournament_id
+L31 "0..*" -- "1" L01 : L-31-F2 · submitted_by_account_id
+L32 "0..*" -- "1" L31 : L-32-F1 · tournament_id, team_no
+L32 "0..*" -- "1" L01 : L-32-F2 · customer_account_id
+L33 "0..*" -- "1" L30 : L-33-F1 · tournament_id
+L34 "0..*" -- "1" L33 : L-34-F1 · tournament_id, match_no
+L34 "0..*" -- "1" L31 : L-34-F2 · tournament_id, team_no
+L35 "0..*" -- "1" L33 : L-35-F1 · tournament_id, match_no
+L35 "0..*" -- "1" L31 : L-35-F2 · tournament_id, winner_team_no
+L35 "0..*" -- "1" L01 : L-35-F3 · recorded_by_account_id
+L36 "0..*" -- "1" L33 : L-36-F1 · tournament_id, target_match_no
+L36 "0..*" -- "0..1" L33 : L-36-F2 · tournament_id, source_match_no
+L36 "0..*" -- "0..1" L31 : L-36-F3 · tournament_id, bye_team_no
+
+legend bottom
+  PK/FK logic; lực lượng theo trạng thái xem RELATIONSHIPS.md.
+  Không biểu diễn cấu trúc vật lý.
+endlegend
+@enduml
