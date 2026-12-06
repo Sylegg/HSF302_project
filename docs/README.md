@@ -1,6 +1,6 @@
 # Tài liệu Pickleball Court Management System
 
-- **Phiên bản** 0.1
+- **Phiên bản** 0.3
 - **Trạng thái** DRAFT — FOR TEAM REVIEW
 - **Mục đích** Hướng dẫn đọc và review bộ yêu cầu Mission 01.
 
@@ -23,14 +23,17 @@ Nguồn lịch sử dùng khi đối chiếu là bản Word `01_System_Requireme
 9. [Tiêu chí chấp nhận](requirements/09_ACCEPTANCE_CRITERIA.md)
 10. [Ma trận truy vết](requirements/10_REQUIREMENTS_TRACEABILITY.md)
 11. [Nhật ký quyết định](requirements/11_DECISION_LOG.md)
+12. [Vòng đời nghiệp vụ](requirements/12_BUSINESS_LIFECYCLES.md)
 
 ## Hồ sơ review
 
 - [Phản hồi giảng viên](reviews/LECTURER_FEEDBACK.md)
 - [Báo cáo Mission 01](reviews/PHASE_01_REVIEW.md)
 
-Bắt đầu từ phạm vi và ma trận quyền. Với mỗi nghiệp vụ cần review, tra FR rồi đối chiếu BR, WF và AC trong ma trận. Ghi ý kiến theo mã OQ hoặc DEC tương ứng. Nhánh soạn thảo là `docs/system-design`. Tích hợp qua Pull Request sau review của nhóm.
+Bắt đầu từ phạm vi và ma trận quyền. Quyết định chính của Mission 01.2B và phần còn mở được ghi trong OQ và DEC. Bảng kiểm 20 tình huống và 15 bất biến nằm trong báo cáo review. Với mỗi nghiệp vụ cần review, tra FR rồi đối chiếu BR, WF và AC trong ma trận. Ghi ý kiến theo mã OQ hoặc DEC tương ứng. Nhánh soạn thảo là `docs/system-design`. Tích hợp qua Pull Request sau review của nhóm.
 
 ## Lịch sử thay đổi
 
 - 2026-12-06 · 0.1 · Soạn bản đầu cho Mission 01.
+- 2026-12-06 · 0.2 · Rà soát và khắc phục tài liệu Mission 01.2A.
+- 2026-12-06 · 0.3 · Đồng bộ quyết định chính cho Mission 01.2B.

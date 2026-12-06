@@ -1,6 +1,6 @@
 # Yêu cầu chức năng
 
-- **Phiên bản** 0.1
+- **Phiên bản** 0.3
 - **Trạng thái** DRAFT — FOR TEAM REVIEW
 - **Mục đích** Đặc tả chức năng, dữ liệu nghiệp vụ và điều kiện nghiệm thu.
 
@@ -8,245 +8,277 @@
 
 [Danh mục tài liệu](../README.md) · [Phản hồi giảng viên](../reviews/LECTURER_FEEDBACK.md)
 
-## FR-AUTH-001 · Tài khoản và phân quyền
+## FR-AUTH-001 · Xác thực, tài khoản và quyền theo chi nhánh
 
-- **Mô tả** Quyền vận hành của Staff giới hạn trong chi nhánh được phân công.
-- **Tác nhân chính** Khách truy cập, Admin.
-- **Tiền điều kiện và kích hoạt** Khách chưa có phiên, chọn đăng ký hoặc đăng nhập. Kiểm tra dữ liệu bắt buộc, trùng định danh và thông tin xác thực.
-- **Hành vi kỳ vọng** Tạo tài khoản Customer khi đăng ký hợp lệ, cấp phiên sau khi xác thực.
-- **Luồng thay thế** Khách có tài khoản dùng luồng đăng nhập.
-- **Ngoại lệ** Thông tin sai hoặc tài khoản không đủ điều kiện thì từ chối cấp phiên.
-- **Hậu điều kiện và dữ liệu** Tạo hồ sơ khi đăng ký, cập nhật phiên khi đăng nhập. Kết thúc khi tài khoản hoặc phiên được xác nhận. Dữ liệu nghiệp vụ cần theo dõi gồm tài khoản, vai trò, chi nhánh được phân công.
-- **Quy tắc** BR-001, BR-024.
-- **Luồng chi tiết** WF-001.
-- **Tiêu chí chấp nhận** AC-001, AC-033.
-- **Nguồn** Thiết kế v1.0, mục 1–3.
+- **Mô tả** Customer đăng ký/đăng nhập bằng số điện thoại và mật khẩu.
+- **Tác nhân chính** Guest, Customer, Admin, Staff.
+- **Tiền điều kiện và kích hoạt** Guest đăng ký hoặc khôi phục. Người dùng đăng nhập. Admin thực hiện quản trị tài khoản hoặc Staff/Admin thực hiện nghiệp vụ có phạm vi chi nhánh.
+- **Hành vi kỳ vọng** Customer đăng ký/đăng nhập bằng số điện thoại và mật khẩu. Xác minh qua email OTP, khôi phục qua OTP gửi email đã xác minh. Admin quản lý, khóa/mở tài khoản Staff/Customer, tạo Staff và gán đúng một chi nhánh. Staff chỉ thao tác chi nhánh mình. Admin chọn chi nhánh khi thao tác vận hành.
+- **Luồng thay thế** Guest tiếp cận nội dung công khai. Walk-in qua Staff/Admin theo phạm vi được phép, ghi tên và số điện thoại.
+- **Ngoại lệ** Từ chối truy cập ngoài quyền hoặc thông tin xác thực sai. Không dùng OTP SMS và không suy ra quyền sở hữu số điện thoại từ email OTP.
+- **Hậu điều kiện và dữ liệu** Ghi phân công, trạng thái và căn cứ thao tác. Chi tiết OTP, phiên và lượt tương lai khi khóa xem OQ-001.
+- **Quy tắc** BR-001, BR-024, BR-036.
+- **Luồng chi tiết** WF-001, WF-005, WF-018.
+- **Tiêu chí chấp nhận** AC-001, AC-033, AC-042, AC-057.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-013.
 - **Ưu tiên** SHOULD.
-- **Trạng thái** PROPOSED. Các chi tiết chính sách ở OQ-001 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-001.
 
-## FR-BRANCH-001 · Cấu hình chi nhánh
+## FR-BRANCH-001 · Cấu hình chi nhánh và giờ hoạt động
 
-- **Mô tả** Giờ hoạt động của chi nhánh giới hạn khung giờ nhận đặt sân.
+- **Mô tả** Kiểm giờ hợp lệ và các Booking đã xác nhận.
 - **Tác nhân chính** Admin.
-- **Tiền điều kiện và kích hoạt** Admin mở hồ sơ chi nhánh. Kiểm tra dữ liệu bắt buộc và ảnh hưởng đến lịch đã xác nhận.
-- **Hành vi kỳ vọng** Lưu chi nhánh và giờ hoạt động hợp lệ.
-- **Luồng thay thế** Giữ giờ hiện tại khi đổi giờ ảnh hưởng lịch đã đặt, chờ xử lý.
-- **Ngoại lệ** Từ chối giờ không hợp lệ hoặc truy cập thiếu quyền.
-- **Hậu điều kiện và dữ liệu** Ghi cấu hình và hiệu lực. Kết thúc khi công bố hoặc lưu nháp. Dữ liệu nghiệp vụ cần theo dõi gồm chi nhánh, giờ hoạt động, trạng thái.
-- **Quy tắc** BR-002.
-- **Luồng chi tiết** WF-026.
-- **Tiêu chí chấp nhận** AC-026.
-- **Nguồn** Thiết kế v1.0, mục 1–3.
+- **Tiền điều kiện và kích hoạt** Admin chọn chi nhánh cần cấu hình và gửi giờ hoạt động từng thứ.
+- **Hành vi kỳ vọng** Kiểm giờ hợp lệ và các Booking đã xác nhận. Từ chối thay đổi ảnh hưởng lịch cho đến khi các lượt đó được giải quyết.
+- **Luồng thay thế** Đề xuất giờ khác hoặc chuyển xử lý lượt bị ảnh hưởng theo quyền.
+- **Ngoại lệ** Thiếu quyền hoặc giờ sai thì không cập nhật.
+- **Hậu điều kiện và dữ liệu** Giữ lịch giờ theo từng thứ, ngày lễ dùng giờ bình thường.
+- **Quy tắc** BR-002, BR-037.
+- **Luồng chi tiết** WF-003, WF-026.
+- **Tiêu chí chấp nhận** AC-026, AC-045.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-014.
 - **Ưu tiên** SHOULD.
-- **Trạng thái** PROPOSED. Các chi tiết chính sách ở OQ-002 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-002.
 
-## FR-COURT-001 · Quản lý sân và lịch bảo trì
+## FR-COURT-001 · Quản lý sân, loại sân và lịch bảo trì
 
-- **Mô tả** Lịch bảo trì không được ghi đè lượt giữ sân đã xác nhận.
+- **Mô tả** Lịch bảo trì, Booking và giải dùng cùng kiểm tra xung đột.
 - **Tác nhân chính** Admin, Staff theo quyền.
-- **Tiền điều kiện và kích hoạt** Người có quyền chọn sân và khoảng bảo trì. Kiểm tra lịch đặt sân, lịch giải và trạng thái sân.
-- **Hành vi kỳ vọng** Ghi khung bảo trì và giảm khả dụng tương ứng.
-- **Luồng thay thế** Nếu sân hỏng đột xuất, đánh dấu không thể phục vụ và xử lý các lượt bị ảnh hưởng theo quyết định.
-- **Ngoại lệ** Trùng lịch đã xác nhận thì từ chối ghi bảo trì thường lệ.
-- **Hậu điều kiện và dữ liệu** Ghi thời gian, trạng thái và lịch sử sự cố nếu có. Kết thúc khi cập nhật lịch hoặc chuyển điều phối. Dữ liệu nghiệp vụ cần theo dõi gồm sân vật lý, loại sân, trạng thái, lịch bảo trì.
-- **Quy tắc** BR-003.
-- **Luồng chi tiết** WF-021.
-- **Tiêu chí chấp nhận** AC-021.
-- **Nguồn** Thiết kế v1.0, mục 1–3.
+- **Tiền điều kiện và kích hoạt** Có cấu hình sân theo chi nhánh và yêu cầu quản lý hoặc điều phối hợp lệ.
+- **Hành vi kỳ vọng** Lịch bảo trì, Booking và giải dùng cùng kiểm tra xung đột. Cấu hình sân phản ánh loại và khả dụng.
+- **Luồng thay thế** Staff/Admin điều phối sân phù hợp nếu sân đã phân mất khả dụng.
+- **Ngoại lệ** Không ghi đè giữ sân đã xác nhận khi lên lịch bảo trì hoặc giải.
+- **Hậu điều kiện và dữ liệu** Ghi thay đổi sân/lịch và ảnh hưởng. Giữ lịch đã xác nhận nếu điều phối chưa thành công.
+- **Quy tắc** BR-003, BR-017.
+- **Luồng chi tiết** WF-004, WF-021.
+- **Tiêu chí chấp nhận** AC-021, AC-048.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-015, DEC-016.
 - **Ưu tiên** SHOULD.
-- **Trạng thái** PROPOSED. Các chi tiết chính sách ở OQ-002, OQ-003 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-003, OQ-004.
 
-## FR-PRICE-001 · Tính giá sân
+## FR-PRICE-001 · Cấu hình và báo giá sân
 
-- **Mô tả** Giá sân phụ thuộc chi nhánh, loại sân, loại ngày và khung giờ.
-- **Tác nhân chính** Customer, Staff.
-- **Tiền điều kiện và kích hoạt** Có yêu cầu hợp lệ cần báo giá. Tra cấu hình hiệu lực cho từng phần khung chơi theo chính sách duyệt.
-- **Hành vi kỳ vọng** Cộng tiền theo các mức áp dụng và ghi giá chốt khi giao dịch xác nhận.
-- **Luồng thay thế** Tính lại báo giá khi khách đổi thời gian.
-- **Ngoại lệ** Thiếu hoặc trùng cấu hình thì không tự đặt giá.
-- **Hậu điều kiện và dữ liệu** Trả báo giá, lưu lịch sử giá khi chốt. Kết thúc khi trả giá hoặc báo thiếu cấu hình. Dữ liệu nghiệp vụ cần theo dõi gồm biểu giá hiệu lực và giá đã chốt theo từng khoản.
-- **Quy tắc** BR-004.
+- **Mô tả** Tính từng block theo chi nhánh, loại, nhóm ngày và khoảng giá rồi cộng.
+- **Tác nhân chính** Admin, Customer, Staff.
+- **Tiền điều kiện và kích hoạt** Có chi nhánh, loại sân, ngày và khoảng hợp lệ hoặc Admin cấu hình giá.
+- **Hành vi kỳ vọng** Tính từng block theo chi nhánh, loại, nhóm ngày và khoảng giá rồi cộng. Ngày lễ dùng quy tắc bình thường. Giữ giá đã xác nhận.
+- **Luồng thay thế** Chưa thu và đổi lịch hợp lệ thì báo lại giá.
+- **Ngoại lệ** Từ chối biểu giá hiệu lực chồng hoặc Booking thiếu giá bất kỳ block nào.
+- **Hậu điều kiện và dữ liệu** Lưu căn cứ giá và số đã chốt. Chi tiết làm tròn/giá 0 chờ OQ-002.
+- **Quy tắc** BR-004, BR-037.
 - **Luồng chi tiết** WF-027.
 - **Tiêu chí chấp nhận** AC-027.
-- **Nguồn** Thiết kế v1.0, mục 1–3.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-014, DEC-016.
 - **Ưu tiên** SHOULD.
-- **Trạng thái** PROPOSED. Các chi tiết chính sách ở OQ-002 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-002, OQ-004.
 
-## FR-BOOK-001 · Đặt sân theo loại
+## FR-BOOK-001 · Tạo và vận hành Booking theo loại
 
-- **Mô tả** Yêu cầu của khách được tiếp nhận theo loại sân và hệ thống chịu trách nhiệm chọn sân vật lý.
-- **Tác nhân chính** Customer, Staff.
-- **Tiền điều kiện và kích hoạt** Khách nhập chi nhánh, loại sân, ngày và khung giờ. Kiểm tra giờ hoạt động, lịch chiếm sân, số lượng theo chính sách.
-- **Hành vi kỳ vọng** Trả số suất đáp ứng cả khoảng yêu cầu.
-- **Luồng thay thế** Khách đổi loại hoặc giờ rồi tìm lại.
-- **Ngoại lệ** Thiếu cấu hình hoặc giờ sai thì nêu lỗi. Kết quả tìm không giữ chỗ.
-- **Hậu điều kiện và dữ liệu** Không ghi lịch. Kết thúc khi trả kết quả tìm. Dữ liệu nghiệp vụ cần theo dõi gồm chi nhánh, loại sân, khung giờ, số lượng, lịch phân sân và trạng thái.
-- **Quy tắc** BR-005, BR-016, BR-017, BR-018, BR-019, BR-020, BR-021, BR-022, BR-023, BR-024, BR-025.
-- **Luồng chi tiết** WF-002, WF-003, WF-004, WF-005, WF-016, WF-017, WF-018, WF-019, WF-020.
-- **Tiêu chí chấp nhận** AC-002, AC-003, AC-004, AC-005, AC-016, AC-017, AC-018, AC-019, AC-020, AC-034.
-- **Nguồn** LF-04.
+- **Mô tả** Kiểm và phân đủ sân rảnh toàn khoảng trong một thao tác được bảo vệ theo thứ tự định danh sân.
+- **Tác nhân chính** Customer, Staff, Admin.
+- **Tiền điều kiện và kích hoạt** Chọn chi nhánh, loại, số sân, ngày/giờ trong cửa sổ đặt trước và đủ điều kiện giá.
+- **Hành vi kỳ vọng** Kiểm và phân đủ sân rảnh toàn khoảng trong một thao tác được bảo vệ theo thứ tự định danh sân. Online xác nhận sau thu được xác minh và giữ còn hạn. Tại sân có thể xác nhận trước thu. Hiện mã sân sau xác nhận.
+- **Luồng thay thế** Walk-in ghi tên/điện thoại. Staff/Admin xử lý check-in/out, no-show, thay sân, hủy/đổi theo quyết định. Chưa thu thì đổi giá, đã thu cùng giá đổi trực tiếp.
+- **Ngoại lệ** Thiếu bất kỳ sân hoặc HLV được yêu cầu cùng lúc thì không xác nhận. Đổi thất bại giữ lịch cũ. Khác giá khi đã thu đi qua hủy, xét hoàn và giao dịch mới.
+- **Hậu điều kiện và dữ liệu** Một Booking là một buổi có Order chính. Ghi lịch phân, giá và trạng thái. Cửa sổ mặc định 30 ngày. Hủy/đổi trước giờ chơi. Không kéo dài giữa buổi.
+- **Quy tắc** BR-001, BR-002, BR-005, BR-007, BR-016, BR-017, BR-018, BR-019, BR-020, BR-021, BR-022, BR-023, BR-024, BR-025, BR-037, BR-038, BR-039, BR-042, BR-045, BR-046.
+- **Luồng chi tiết** WF-001, WF-003, WF-004, WF-005, WF-010, WF-013, WF-014, WF-016, WF-017, WF-018, WF-019, WF-020, WF-021, WF-026, WF-030.
+- **Tiêu chí chấp nhận** AC-003, AC-004, AC-005, AC-016, AC-017, AC-018, AC-019, AC-020, AC-033, AC-034, AC-038, AC-039, AC-040, AC-041, AC-042, AC-045, AC-046, AC-048, AC-049, AC-051, AC-054, AC-056, AC-057.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-014, DEC-015, DEC-016, DEC-019, DEC-021, DEC-024.
 - **Ưu tiên** MUST.
-- **Trạng thái** CONFIRMED. Các chi tiết chính sách ở OQ-002, OQ-003, OQ-004 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-002, OQ-003, OQ-004, OQ-007, OQ-009, OQ-012.
 
-## FR-REC-001 · Đặt sân định kỳ
+## FR-BOOK-002 · Tra cứu khả dụng theo loại sân
 
-- **Mô tả** Khách có thể đề nghị nhiều buổi lặp mà không cần gói hội viên.
-- **Tác nhân chính** Customer, Staff theo quyền.
-- **Tiền điều kiện và kích hoạt** Khách nhập kỳ lặp, các thứ và các khoảng giờ. Sinh các ngày thực tế trong kỳ, đối chiếu lịch, giá và yêu cầu lặp.
-- **Hành vi kỳ vọng** Trình bày từng buổi, tổng giá và xung đột trước khi xác nhận. Tạo chuỗi và các buổi theo chính sách đã duyệt.
-- **Luồng thay thế** Đề xuất sân cùng loại hoặc giờ khác. Nếu được duyệt cho xác nhận một phần, khách xác nhận lại danh sách.
-- **Ngoại lệ** Thiếu chính sách thu tiền hoặc xử lý xung đột thì dừng xác nhận. Gửi lại cùng yêu cầu không sinh lại buổi đã xử lý.
-- **Hậu điều kiện và dữ liệu** Ghi mẫu lặp, buổi gốc, lịch và giá từng buổi. Kết thúc khi trả kết quả từng buổi. Dữ liệu nghiệp vụ cần theo dõi gồm mẫu lặp, định danh buổi gốc, lịch từng buổi, giá và lịch sử thay đổi.
-- **Quy tắc** BR-006, BR-033, BR-034.
-- **Luồng chi tiết** WF-006.
+- **Mô tả** Đối chiếu giờ và lịch dùng sân gồm giải/bảo trì để trả khả dụng cho toàn khoảng.
+- **Tác nhân chính** Customer, Staff, Admin.
+- **Tiền điều kiện và kích hoạt** Có chi nhánh, loại sân, số lượng và khoảng hợp lệ.
+- **Hành vi kỳ vọng** Đối chiếu giờ và lịch dùng sân gồm giải/bảo trì để trả khả dụng cho toàn khoảng.
+- **Luồng thay thế** Cho tra lại khi đổi số sân, loại hoặc giờ.
+- **Ngoại lệ** Khoảng sai hoặc không đủ suất thì không báo có thể xác nhận.
+- **Hậu điều kiện và dữ liệu** Không giữ tài nguyên khi tra cứu. Kiểm lại khi gửi yêu cầu.
+- **Quy tắc** BR-002, BR-005.
+- **Luồng chi tiết** WF-002.
+- **Tiêu chí chấp nhận** AC-002.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-014, DEC-015.
+- **Ưu tiên** SHOULD.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-002, OQ-003.
+
+## FR-REC-001 · Đặt và quản lý chuỗi định kỳ
+
+- **Mô tả** Xem trước buổi, thay thế hoặc loại buổi xung đột rồi kiểm lại các buổi đã chọn khi sinh trong luồng xác nhận.
+- **Tác nhân chính** Customer, Staff, Admin theo quyền.
+- **Tiền điều kiện và kích hoạt** Chọn lặp tuần, các thứ, khung giờ, số sân và kỳ giới hạn.
+- **Hành vi kỳ vọng** Xem trước buổi, thay thế hoặc loại buổi xung đột rồi kiểm lại các buổi đã chọn khi sinh trong luồng xác nhận. Mỗi buổi một Order chính có giá theo ngày giờ.
+- **Luồng thay thế** Hủy hoặc đổi riêng từng buổi. Hủy chuỗi chỉ chạm buổi tương lai đủ điều kiện.
+- **Ngoại lệ** Không sinh lại buổi đã hủy, không tự xác nhận buổi xung đột, không thu gộp nhiều Order.
+- **Hậu điều kiện và dữ liệu** Giữ mã buổi, lịch sử, giá xác nhận và xác nhận thu riêng theo Order. Lặp tối đa mặc định một tháng.
+- **Quy tắc** BR-006, BR-018, BR-033, BR-034, BR-040.
+- **Luồng chi tiết** WF-006, WF-016.
 - **Tiêu chí chấp nhận** AC-006, AC-030, AC-031.
-- **Nguồn** LF-02, LF-06.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-017, DEC-018.
 - **Ưu tiên** MUST.
-- **Trạng thái** CONFIRMED. Các chi tiết chính sách ở OQ-005, OQ-006 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-005, OQ-006.
 
-## FR-ORDER-001 · Đơn hàng chung
+## FR-ORDER-001 · Order chính, bổ sung và tại sân
 
-- **Mô tả** Booking và các khoản mua thuộc cùng giao dịch sử dụng chung mã Order.
-- **Tác nhân chính** Customer, Staff.
-- **Tiền điều kiện và kích hoạt** Có booking hoặc giao dịch dịch vụ độc lập đã được cho phép. Kiểm tra chủ thể, chi nhánh, khoản mua, voucher và giá.
-- **Hành vi kỳ vọng** Cấp mã Order và liên kết booking, khoản mua cùng mã. Tính tổng theo giá và giảm giá áp dụng.
-- **Luồng thay thế** Thêm khoản mua vào đơn tại trạng thái được phép.
-- **Ngoại lệ** Từ chối thay đổi trái trạng thái hoặc chưa có chính sách điều chỉnh đơn đã thu.
-- **Hậu điều kiện và dữ liệu** Ghi các khoản, giảm giá, tổng và trạng thái. Chứng từ nếu phát hành phản ánh giao dịch theo chính sách. Dữ liệu nghiệp vụ cần theo dõi gồm mã đơn, booking liên kết, khoản mua, giảm giá, tổng tiền và trạng thái.
-- **Quy tắc** BR-007.
-- **Luồng chi tiết** WF-007.
-- **Tiêu chí chấp nhận** AC-007.
-- **Nguồn** LF-05.
+- **Mô tả** Một Booking có một Order chính và có thể có nhiều Order dịch vụ bổ sung.
+- **Tác nhân chính** Customer, Staff, Admin theo quyền.
+- **Tiền điều kiện và kích hoạt** Có Booking, dịch vụ phát sinh hoặc bán tại sân trong phạm vi.
+- **Hành vi kỳ vọng** Một Booking có một Order chính và có thể có nhiều Order dịch vụ bổ sung. Mỗi Order tối đa một Booking. Ghi số lượng, đơn giá và thành tiền lịch sử. Chứng từ dựa trên Order và Payment.
+- **Luồng thay thế** Order chưa thu được sửa theo kiểm soát. Dịch vụ sau thu tạo Order mới. Cho phép dịch vụ độc lập tại sân.
+- **Ngoại lệ** Không sửa số tiền Order đã thu. Hóa đơn điện tử chuyên dụng ngoài phạm vi.
+- **Hậu điều kiện và dữ liệu** Giữ lịch sử riêng từng Order và từng lần thu/hoàn. Chưa quyết định Invoice riêng.
+- **Quy tắc** BR-007, BR-024, BR-035, BR-040.
+- **Luồng chi tiết** WF-001, WF-007, WF-008, WF-009, WF-010.
+- **Tiêu chí chấp nhận** AC-007, AC-033, AC-047, AC-050.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-018, DEC-019.
 - **Ưu tiên** MUST.
-- **Trạng thái** CONFIRMED. Các chi tiết chính sách ở OQ-007 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-006, OQ-007.
 
 ## FR-SERVICE-001 · Thuê vợt và mua nước
 
-- **Mô tả** Dịch vụ không phát sinh nghiệp vụ theo dõi biến động tồn chi nhánh.
-- **Tác nhân chính** Customer, Staff.
-- **Tiền điều kiện và kích hoạt** Khách hoặc Staff chọn loại, số lượng và khoảng thuê. Kiểm tra mục đang phục vụ, giá và khả dụng nếu quy tắc số lượng được duyệt.
-- **Hành vi kỳ vọng** Ghi khoản thuê vào đơn. Staff ghi giao và trả khi phát sinh.
-- **Luồng thay thế** Thay số lượng hoặc loại trước khi xác nhận.
-- **Ngoại lệ** Từ chối số lượng không hợp lệ hoặc vượt khả dụng đã cấu hình.
-- **Hậu điều kiện và dữ liệu** Ghi khoản thuê, giờ và trạng thái giao/trả. Kết thúc khi ghi trả hoặc chuyển ngoại lệ. Dữ liệu nghiệp vụ cần theo dõi gồm danh mục, số lượng đặt, giá ghi nhận và trạng thái giao/trả nếu áp dụng.
-- **Quy tắc** BR-008.
-- **Luồng chi tiết** WF-008, WF-009.
-- **Tiêu chí chấp nhận** AC-008, AC-009.
-- **Nguồn** LF-01, LF-05.
+- **Mô tả** Staff xác nhận khả dụng thực tế trước thu.
+- **Tác nhân chính** Admin, Customer, Staff.
+- **Tiền điều kiện và kích hoạt** Admin cấu hình danh mục theo chi nhánh. Khách yêu cầu trước hoặc tại sân.
+- **Hành vi kỳ vọng** Staff xác nhận khả dụng thực tế trước thu. Vợt tính số lượng theo buổi, nước tính số lượng. Staff ghi thêm dịch vụ và trả vợt.
+- **Luồng thay thế** Dịch vụ sau thu lập Order mới nếu khách xác nhận.
+- **Ngoại lệ** Không cam kết tồn thời gian thực hoặc ghi nhập, xuất, mất/hỏng trong bản đầu.
+- **Hậu điều kiện và dữ liệu** Ghi khoản mua, giá lịch sử và trạng thái giao trả phù hợp.
+- **Quy tắc** BR-008, BR-041.
+- **Luồng chi tiết** WF-007, WF-008, WF-009.
+- **Tiêu chí chấp nhận** AC-008, AC-009, AC-050.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-019, DEC-020.
 - **Ưu tiên** SHOULD.
-- **Trạng thái** PROPOSED. Các chi tiết chính sách ở OQ-007, OQ-008 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-007, OQ-008.
 
-## FR-COACH-001 · Đặt HLV theo giờ
+## FR-COACH-001 · Đặt HLV gắn Booking
 
-- **Mô tả** Dịch vụ HLV cho phép đặt theo khoảng thời gian tính phí theo giờ.
-- **Tác nhân chính** Customer, Staff theo quyền.
-- **Tiền điều kiện và kích hoạt** Khách chọn giờ, địa điểm và nhu cầu. Kiểm tra khả dụng HLV, giá, quan hệ với booking sân và lịch xung đột.
-- **Hành vi kỳ vọng** Xác nhận HLV phù hợp và ghi khoản dịch vụ vào Order theo chính sách.
-- **Luồng thay thế** Chọn HLV hoặc giờ khác. Đổi lịch cần kiểm tra lại sân liên quan và HLV.
-- **Ngoại lệ** Lịch trùng hoặc thiếu cấu hình thì dừng. Hủy hoặc đổi không thành công giữ lịch hiện tại.
-- **Hậu điều kiện và dữ liệu** Ghi lượt thuê, HLV, giá, lịch và thay đổi. Kết thúc khi xác nhận hoặc ghi trạng thái hủy. Dữ liệu nghiệp vụ cần theo dõi gồm hồ sơ hlv, phạm vi phục vụ, giờ rảnh, giá, lượt thuê và lịch sử thay đổi.
-- **Quy tắc** BR-009, BR-028.
-- **Luồng chi tiết** WF-010.
-- **Tiêu chí chấp nhận** AC-010, AC-037.
-- **Nguồn** LF-09, LF-05.
+- **Mô tả** Đặt trong khoảng Booking, tối thiểu 60 phút, tính giá giờ theo block 30 phút.
+- **Tác nhân chính** Customer, Admin, Staff theo quyền.
+- **Tiền điều kiện và kích hoạt** Khách chọn HLV thuộc chi nhánh Booking. Có hồ sơ, giá và lịch HLV.
+- **Hành vi kỳ vọng** Đặt trong khoảng Booking, tối thiểu 60 phút, tính giá giờ theo block 30 phút. Một nhóm có thể nhiều người. Admin quản lý hồ sơ và Admin/Staff được phép quản lý lịch.
+- **Luồng thay thế** Cho đề nghị giờ hoặc HLV khác nếu thiếu khả dụng. Đổi lịch kiểm tra các phụ thuộc.
+- **Ngoại lệ** Không thuê độc lập, không role HLV riêng, không xác nhận các lượt HLV độc lập chồng nhau. Yêu cầu cùng sân chỉ xác nhận nếu đủ cả hai.
+- **Hậu điều kiện và dữ liệu** Ghi lượt thuê và khoản phí vào Order. Khi thất bại giữ nguyên các lượt hiện có.
+- **Quy tắc** BR-007, BR-009, BR-028, BR-042.
+- **Luồng chi tiết** WF-003, WF-010, WF-030.
+- **Tiêu chí chấp nhận** AC-010, AC-037, AC-047, AC-051, AC-055.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-019, DEC-021.
 - **Ưu tiên** MUST.
-- **Trạng thái** CONFIRMED. Các chi tiết chính sách ở OQ-009, OQ-004 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-007, OQ-009.
 
-## FR-LOYALTY-001 · Tích lũy và theo dõi điểm
+## FR-LOYALTY-001 · Ghi nhận và điều chỉnh điểm
 
-- **Mô tả** Mỗi giao dịch đủ điều kiện phát sinh điểm theo chính sách được duyệt.
-- **Tác nhân chính** Customer, hệ thống.
-- **Tiền điều kiện và kích hoạt** Giao dịch đạt mốc xét điểm đã duyệt. Kiểm tra đối tượng, công thức, ngưỡng và điểm đã ghi từ sự kiện nguồn.
-- **Hành vi kỳ vọng** Ghi điểm và cập nhật số dư một lần.
-- **Luồng thay thế** Giao dịch không đủ điều kiện kết thúc với số dư cũ.
-- **Ngoại lệ** Thiếu cấu hình thì chưa cộng. Khi hoàn, áp dụng điều chỉnh nếu đã có chính sách.
-- **Hậu điều kiện và dữ liệu** Ghi biến động gắn giao dịch nguồn. Kết thúc khi đối soát được số dư. Dữ liệu nghiệp vụ cần theo dõi gồm giao dịch điểm, nguồn phát sinh, số dư và điều chỉnh.
-- **Quy tắc** BR-010.
-- **Luồng chi tiết** WF-011.
-- **Tiêu chí chấp nhận** AC-011.
-- **Nguồn** LF-03.
+- **Mô tả** Ghi một điểm trên mỗi 10.000 VND đủ điều kiện sau giảm, làm tròn xuống.
+- **Tác nhân chính** Customer có tài khoản, hệ thống.
+- **Tiền điều kiện và kích hoạt** Order đã thu và dịch vụ hoàn tất hoặc phát sinh hoàn tiền cần điều chỉnh.
+- **Hành vi kỳ vọng** Ghi một điểm trên mỗi 10.000 VND đủ điều kiện sau giảm, làm tròn xuống. Áp dụng phí sân, HLV và dịch vụ đủ điều kiện. Hoàn tính lại phần thanh toán đủ điều kiện còn lại.
+- **Luồng thay thế** Khi thiếu số dư để điều chỉnh, ghi tình huống cần xử lý theo OQ-010.
+- **Ngoại lệ** Walk-in không tài khoản không nhận điểm. Chặn ghi lặp. Điểm không hết hạn ở bản đầu.
+- **Hậu điều kiện và dữ liệu** Lưu lịch sử điểm theo Order và giao dịch nguồn.
+- **Quy tắc** BR-010, BR-043.
+- **Luồng chi tiết** WF-011, WF-030.
+- **Tiêu chí chấp nhận** AC-011, AC-052.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-022.
 - **Ưu tiên** MUST.
-- **Trạng thái** CONFIRMED. Các chi tiết chính sách ở OQ-010, OQ-011 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-010.
 
-## FR-VOUCHER-001 · Đổi điểm và áp dụng voucher
+## FR-VOUCHER-001 · Đổi, giữ và sử dụng voucher
 
-- **Mô tả** Khách được đổi điểm lấy voucher để áp dụng cho đơn đủ điều kiện.
-- **Tác nhân chính** Customer, Staff theo quyền.
-- **Tiền điều kiện và kích hoạt** Customer chọn phần thưởng. Kiểm tra ngưỡng, điểm khả dụng, trạng thái yêu cầu và điều kiện phát hành.
-- **Hành vi kỳ vọng** Trừ điểm và cấp voucher trong cùng thao tác nghiệp vụ.
-- **Luồng thay thế** Chọn phần thưởng khác nếu điểm thiếu.
-- **Ngoại lệ** Yêu cầu gửi lại không trừ thêm điểm. Khi cấp thất bại, giữ nguyên điểm.
-- **Hậu điều kiện và dữ liệu** Ghi giao dịch điểm và voucher. Kết thúc khi khách nhận kết quả đổi. Dữ liệu nghiệp vụ cần theo dõi gồm lần đổi, điểm đã dùng, voucher, trạng thái và đơn sử dụng.
-- **Quy tắc** BR-011, BR-029, BR-030.
-- **Luồng chi tiết** WF-012, WF-013.
-- **Tiêu chí chấp nhận** AC-012, AC-013.
-- **Nguồn** LF-03, LF-05.
+- **Mô tả** Đổi trừ điểm một lần.
+- **Tác nhân chính** Admin, Customer, hệ thống.
+- **Tiền điều kiện và kích hoạt** Có ưu đãi do Admin cấu hình hoặc Order chính đủ điều kiện có phí sân.
+- **Hành vi kỳ vọng** Đổi trừ điểm một lần. Voucher giảm cố định, mặc định 30 ngày, tối đa một/Order và số phải thu lớn hơn 0. Giữ khi chờ thu áp dụng, ghi dùng sau thu thành công.
+- **Luồng thay thế** Trả lượt giữ khi thất bại/hết hạn. Hoàn đủ đạt điều kiện có thể khôi phục voucher còn hạn.
+- **Ngoại lệ** Không chuyển nhượng, không trả điểm do hết hạn, không tự trả điểm đã đổi khi khôi phục voucher.
+- **Hậu điều kiện và dữ liệu** Ghi lịch sử dùng/giữ/khôi phục. Tại sân chưa thu và hoàn một phần theo OQ-011.
+- **Quy tắc** BR-011, BR-029, BR-030, BR-035, BR-044, BR-045.
+- **Luồng chi tiết** WF-004, WF-012, WF-013, WF-014, WF-030.
+- **Tiêu chí chấp nhận** AC-012, AC-013, AC-053, AC-054.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-023, DEC-024.
 - **Ưu tiên** MUST.
-- **Trạng thái** CONFIRMED. Các chi tiết chính sách ở OQ-010, OQ-011 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-011, OQ-012.
 
-## FR-PAY-001 · Thu tiền và xử lý hoàn tiền
+## FR-PAY-001 · Ghi nhận thanh toán
 
-- **Mô tả** Đơn được thu đủ trong một lần thanh toán thành công.
-- **Tác nhân chính** Customer, Staff.
-- **Tiền điều kiện và kích hoạt** Customer chọn phương thức online đã được duyệt. Kiểm tra mã đơn, tổng phải thu, tham chiếu, tình trạng giữ chỗ và kết quả thanh toán.
-- **Hành vi kỳ vọng** Ghi một lần thu đủ thành công và cập nhật trạng thái tiền.
-- **Luồng thay thế** Kết quả chưa rõ thì chờ đối soát. Tiền đến muộn đi luồng ngoại lệ đã duyệt.
-- **Ngoại lệ** Thu thất bại hoặc phản hồi sai số tiền không đánh dấu đã trả. Phản hồi lặp không thu lần hai.
-- **Hậu điều kiện và dữ liệu** Ghi lần thanh toán và kết quả. Kết thúc khi xác nhận đã thu, thất bại hoặc chờ xử lý. Dữ liệu nghiệp vụ cần theo dõi gồm lần thu/hoàn, tham chiếu, số tiền, kết quả và giao dịch gốc khi hoàn.
-- **Quy tắc** BR-012, BR-031, BR-032.
-- **Luồng chi tiết** WF-014, WF-015.
-- **Tiêu chí chấp nhận** AC-014, AC-015, AC-032, AC-035.
-- **Nguồn** Thiết kế v1.0, mục 1–3, LF-05.
+- **Mô tả** Online qua sandbox.
+- **Tác nhân chính** Customer, Staff, Admin theo quyền, hệ thống.
+- **Tiền điều kiện và kích hoạt** Có Order cần thu và phương thức phù hợp.
+- **Hành vi kỳ vọng** Online qua sandbox. Tại sân tiền mặt/chuyển khoản xác minh. Xác nhận đúng đủ tiền một lần trên mỗi Order. Giữ online tối đa 15 phút và không qua giờ bắt đầu.
+- **Luồng thay thế** Thử lại khi thất bại. Tiền đến muộn chuyển đối soát. Tại sân phải thu đủ trước check-in.
+- **Ngoại lệ** Không cọc, thu một phần, trả góp hoặc xác nhận lại Booking hết giữ. Không nhân đôi khi nhận lại kết quả.
+- **Hậu điều kiện và dữ liệu** Ghi lần thu, tham chiếu, bằng chứng và trạng thái riêng Booking.
+- **Quy tắc** BR-012, BR-025, BR-031, BR-039, BR-045.
+- **Luồng chi tiết** WF-004, WF-013, WF-014, WF-015, WF-016.
+- **Tiêu chí chấp nhận** AC-014, AC-015, AC-032, AC-035, AC-054.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-018, DEC-019, DEC-024.
 - **Ưu tiên** SHOULD.
-- **Trạng thái** PROPOSED. Các chi tiết chính sách ở OQ-004, OQ-006, OQ-007, OQ-011, OQ-012 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-006, OQ-007, OQ-012.
 
-## FR-EVENT-001 · Quản lý giải đấu
+## FR-PAY-002 · Xét và ghi nhận hoàn tiền
 
-- **Mô tả** Chỉ chủ cơ sở hoặc người quản lý được ủy quyền có thể tổ chức giải.
-- **Tác nhân chính** Chủ cơ sở, quản lý được ủy quyền, Customer.
-- **Tiền điều kiện và kích hoạt** Chủ cơ sở hoặc quản lý được ủy quyền nhập cấu hình giải. Kiểm tra quyền, khung giải, hạn đăng ký, giới hạn đội và cấu hình bắt buộc.
-- **Hành vi kỳ vọng** Tạo giải và công bố cửa sổ đăng ký theo cấu hình được duyệt.
-- **Luồng thay thế** Lưu nháp trước khi công bố.
-- **Ngoại lệ** Từ chối tổ chức từ Customer hoặc Staff chưa được ủy quyền.
-- **Hậu điều kiện và dữ liệu** Ghi cấu hình, người tổ chức và trạng thái. Kết thúc khi lưu nháp hoặc công bố. Dữ liệu nghiệp vụ cần theo dõi gồm giải, cửa sổ đăng ký, đội, thành viên, trận, suất bye, lịch sân và kết quả.
-- **Quy tắc** BR-013, BR-026, BR-027.
+- **Mô tả** Admin duyệt.
+- **Tác nhân chính** Admin, Customer yêu cầu hủy, hệ thống đối soát.
+- **Tiền điều kiện và kích hoạt** Có giao dịch thu gốc và căn cứ hủy/không cung cấp dịch vụ.
+- **Hành vi kỳ vọng** Admin duyệt. Hủy trước ít nhất 24 giờ hoàn đủ; dưới 24 giờ hoặc no-show không hoàn. Không cung cấp sân/HLV hoàn phần dịch vụ bị ảnh hưởng. Chỉ ghi hoàn tất khi có bằng chứng thành công.
+- **Luồng thay thế** Kết quả chưa rõ chờ đối soát và giữ giao dịch thu gốc.
+- **Ngoại lệ** Không hoàn vượt số đủ điều kiện còn lại. Không ghi đè giao dịch gốc, không coi hoàn một phần là thu một phần.
+- **Hậu điều kiện và dữ liệu** Lưu số hoàn, căn cứ, giao dịch gốc và bằng chứng; xử lý điểm/voucher riêng.
+- **Quy tắc** BR-032, BR-043, BR-044, BR-046.
+- **Luồng chi tiết** WF-010, WF-011, WF-013, WF-017, WF-030.
+- **Tiêu chí chấp nhận** AC-043, AC-044, AC-052, AC-053, AC-055, AC-056, AC-058.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-022, DEC-023, DEC-024.
+- **Ưu tiên** SHOULD.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-010, OQ-011, OQ-012.
+
+## FR-EVENT-001 · Tổ chức giải đôi loại trực tiếp
+
+- **Mô tả** Customer đăng ký đội hai người, mỗi người một đội/giải.
+- **Tác nhân chính** Admin, Staff theo chi nhánh, Customer.
+- **Tiền điều kiện và kích hoạt** Admin tạo giải của một chi nhánh và đặt giới hạn đội.
+- **Hành vi kỳ vọng** Customer đăng ký đội hai người, mỗi người một đội/giải. Tự xác nhận hợp lệ nếu còn suất. Giải miễn phí, loại trực tiếp có BYE, lịch qua kiểm sân chung. Ghi điểm và đội thắng tiến vòng.
+- **Luồng thay thế** Giải thưởng là mô tả. Sửa kết quả theo quyền và điều kiện.
+- **Ngoại lệ** Không ghi đè trận sau đã chơi. Loại trừ vòng bảng, phí, phát giải, xếp hạng và giải liên chi nhánh.
+- **Hậu điều kiện và dữ liệu** Giữ tình trạng đăng ký, lịch, kết quả và thay đổi.
+- **Quy tắc** BR-003, BR-013, BR-017, BR-026, BR-027, BR-047.
 - **Luồng chi tiết** WF-022, WF-023, WF-024, WF-025.
 - **Tiêu chí chấp nhận** AC-022, AC-023, AC-024, AC-025, AC-036.
-- **Nguồn** LF-07.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-025.
 - **Ưu tiên** MUST.
-- **Trạng thái** CONFIRMED. Các chi tiết chính sách ở OQ-013, OQ-003 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-013.
 
-## FR-RULE-001 · Tra cứu luật chơi pickleball
+## FR-RULE-001 · Tra cứu luật chơi công khai
 
-- **Mô tả** Người dùng có thể đọc thông tin luật chơi pickleball.
-- **Tác nhân chính** Khách truy cập.
-- **Tiền điều kiện và kích hoạt** Người dùng mở mục luật. Kiểm tra có nội dung sẵn để hiển thị.
-- **Hành vi kỳ vọng** Hiển thị nội dung và nguồn phù hợp.
-- **Luồng thay thế** Đọc các mục luật đang có.
-- **Ngoại lệ** Báo nội dung chưa sẵn sàng khi chưa biên soạn.
-- **Hậu điều kiện và dữ liệu** Không cần ghi dữ liệu khi đọc. Kết thúc khi hiển thị. Dữ liệu nghiệp vụ cần theo dõi gồm nội dung luật, nguồn, phiên bản nội dung nếu áp dụng.
+- **Mô tả** Hiển thị nội dung tĩnh về ghi điểm, giao bóng, non-volley và luật cơ bản.
+- **Tác nhân chính** Guest, Customer, người đọc.
+- **Tiền điều kiện và kích hoạt** Người đọc truy cập trang luật tiếng Việt.
+- **Hành vi kỳ vọng** Hiển thị nội dung tĩnh về ghi điểm, giao bóng, non-volley và luật cơ bản. Ghi nguồn, ấn bản USA Pickleball.
+- **Luồng thay thế** Cập nhật nội dung tĩnh sau đối chiếu ấn bản.
+- **Ngoại lệ** Không CMS hoặc trọng tài tự động.
+- **Hậu điều kiện và dữ liệu** Trang công khai không đòi đăng nhập.
 - **Quy tắc** BR-014.
 - **Luồng chi tiết** WF-028.
 - **Tiêu chí chấp nhận** AC-028.
-- **Nguồn** LF-08.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-026.
 - **Ưu tiên** MUST.
-- **Trạng thái** CONFIRMED. Các chi tiết chính sách ở OQ-014 có trạng thái NEEDS_CLARIFICATION.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-014.
 
-## FR-REPORT-001 · Báo cáo vận hành và thực thu
+## FR-REPORT-001 · Báo cáo theo quyền và chi nhánh
 
-- **Mô tả** Báo cáo thực thu tính giao dịch thu thành công trừ giao dịch hoàn thành công.
-- **Tác nhân chính** Admin.
-- **Tiền điều kiện và kích hoạt** Admin chọn kỳ báo cáo được hỗ trợ. Kiểm tra quyền, phạm vi và khoảng thời gian.
-- **Hành vi kỳ vọng** Tổng hợp lịch và thực thu theo chỉ số được duyệt.
-- **Luồng thay thế** Trả kết quả rỗng nếu kỳ không có giao dịch.
-- **Ngoại lệ** Từ chối phạm vi ngoài quyền hoặc bộ lọc sai.
-- **Hậu điều kiện và dữ liệu** Đọc dữ liệu nguồn, không sửa giao dịch. Kết thúc khi hiển thị báo cáo. Dữ liệu nghiệp vụ cần theo dõi gồm tiêu chí lọc và dữ liệu nguồn về lịch, thu và hoàn.
+- **Mô tả** MUST báo cáo doanh thu ngày/tháng, theo chi nhánh, thực thu sau hoàn, lịch sân/Booking và số Booking theo trạng thái.
+- **Tác nhân chính** Admin, Staff theo quyền.
+- **Tiền điều kiện và kích hoạt** Có vai trò được cấp và kỳ/chi nhánh hợp lệ.
+- **Hành vi kỳ vọng** MUST báo cáo doanh thu ngày/tháng, theo chi nhánh, thực thu sau hoàn, lịch sân/Booking và số Booking theo trạng thái. SHOULD công suất, doanh thu dịch vụ, giờ phổ biến, lịch HLV, tỷ lệ hủy/no-show.
+- **Luồng thay thế** COULD khách hàng hàng đầu và thống kê voucher.
+- **Ngoại lệ** Từ chối ngoài phạm vi. Không phân tích giải nâng cao, dự báo AI hoặc đồng nhất Booking xác nhận với tiền thu.
+- **Hậu điều kiện và dữ liệu** Hiển thị dữ liệu theo kỳ, vai trò và chi nhánh. Phân biệt lượt đã thu, đã hoàn và đã phục vụ.
 - **Quy tắc** BR-015.
 - **Luồng chi tiết** WF-029.
 - **Tiêu chí chấp nhận** AC-029.
-- **Nguồn** Thiết kế v1.0, mục 1–3.
-- **Ưu tiên** COULD.
-- **Trạng thái** PROPOSED. Các chi tiết chính sách ở OQ-015 có trạng thái NEEDS_CLARIFICATION.
+- **Nguồn** Xác nhận Human Project Owner ngày 2026-12-06, DEC-027.
+- **Ưu tiên** MUST cho nhóm báo cáo cốt lõi. Các nhóm mở rộng theo SHOULD và COULD.
+- **Trạng thái** CONFIRMED cho quyết định chính. Chi tiết chưa duyệt theo OQ-015.
 
 ## Ranh giới giao dịch
 
@@ -260,6 +292,12 @@
 
 Trạng thái chơi và trạng thái tiền có vòng đời riêng. Các tên trên mô tả trách nhiệm nghiệp vụ.
 
+## Quyền quản trị và ngoại lệ còn mở
+
+Xem [ma trận tác nhân](03_ACTORS_AND_PERMISSIONS.md) để biết quyền đã duyệt và [ma trận OQ](08_OPEN_QUESTIONS.md) để biết cấu hình hoặc cách xử lý còn mở. Phương án thu gộp chuỗi và sửa số tiền Order đã thu của bản nháp trước không còn là phương án của baseline này.
+
 ## Lịch sử thay đổi
 
 - 2026-12-06 · 0.1 · Soạn bản đầu cho Mission 01.
+- 2026-12-06 · 0.2 · Rà soát và khắc phục tài liệu Mission 01.2A.
+- 2026-12-06 · 0.3 · Đồng bộ quyết định chính cho Mission 01.2B.

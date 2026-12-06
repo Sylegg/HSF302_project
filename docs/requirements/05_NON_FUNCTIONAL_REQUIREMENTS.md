@@ -1,6 +1,6 @@
 # Yêu cầu phi chức năng
 
-- **Phiên bản** 0.1
+- **Phiên bản** 0.2
 - **Trạng thái** DRAFT — FOR TEAM REVIEW
 - **Mục đích** Xác định những thuộc tính chất lượng có thể kiểm tra.
 
@@ -19,6 +19,14 @@
 | NFR-007 | Hiệu năng | Đo các luồng tìm lịch, xác nhận và xem đơn dưới tải đại diện. Mục tiêu, dữ liệu thử và tải dự kiến chờ OQ-015. | NEEDS_CLARIFICATION | SHOULD |
 | NFR-008 | Dấu vết | Tra được người thao tác, thời điểm và nguồn khi điều chỉnh lịch, thu, hoàn hoặc điểm. Kiểm tra đối soát qua lịch sử. | PROPOSED | SHOULD |
 
+## Yêu cầu chất lượng phát sinh từ quyết định chính
+
+- NFR-001 bảo vệ quyền theo vai trò, chi nhánh và chủ thể. Phân biệt xác minh qua email OTP với sở hữu số điện thoại. Các tham số, chống lạm dụng và thu hồi phiên còn chờ OQ-001.
+- NFR-002 và NFR-006 yêu cầu một thao tác có bảo vệ cho kiểm và giữ nhiều sân, và khi yêu cầu chung thì cả sân/HLV. Dùng cùng kiểm xung đột cho giải và bảo trì. Cách khóa cụ thể thuộc thiết kế.
+- NFR-003 và NFR-008 yêu cầu chống lặp yêu cầu Booking, thu, đổi voucher, điểm và hoàn; bảo toàn lịch sử giá, nguồn tiền, bằng chứng và đối soát tiền đến muộn.
+- Các yêu cầu kiểm soát nghiệp vụ được chủ dự án xác nhận. Biện pháp kỹ thuật cụ thể và mục tiêu hiệu năng chưa duyệt giữ trạng thái của các mục NFR hiện có.
+
 ## Lịch sử thay đổi
 
 - 2026-12-06 · 0.1 · Soạn bản đầu cho Mission 01.
+- 2026-12-06 · 0.2 · Đồng bộ quyết định chính cho Mission 01.2B.

@@ -1,6 +1,6 @@
 # Tác nhân và phân quyền
 
-- **Phiên bản** 0.1
+- **Phiên bản** 0.3
 - **Trạng thái** DRAFT — FOR TEAM REVIEW
 - **Mục đích** Ghi quyền theo vai trò, sở hữu dữ liệu và phạm vi chi nhánh.
 
@@ -8,26 +8,21 @@
 
 [Danh mục tài liệu](../README.md) · [Phản hồi giảng viên](../reviews/LECTURER_FEEDBACK.md)
 
-## Trạng thái tác nhân
+## Tác nhân và quyền chính
 
-- **CONFIRMED theo LF** · Customer thực hiện đặt sân, đổi thưởng và đăng ký giải. Chủ cơ sở hoặc quản lý được ủy quyền tổ chức giải. Cách ánh xạ quyền tổ chức sang Admin/Staff chờ OQ-013.
-- **PROPOSED từ v1.0** · Admin quản lý toàn hệ thống. Staff thao tác trong chi nhánh được phân công. Staff hỗ trợ khách vãng lai. Customer xem dữ liệu của mình.
-- **NEEDS_CLARIFICATION** · Coach là người cung cấp dịch vụ. Việc Coach tự đăng nhập và quản lý lịch chờ OQ-009. Khách vãng lai và khách truy cập là chủ thể nghiệp vụ, không mặc định có tài khoản.
+| Tác nhân | Quyền hoặc phạm vi |
+| --- | --- |
+| ADMIN | Toàn hệ thống, chọn chi nhánh khi vận hành. Tạo Staff, gán đúng một chi nhánh, quản lý/khóa/mở Staff và Customer. Cấu hình nghiệp vụ theo phạm vi đã duyệt, quản lý HLV, tạo giải, duyệt hoàn. |
+| STAFF | Chỉ chi nhánh được phân công. Walk-in, check-in/out, no-show, đổi sân phù hợp, xác nhận và giao/trả dịch vụ, ghi thu tại sân, vận hành giải. Quản lý khả dụng HLV khi được cấp quyền. |
+| CUSTOMER | Đăng ký/đăng nhập bằng số điện thoại và mật khẩu, OTP email cho xác minh và khôi phục. Xem giao dịch của mình, đặt sân/HLV, hủy/đổi, đổi điểm và đăng ký đội theo điều kiện. |
+| Guest | Khách chưa xác thực, truy cập nội dung công khai và có thể đăng ký/khôi phục. |
+| Walk-in | Khách không cần tài khoản. Staff/Admin ghi tên và số điện thoại. Không tích điểm nếu không có tài khoản. |
+| HLV | Đối tượng được quản lý tại một chi nhánh. Không có quyền đăng nhập chuyên biệt trong bản đầu. |
 
-| Thao tác | Admin | Staff | Customer | Khách truy cập/vãng lai | Coach |
-| --- | --- | --- | --- | --- | --- |
-| Cấu hình chi nhánh, sân và giá | P | Cấu hình chờ OQ-001 | — | — | — |
-| Tìm sân và đọc luật | P | P | Có | Đọc luật, phạm vi tìm sân chờ nhóm | — |
-| Đặt, đổi, hủy và xem Order | Theo quyền cấu hình | P trong chi nhánh | Booking/Order của mình | Walk-in qua Staff (P) | — |
-| Check-in/out, no-show và thu tại sân | Theo quyền cấu hình | P trong chi nhánh | — | Qua Staff | — |
-| Tích/đổi điểm và dùng voucher | Cấu hình chờ duyệt | Hỗ trợ chờ duyệt | Của mình | Chờ điều kiện chương trình | — |
-| Tổ chức giải | Khi được ủy quyền | Chờ OQ-013 và phải được ủy quyền | — | — | — |
-| Đăng ký đội | — | Hỗ trợ chờ duyệt | Có | Chờ OQ-013 | — |
-| Quản lý lịch HLV | Chờ OQ-009 | Chờ OQ-009 | Chọn nhu cầu | — | Chờ OQ-009 |
-| Xem báo cáo | P | Chờ phạm vi | — | — | — |
-
-P biểu thị đề xuất, dấu — biểu thị chưa cấp quyền. Xác nhận quyền trên từng thao tác và từng bản ghi, kể cả khi người dùng truy cập trực tiếp bằng mã định danh.
+Email OTP không xác minh quyền sở hữu số điện thoại. Quyền chọn chi nhánh của Admin và giới hạn chi nhánh của Staff phải được kiểm phía máy chủ. Chi tiết bảo mật/khóa tài khoản còn mở ở OQ-001.
 
 ## Lịch sử thay đổi
 
 - 2026-12-06 · 0.1 · Soạn bản đầu cho Mission 01.
+- 2026-12-06 · 0.2 · Rà soát và khắc phục tài liệu Mission 01.2A.
+- 2026-12-06 · 0.3 · Đồng bộ quyết định chính cho Mission 01.2B.

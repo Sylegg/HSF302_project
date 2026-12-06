@@ -1,6 +1,6 @@
 # Phạm vi dự án
 
-- **Phiên bản** 0.1
+- **Phiên bản** 0.3
 - **Trạng thái** DRAFT — FOR TEAM REVIEW
 - **Mục đích** Xác lập ranh giới nghiệp vụ và các thay đổi so với v1.0.
 
@@ -8,31 +8,20 @@
 
 [Danh mục tài liệu](../README.md) · [Phản hồi giảng viên](../reviews/LECTURER_FEEDBACK.md)
 
-## Trong phạm vi
+## Phạm vi đã được chủ dự án xác nhận
 
-- Theo phản hồi giảng viên, đặt sân theo loại và hệ thống phân sân, đặt định kỳ độc lập, Order chung, thưởng điểm và voucher, đặt HLV theo giờ, quản lý giải do bên vận hành tổ chức và cung cấp luật chơi.
-- Ứng viên từ v1.0 gồm tài khoản, quản lý chi nhánh/sân/giá, 30 phút mỗi block, nhiều sân trong một buổi, walk-in, check-in/out, no-show, bảo trì, thu online/tại sân, hoàn tiền theo chính sách và giải loại trực tiếp miễn phí.
-- Dịch vụ thuê vợt, bán nước và ghi nhận giao/trả ở mức phục vụ khách. Cơ chế khả dụng đơn giản chờ OQ-008.
+- Đặt sân theo loại, giữ/phân sân, walk-in, lặp tuần, điều phối lịch, Order chính và bổ sung, dịch vụ tại sân, HLV gắn Booking, thanh toán online sandbox và tại sân, hủy/hoàn, điểm và voucher.
+- Giải đôi loại trực tiếp miễn phí trong một chi nhánh, có BYE và mô tả giải thưởng. Admin tạo, Staff vận hành trong chi nhánh. Khách đăng ký đội.
+- Trang luật tiếng Việt công khai và báo cáo theo nhóm ưu tiên của FR-REPORT-001. Chứng từ dựa vào Order và Payment. Việc biểu diễn chứng từ trong thiết kế chưa được chốt.
 
-## Tùy chọn cần xác nhận
+## Ngoài phạm vi bản đầu
 
-Mua dịch vụ độc lập, quản trị nội dung luật, tài khoản HLV, HLV nhiều chi nhánh, giới hạn số lượng dịch vụ, báo cáo và các phương thức tích hợp online phụ thuộc câu hỏi mở.
+Kho chi nhánh, nhập/xuất và sổ kho, mất/hỏng vợt, membership, cọc/thu một phần/trả góp, ví, chia tiền, mạng xã hội, HLV độc lập, role HLV riêng, khuyến mại tự động cho chuỗi lặp, thu gộp, gia hạn giữa buổi, điện tử hóa hóa đơn chuyên dụng, CMS, trọng tài tự động, IoT, tối ưu phân sân bằng AI, vòng bảng, phí giải, phát giải, xếp hạng chuyên nghiệp, giải liên chi nhánh, phân tích giải nâng cao và dự báo AI. CI/CD và thiết kế dữ liệu chi tiết thuộc công việc ngoài mission này.
 
-## Ngoài phạm vi và đã thay thế
-
-| Hạng mục | Trạng thái | Căn cứ |
-| --- | --- | --- |
-| BranchInventory, trừ tồn, lịch sử biến động kho, quản lý từng cây vợt | OUT_OF_SCOPE | LF-01 |
-| MembershipPackage, Subscription, SubscriptionSchedule, bảng giá cố định và bậc giảm giá hội viên | SUPERSEDED | LF-02, LF-06 |
-| Khách phải chọn mã sân vật lý | SUPERSEDED | LF-04 |
-| Chứng từ làm nguồn duy nhất và độc lập theo booking/gói/đăng ký | SUPERSEDED | LF-05, quyết định Invoice còn mở |
-| Customer tự tổ chức giải | OUT_OF_SCOPE | LF-07 |
-| Đặt cọc, trả góp, thu một phần | OUT_OF_SCOPE | Ràng buộc Mission 01 |
-| Vòng bảng, giải thưởng, thu phí giải, điểm từng ván | PROPOSED | Loại khỏi bản đầu theo v1.0, chờ OQ-013 |
-| Mô hình 22 bảng, mô hình dữ liệu cuối cùng, SQL, Java, sơ đồ Use Case và Activity hoàn chỉnh | OUT_OF_SCOPE | Phạm vi Mission 01 |
-
-Thiết kế cũ được giữ nguyên để tra cứu lịch sử. Những phần bị thay thế chỉ dùng để giải thích nguồn gốc thay đổi.
+Thiết kế cũ về gói tháng, kho và việc khách chọn mã sân đã bị thay thế. Giữ Word để đối chiếu lịch sử. [Ma trận OQ](08_OPEN_QUESTIONS.md) phân biệt việc còn chặn phần triển khai phụ thuộc với backlog.
 
 ## Lịch sử thay đổi
 
 - 2026-12-06 · 0.1 · Soạn bản đầu cho Mission 01.
+- 2026-12-06 · 0.2 · Rà soát và khắc phục tài liệu Mission 01.2A.
+- 2026-12-06 · 0.3 · Đồng bộ quyết định chính cho Mission 01.2B.
