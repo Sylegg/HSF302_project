@@ -1,0 +1,67 @@
+@startuml
+' SD-09 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 48
+skinparam responseMessageBelowArrow true
+hide footbox
+title SD-09 · Điểm và voucher
+
+actor Customer as U
+boundary "Browser / View" as V
+control Controller as C
+control "Service điểm/voucher" as S
+participant Repository as R
+database "SQL Server" as D
+participant "Service Order/Payment" as O
+
+alt Có kết quả thu hoặc hoàn tất phục vụ
+  O -> S: Yêu cầu xét sau khi đã ghi thành công trạng thái nguồn
+  group GD-14 · Xét điểm không trùng
+    S -> R: Đọc Customer, điều kiện, trạng thái thu và phục vụ
+    R -> D: Kiểm Order chính, bổ sung hoặc dịch vụ độc lập và nguồn đã ghi
+    alt Đã thu đủ, đã phục vụ, có tài khoản và nguồn chưa cộng
+      S -> R: Ghi đúng một lần, mỗi 10.000 VND đủ điều kiện được một điểm
+      R -> D: Ghi số nguyên làm tròn xuống trên thực trả sau giảm
+      D --> R: Commit sổ điểm và kết quả, rollback nếu lỗi
+    else Chưa đủ điều kiện hoặc đã cộng
+      R --> S: Không cộng thêm, giữ lịch sử
+    end
+  end
+else Customer yêu cầu đổi hoặc áp voucher
+  U -> V: Chọn ưu đãi hoặc voucher
+  V -> C: Gửi yêu cầu
+  C -> S: Kiểm tài khoản, quyền sở hữu và Order nếu có
+  group GD-15 · Đổi hoặc giữ voucher
+    S -> R: Kiểm điều kiện hiện hành, yêu cầu lặp và xung đột lượt
+    R -> D: Đọc điểm, voucher, Order và ưu đãi
+    alt Đổi hợp lệ và chưa xử lý
+      R -> D: Trừ điểm và cấp voucher trong cùng thao tác
+      D --> R: Commit cả hai hoặc rollback nếu cấp thất bại
+    else Áp hợp lệ cho Order chính có phí sân và số phải thu dương
+      R -> D: Ghi giữ theo mốc áp dụng, tối đa một voucher mỗi Order
+      D --> R: Commit giữ hoặc từ chối nếu tranh voucher
+    else Thiếu điều kiện hoặc yêu cầu lặp
+      R --> S: Giữ dữ liệu, trả lỗi hoặc kết quả đã xử lý
+    end
+  end
+  S --> C: Kết quả đổi hoặc giữ
+  C --> V: Hiện trạng thái voucher và số phải thu
+else Kết quả thu hay hết hạn giữ được xử lý
+  O -> S: Phối hợp sử dụng hoặc trả giữ trong thao tác SD-04
+  S -> R: Kiểm đúng voucher còn giữ trên đúng Order
+  alt Thu được xác minh, giữ hợp lệ
+    R -> D: Chuyển đã dùng đúng một lần cùng GD-06
+  else Thất bại xác minh hoặc hết giữ có thể giải phóng
+    R -> D: Trả giữ có điều kiện cùng GD-06 hoặc GD-07
+  else Tiền muộn, lượt đã được giải phóng
+    R --> S: Không tự dùng lại voucher, chuyển ngoại lệ SD-10
+  end
+end
+note over S,D
+  UC-R-001 vẫn mở, liên kết AD-09 và WF-011.
+  Không có giao dịch mới lồng vào GD-06/GD-07 để đổi trạng thái voucher.
+  OQ-010/011: điểm đã tiêu, voucher tại sân và hoàn một phần.
+end note
+@enduml

@@ -1,0 +1,109 @@
+@startuml
+' SD-04 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 48
+skinparam responseMessageBelowArrow true
+hide footbox
+title SD-04 · Thu online, callback và hết giữ
+
+actor Customer as U
+boundary "Browser / View" as V
+control "Controller / nhận callback" as C
+control Service as S
+participant Repository as R
+database "SQL Server" as D
+participant "Nhà cung cấp thanh toán" as P
+participant "Mốc hết giữ nội bộ" as T
+
+U -> V: Chọn thanh toán online
+V -> C: Yêu cầu thanh toán cho Order
+C -> S: Kiểm phiên, quyền với Order và phương thức
+group GD-05 · Chuẩn bị lần thử
+  S -> R: Kiểm Order, quyền, số phải thu, yêu cầu lặp và giữ hợp lệ
+  R -> D: Kiểm hiện trạng của Order và lần thử trong cùng thao tác được bảo vệ
+  alt Có lần thử đang chờ hoặc chưa rõ kết quả
+    R --> S: Trả tham chiếu hiện tại, không tạo lần thử mới
+  else Đủ điều kiện và chưa có lần thử, hoặc lần trước đã xác nhận thất bại
+    R -> D: Ghi tham chiếu mới nếu yêu cầu chưa được xử lý
+    opt Cần giữ voucher theo mốc áp dụng
+      R -> D: Giữ voucher hợp lệ theo SD-09, không giữ trùng
+    end
+    D --> R: Commit lần thử hoặc rollback khi lỗi/xung đột
+    R --> S: Chỉ báo sẵn sàng khởi tạo khi đã commit lần thử mới
+  else Không đủ điều kiện, yêu cầu lặp hoặc đã thu đủ
+    R --> S: Trả kết quả cũ hoặc lỗi, không tạo lần thử
+  end
+end
+alt Lần thử hiện tại còn chờ hoặc chưa rõ
+  S --> C: Trả lần thử hiện tại hoặc chuyển SD-10 để đối soát
+  C --> V: Hiện trạng thái, không khởi tạo khoản thu mới
+else Không đủ điều kiện, yêu cầu lặp hoặc đã thu
+  S --> C: Trả lỗi hoặc kết quả cũ, không gửi yêu cầu thu
+  C --> V: Trạng thái Order
+else Lần thử sẵn sàng
+  S -> P: Khởi tạo lần thử sandbox, ngoài giao dịch
+  P --> S: Kết quả khởi tạo hoặc chưa rõ
+  S --> C: Hướng dẫn thanh toán hoặc trạng thái chờ đối soát
+  C --> V: Hiện trạng thái lần thử
+end
+
+== Callback và hết hạn có thể đến theo thứ tự khác nhau ==
+note over S,D
+  GD-06 và GD-07 cùng bảo vệ trạng thái giữ/Order.
+  Nếu hai yêu cầu tranh nhau, chỉ chuyển trạng thái hợp lệ được ghi.
+  Giữ online tối đa 15 phút và không quá giờ bắt đầu.
+end note
+alt Nhận callback
+  P ->> C: Gửi kết quả thanh toán
+  C -> S: Chuyển kết quả, kiểm nguồn và chứng cứ
+  opt Cần hỏi kết quả nhà cung cấp để xác minh
+    S -> P: Đối chiếu chứng cứ, ngoài giao dịch
+    P --> S: Kết quả xác minh hoặc chưa rõ
+  end
+  alt Kết quả không xác thực hoặc không đủ căn cứ
+    S --> C: Từ chối hoặc chuyển đối soát SD-10, không xác nhận
+  else Kết quả xác minh được
+    group GD-06 · Ghi kết quả một lần
+      S -> R: Kiểm tham chiếu, số thu, lần đã ghi và hiệu lực giữ hiện tại
+      R -> D: Đọc và cập nhật có điều kiện
+      alt Đã xử lý cùng kết quả cho cùng giao dịch nhà cung cấp
+        D --> R: Trả kết quả cũ, không ghi thêm
+      else Xác minh có khoản thu khác tham chiếu sau khi Order đã ghi thu thành công
+        R -> D: Lưu chứng cứ khoản thu khác để đối soát SD-10
+        D --> R: Commit ngoại lệ hoặc rollback lỗi ghi
+        R --> S: Giữ nguyên khoản thu đã ghi, không xác nhận thêm Booking hoặc voucher
+      else Giữ đã hết hoặc kết quả thu đến muộn
+        D --> R: Ghi ngoại lệ để đối soát SD-10
+      else Nhà cung cấp xác nhận thất bại
+        D --> R: Ghi thất bại, giải phóng voucher đang giữ nếu áp dụng
+      else Thu đủ hợp lệ và Booking vẫn giữ nếu áp dụng
+        R -> D: Ghi thu một lần, voucher dùng nếu có
+        R -> D: Chỉ xác nhận Booking online nếu giữ còn hiệu lực, giữ giá cũ
+        D --> R: Commit hoặc rollback nếu ghi lỗi
+      else Số thu hoặc trạng thái không khớp
+        D --> R: Giữ chứng cứ ngoại lệ, không xác nhận
+      end
+      R --> S: Kết quả ghi hoặc trạng thái cần đối soát
+    end
+    S --> C: Kết quả xử lý callback
+  end
+else Đến mốc hết giữ
+  T -> S: Xét giải phóng giữ đến hạn
+  group GD-07 · Hết hạn giữ
+    S -> R: Kiểm trạng thái và mốc hết hạn hiện tại
+    alt Còn đang giữ và đã đến hạn
+      R -> D: Ghi hết giữ, trả sân, HLV và voucher liên quan
+      D --> R: Commit cùng nhau hoặc rollback khi lỗi
+    else Chưa đến hạn hoặc đã xác nhận/giải phóng
+      R --> S: Không đổi trạng thái
+    end
+  end
+end
+note over S,P
+  Rollback cục bộ không hoàn tác khoản thu bên ngoài.
+  Ghi lỗi/chưa rõ chuyển đối soát, không tự phục hồi Booking.
+  OQ-011/012 và FIND-REQ-015: xử lý voucher, tiền muộn hoặc khoản thu dư sau đối soát vẫn mở.
+end note
+@enduml
