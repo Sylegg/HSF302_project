@@ -1,0 +1,62 @@
+@startuml
+' AD-03 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 14
+skinparam activity {
+  BackgroundColor #F4F8FC
+  BorderColor #25445E
+  DiamondBackgroundColor #FFF8E6
+  DiamondBorderColor #665219
+}
+title AD-03 · Đặt sân định kỳ
+|Customer|
+start
+:Chọn lặp tuần, các thứ, khung giờ và số sân;
+|Hệ thống|
+:Kiểm giới hạn mặc định một tháng và cửa sổ đặt;
+if (Phạm vi xem trước hợp lệ?) then ([có])
+  :Sinh bản xem trước, đánh dấu xung đột từng buổi;
+else ([không])
+  :Trả lỗi hoặc ghi rõ phần vượt giới hạn;
+  note right
+    OQ-005: tương tác kỳ lặp và giới hạn đặt trước
+    cần thống nhất trước phần triển khai phụ thuộc.
+  end note
+  stop
+endif
+|Customer|
+while (Còn buổi xung đột trong danh sách chọn?) is ([có])
+  :Chọn lịch thay thế hoặc loại buổi xung đột;
+  |Hệ thống|
+  :Kiểm lựa chọn và cập nhật bản xem trước;
+  |Customer|
+endwhile ([không])
+if (Còn buổi chọn và khách xác nhận?) then ([có])
+  :Xác nhận danh sách;
+else ([không])
+  :Rời luồng, không tạo buổi;
+  stop
+endif
+|Hệ thống|
+:Kiểm lại tất cả buổi chọn theo lịch hiệu lực,\ngồm online hold, giá, số sân và định danh buổi gốc;
+if (Phát sinh xung đột hoặc điều kiện không đạt?) then ([có])
+  :Báo buổi bị ảnh hưởng để khách xem trước lại,\nkhông tự xác nhận buổi xung đột;
+  stop
+else ([không])
+  :Với từng buổi đủ điều kiện, kiểm và giữ đủ sân\ntrong cùng thao tác được bảo vệ như AD-02;
+  if (Giữ đủ sân cho buổi đang xét?) then ([có])
+    :Sinh Booking và Order chính riêng cho buổi,\nkhông tạo lại buổi gốc đã sinh hoặc đã hủy;
+  else ([không])
+    :Không giữ lẻ sân và không sinh Booking cho buổi,\nbáo xung đột để khách xem trước lại;
+    stop
+  endif
+  :Ghi giá theo ngày giờ thực từng buổi,\ngiữ giá xác nhận, không tự giảm giá theo chuỗi;
+endif
+:Trả kết quả từng buổi, thu đủ theo từng Order,\nkhông thu gộp, hủy/đổi từng buổi qua AD-06;
+note right
+  OQ-006: cách xác nhận từng buổi online nhiều ngày còn mở.
+  Xác nhận chuỗi, giữ sân và xác nhận thu là ba việc riêng.
+end note
+stop
+@enduml
