@@ -1,0 +1,149 @@
+@startuml
+' DRAFT — FOR TEAM REVIEW
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam defaultFontName "DejaVu Sans"
+skinparam linetype polyline
+title Tài khoản, lịch sân, Booking và HLV
+package "Tài khoản và xác minh" as G1 #EDF4FF {
+  class "account" as L01 {
+    PK account_id
+    FK staff_branch_id
+  }
+  class "account_verification" as L02 {
+    PK verification_id
+    FK account_id
+  }
+}
+
+package "Chi nhánh, sân và giá" as G2 #E9F8F2 {
+  class "branch" as L03 {
+    PK branch_id
+  }
+  class "court_type" as L04 {
+    PK court_type_id
+  }
+  class "court" as L05 {
+    PK court_id
+    FK branch_id
+    FK court_type_id
+  }
+  class "operating_hours" as L06 {
+    PK operating_hours_id
+    FK branch_id
+  }
+  class "pricing_rule" as L07 {
+    PK pricing_rule_id
+    FK branch_id
+    FK court_type_id
+  }
+  class "maintenance" as L08 {
+    PK maintenance_id
+    FK created_by_account_id
+  }
+  class "court_allocation" as L09 {
+    PK allocation_id
+    FK court_id
+    FK booking_id
+    FK maintenance_id
+    FK match_tournament_id, match_no
+  }
+}
+
+package "Booking và chuỗi" as G3 #EEF5FF {
+  class "booking" as L10 {
+    PK booking_id
+    FK branch_id
+    FK court_type_id
+    FK occurrence_id
+    FK customer_account_id
+    FK created_by_account_id
+  }
+  class "booking_history" as L11 {
+    PK booking_history_id
+    FK booking_id
+    FK actor_account_id
+  }
+  class "booking_price_block" as L12 {
+    PK booking_price_block_id
+    FK booking_id
+    FK pricing_rule_id
+    FK history_id
+  }
+  class "recurring_series" as L13 {
+    PK series_id
+    FK branch_id
+    FK court_type_id
+    FK requested_by_account_id
+  }
+  class "recurring_slot" as L14 {
+    PK slot_id
+    FK series_id
+  }
+  class "recurring_occurrence" as L15 {
+    PK occurrence_id
+    FK slot_id
+  }
+}
+
+package "Order, dịch vụ và HLV" as G4 #F2EEFF {
+  class "coach" as L20 {
+    PK coach_id
+    FK branch_id
+  }
+  class "coach_availability" as L21 {
+    PK coach_availability_id
+    FK coach_id
+  }
+  class "coach_reservation" as L22 {
+    PK coach_reservation_id
+    FK coach_id
+    FK booking_id
+  }
+}
+
+package "Giải đấu" as G7 #F0F6E4 {
+  class "match" as L33 {
+    PK tournament_id, match_no
+    FK tournament_id
+  }
+}
+
+L01 "0..*" -- "0..1" L03 : L-01-F1 · staff_branch_id
+L02 "0..*" -- "0..1" L01 : L-02-F1 · account_id
+L05 "0..*" -- "1" L03 : L-05-F1 · branch_id
+L05 "0..*" -- "1" L04 : L-05-F2 · court_type_id
+L06 "0..*" -- "1" L03 : L-06-F1 · branch_id
+L07 "0..*" -- "1" L03 : L-07-F1 · branch_id
+L07 "0..*" -- "1" L04 : L-07-F2 · court_type_id
+L08 "0..*" -- "0..1" L01 : L-08-F1 · created_by_account_id
+L09 "0..*" -- "1" L05 : L-09-F1 · court_id
+L09 "0..*" -- "0..1" L10 : L-09-F2 · booking_id
+L09 "0..*" -- "0..1" L08 : L-09-F3 · maintenance_id
+L09 "0..*" -- "0..1" L33 : L-09-F4 · match_tournament_id, match_no
+L10 "0..*" -- "1" L03 : L-10-F1 · branch_id
+L10 "0..*" -- "1" L04 : L-10-F2 · court_type_id
+L10 "0..1" -- "0..1" L15 : L-10-F3 · occurrence_id
+L10 "0..*" -- "0..1" L01 : L-10-F4 · customer_account_id
+L10 "0..*" -- "0..1" L01 : L-10-F5 · created_by_account_id
+L11 "0..*" -- "1" L10 : L-11-F1 · booking_id
+L11 "0..*" -- "0..1" L01 : L-11-F2 · actor_account_id
+L12 "0..*" -- "1" L10 : L-12-F1 · booking_id
+L12 "0..*" -- "0..1" L07 : L-12-F2 · pricing_rule_id
+L12 "0..*" -- "0..1" L11 : L-12-F3 · history_id
+L13 "0..*" -- "1" L03 : L-13-F1 · branch_id
+L13 "0..*" -- "1" L04 : L-13-F2 · court_type_id
+L13 "0..*" -- "0..1" L01 : L-13-F3 · requested_by_account_id
+L14 "0..*" -- "1" L13 : L-14-F1 · series_id
+L15 "0..*" -- "1" L14 : L-15-F1 · slot_id
+L20 "0..*" -- "1" L03 : L-20-F1 · branch_id
+L21 "0..*" -- "1" L20 : L-21-F1 · coach_id
+L22 "0..*" -- "1" L20 : L-22-F1 · coach_id
+L22 "0..*" -- "1" L10 : L-22-F2 · booking_id
+
+legend bottom
+  PK/FK logic; lực lượng theo trạng thái xem RELATIONSHIPS.md.
+  Không biểu diễn cấu trúc vật lý.
+endlegend
+@enduml

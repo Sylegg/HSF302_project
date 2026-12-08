@@ -1,0 +1,64 @@
+@startuml
+left to right direction
+hide circle
+skinparam linetype ortho
+skinparam shadowing false
+title Giải đấu · DRAFT — FOR TEAM REVIEW
+entity "tournament" as E30 {
+  * tournament_id : BIGINT <<PK>>
+}
+entity "team" as E31 {
+  * tournament_id : BIGINT <<PK>>
+  * team_no : INT <<PK>>
+}
+entity "team_member" as E32 {
+  * tournament_id : BIGINT <<PK>>
+  * customer_account_id : BIGINT <<PK>>
+}
+entity "tournament_matches" as E33 {
+  * tournament_id : BIGINT <<PK>>
+  * match_no : INT <<PK>>
+}
+entity "match_team" as E34 {
+  * tournament_id : BIGINT <<PK>>
+  * match_no : INT <<PK>>
+  * team_slot : TINYINT <<PK>>
+}
+entity "match_result_revision" as E35 {
+  * tournament_id : BIGINT <<PK>>
+  * match_no : INT <<PK>>
+  * revision_no : INT <<PK>>
+}
+entity "match_progression" as E36 {
+  * tournament_id : BIGINT <<PK>>
+  * target_match_no : INT <<PK>>
+  * target_slot : TINYINT <<PK>>
+}
+package "Tham chiếu ngoài miền" {
+entity "account" as E01 <<tham chiếu>> {
+  * account_id : BIGINT <<PK>>
+}
+entity "branch" as E03 <<tham chiếu>> {
+  * branch_id : BIGINT <<PK>>
+}
+entity "court_allocation" as E09 <<tham chiếu>> {
+  * allocation_id : BIGINT <<PK>>
+}
+}
+E33 |o--o{ E09 : match_tournament_id, match_no
+E03 ||--o{ E30 : branch_id
+E01 ||--o{ E30 : created_by_account_id
+E30 ||--o{ E31 : tournament_id
+E01 ||--o{ E31 : submitted_by_account_id
+E31 ||--o{ E32 : tournament_id, team_no
+E01 ||--o{ E32 : customer_account_id
+E30 ||--o{ E33 : tournament_id
+E33 ||--o{ E34 : tournament_id, match_no
+E31 ||--o{ E34 : tournament_id, team_no
+E33 ||--o{ E35 : tournament_id, match_no
+E31 ||--o{ E35 : tournament_id, winner_team_no
+E01 ||--o{ E35 : recorded_by_account_id
+E33 ||--o{ E36 : tournament_id, target_match_no
+E33 |o--o{ E36 : tournament_id, source_match_no
+E31 |o--o{ E36 : tournament_id, bye_team_no
+@enduml
