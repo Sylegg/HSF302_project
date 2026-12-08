@@ -360,6 +360,7 @@ export interface TournamentTeam {
   status: 'pending' | 'approved' | 'rejected';
   rejectReason?: string;
   isCurrentUserTeam?: boolean;
+  registeredByAccountId?: string;
 }
 
 export interface MatchRevision {
@@ -372,9 +373,11 @@ export interface MatchRevision {
 
 export interface TournamentMatch {
   id: string;
-  round: 1 | 2 | 3; // 1: Tứ kết (8), 2: Bán kết (4), 3: Chung kết (2)
+  round: number;
   roundLabel: string;
   matchOrder: number;
+  nextMatchId?: string;
+  nextSlot?: 'A' | 'B';
   teamAName: string;
   teamBName: string; // Can be 'BYE' or 'Chờ xác định'
   isBye?: boolean;

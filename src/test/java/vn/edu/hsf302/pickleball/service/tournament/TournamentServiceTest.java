@@ -76,4 +76,56 @@ class TournamentServiceTest {
                 .extracting(error -> ((ContractException) error).code()).isEqualTo("VALIDATION_FAILED");
         verifyNoInteractions(tournaments, branches);
     }
+
+    /** Kiểm tra sửa giải đã đóng mà vẫn giữ trạng thái hiện tại. */
+    @Test
+    void closedTournamentCanBeEditedWithoutReopeningRegistration() {
+        var tournament = new Tournament(5L, 1L);
+        ReflectionTestUtils.setField(tournament, "id", 8L);
+        tournament.configure(null, null, 16, null);
+        tournament.closeRegistration();
+        when(tournaments.findForUpdate(8L, 5L)).thenReturn(Optional.of(tournament));
+        when(tournaments.countOccupiedTeamSlots(8L)).thenReturn(4L);
+        when(tournaments.save(tournament)).thenReturn(tournament);
+
+        assertThatThrownBy(() -> service.saveTournament(admin, 5L, 8L, new TournamentRequest(null, null, 3, null)))
+                .isInstanceOf(ContractException.class)
+                .extracting(error -> ((ContractException) error).code()).isEqualTo("STATE_CONFLICT");
+        assertThat(tournament.getMaxTeams()).isEqualTo(16);
+        var updated = service.saveTournament(admin, 5L, 8L, new TournamentRequest(null, null, 4, "Cúp"));
+        assertThat(updated.status()).isEqualTo("registration_closed");
+        assertThat(updated.maxTeams()).isEqualTo(4);
+    }
+
+    /** Kiểm tra xóa mềm bản nháp hoặc giải đã đóng đăng ký. */
+    @Test
+    void adminCanCancelDraftOrClosedTournamentAndRetry() {
+        for (boolean closed : List.of(false, true)) {
+            var tournament = new Tournament(5L, 1L);
+            if (closed) tournament.closeRegistration();
+            when(tournaments.findForUpdate(8L, 5L)).thenReturn(Optional.of(tournament));
+
+            service.deleteTournament(admin, 5L, 8L);
+            service.deleteTournament(admin, 5L, 8L);
+            assertThat(tournament.getStatus()).isEqualTo("cancelled");
+        }
+    }
+
+    /** Kiểm tra giới hạn trạng thái và quyền khi xóa. */
+    @Test
+    void openTournamentCannotBeEditedOrDeletedAndStaffCannotDelete() {
+        var tournament = new Tournament(5L, 1L);
+        tournament.openRegistration();
+        when(tournaments.findForUpdate(8L, 5L)).thenReturn(Optional.of(tournament));
+
+        assertThatThrownBy(() -> service.saveTournament(admin, 5L, 8L, new TournamentRequest(null, null, 16, null)))
+                .isInstanceOf(ContractException.class)
+                .extracting(error -> ((ContractException) error).code()).isEqualTo("STATE_CONFLICT");
+        assertThatThrownBy(() -> service.deleteTournament(admin, 5L, 8L))
+                .isInstanceOf(ContractException.class)
+                .extracting(error -> ((ContractException) error).code()).isEqualTo("STATE_CONFLICT");
+        assertThatThrownBy(() -> service.deleteTournament(new Actor(3L, "staff", 5L), 5L, 8L))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(tournament.getStatus()).isEqualTo("registration_open");
+    }
 }

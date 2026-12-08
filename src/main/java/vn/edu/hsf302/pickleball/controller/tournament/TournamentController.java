@@ -5,6 +5,7 @@ import static vn.edu.hsf302.pickleball.support.VenueValidation.page;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -59,13 +60,22 @@ public class TournamentController {
         return service.saveTournament(principal.actor(), id(branchId), null, request);
     }
 
-    /** Cập nhật cấu hình giải nháp. */
+    /** Cập nhật cấu hình giải. */
     @PutMapping(ADMIN + "/{tournamentId}")
     TournamentView update(@AuthenticationPrincipal AccountPrincipal principal,
             @PathVariable String branchId,
             @PathVariable String tournamentId,
             @RequestBody TournamentRequest request) {
         return service.saveTournament(principal.actor(), id(branchId), id(tournamentId), request);
+    }
+
+    /** Xóa giải nháp hoặc giải đã đóng đăng ký. */
+    @DeleteMapping(ADMIN + "/{tournamentId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void delete(@AuthenticationPrincipal AccountPrincipal principal,
+            @PathVariable String branchId,
+            @PathVariable String tournamentId) {
+        service.deleteTournament(principal.actor(), id(branchId), id(tournamentId));
     }
 
     /** Công bố giải đấu. */

@@ -45,6 +45,7 @@ class DevelopmentAccounts implements ApplicationRunner {
         insertAccount("admin", null, "+12025550100", "admin@example.invalid");
         insertAccount("staff", branchId, "+12025550101", "staff@example.invalid");
         insertAccount("customer", null, "+12025550102", "customer@example.invalid");
+        insertAccount("customer", null, "+12025550103", "partner@example.invalid");
     }
 
     private void insertAccount(String role, Long branchId, String phone, String email) {

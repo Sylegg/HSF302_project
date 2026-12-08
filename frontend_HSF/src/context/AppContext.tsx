@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { repairTwoTeamBracket } from '../utils/tournamentBracket';
 import {
   Booking,
   Branch,
@@ -104,6 +105,30 @@ interface AppContextValue {
   redeemVoucherOffer: (offerId: string) => boolean;
 }
 
+const tournamentCatalogKey = 'pickleball:demo-tournament-catalog:v1';
+type TournamentCatalogEntry = Omit<Tournament, 'teams' | 'matches'> & Partial<Pick<Tournament, 'teams' | 'matches'>>;
+
+// Share demo tournament data between tabs.
+function restoreTournamentCatalog(raw: string | null, current: Tournament[]): Tournament[] {
+  if (!raw) return current;
+  try {
+    const catalog: TournamentCatalogEntry[] = JSON.parse(raw);
+    if (!Array.isArray(catalog) || catalog.some(entry => !entry || typeof entry.id !== 'string')) {
+      return current;
+    }
+    return catalog.map(entry => {
+      const existing = current.find(tournament => tournament.id === entry.id);
+      return repairTwoTeamBracket({
+        ...entry,
+        teams: entry.teams ?? existing?.teams ?? [],
+        matches: entry.matches ?? existing?.matches ?? [],
+      });
+    });
+  } catch {
+    return current;
+  }
+}
+
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -135,7 +160,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [voucherOffers, setVoucherOffers] = useState<VoucherOffer[]>(INITIAL_VOUCHER_OFFERS);
   const [customerVouchers, setCustomerVouchers] = useState<CustomerVoucher[]>(INITIAL_CUSTOMER_VOUCHERS);
   const [loyaltyHistory, setLoyaltyHistory] = useState<LoyaltyTransaction[]>(INITIAL_LOYALTY_HISTORY);
-  const [tournaments, setTournaments] = useState<Tournament[]>(INITIAL_TOURNAMENTS);
+  const [tournaments, setTournaments] = useState<Tournament[]>(() => {
+    try {
+      return restoreTournamentCatalog(window.localStorage.getItem(tournamentCatalogKey), INITIAL_TOURNAMENTS);
+    } catch {
+      return INITIAL_TOURNAMENTS;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const serialized = JSON.stringify(tournaments);
+      if (window.localStorage.getItem(tournamentCatalogKey) !== serialized) {
+        window.localStorage.setItem(tournamentCatalogKey, serialized);
+      }
+    } catch {
+      // Keep the current tab usable when storage is unavailable.
+    }
+  }, [tournaments]);
+
+  useEffect(() => {
+    const syncCatalog = (event: StorageEvent) => {
+      if (event.key === tournamentCatalogKey && event.newValue) {
+        setTournaments(current => restoreTournamentCatalog(event.newValue, current));
+      }
+    };
+    window.addEventListener('storage', syncCatalog);
+    return () => window.removeEventListener('storage', syncCatalog);
+  }, []);
   const [dailyReports] = useState<DailyReportRow[]>(INITIAL_DAILY_REPORTS);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 

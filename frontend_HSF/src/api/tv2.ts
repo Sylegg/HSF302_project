@@ -13,11 +13,14 @@ export function apiMessage(error: unknown) {
   if (fields) return fields;
   if (error.status === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
   if (error.status === 403) return 'Bạn không có quyền thao tác hoặc phiên CSRF đã hết hiệu lực.';
+  if (error.status >= 500 && !error.problem?.detail) {
+    return 'Backend chưa phản hồi. Vui lòng thử lại sau khi máy chủ sẵn sàng.';
+  }
   return error.message;
 }
 
 type Csrf = { headerName: string; token: string };
-type Method = 'GET' | 'POST' | 'PUT';
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 export async function api<T>(path: string, method: Method = 'GET', data?: unknown, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json, application/problem+json' };
   if (method !== 'GET') {

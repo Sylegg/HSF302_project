@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { apiMessage } from '../../api/tv2';
 import { Button, InlineBanner, SelectInput, TextInput } from '../../components/ui/Primitives';
-import { useFoundationSession } from '../../context/FoundationSession';
+import { useFoundationSession } from '../../context/foundationSessionContext';
 
 const accounts = [
   { value: '+12025550100', label: 'Admin' },
   { value: '+12025550101', label: 'Staff' },
   { value: '+12025550102', label: 'Customer' },
+  { value: '+12025550103', label: 'Customer đồng đội' },
 ];
 
 const destinations = {
@@ -17,9 +18,18 @@ const destinations = {
   customer: '/availability',
 };
 
+const tournamentDestinations = {
+  admin: '/admin/tournaments',
+  staff: '/ops/tournaments',
+  customer: '/tournaments',
+};
+
 export default function DemoLoginPage() {
   const { loading, login } = useFoundationSession();
   const navigate = useNavigate();
+  const navigationState = useLocation().state;
+  const fromTournament = navigationState?.fromTournament === true;
+  const registrationTournamentId: unknown = navigationState?.registrationTournamentId;
   const [identifier, setIdentifier] = useState(accounts[2].value);
   const [password, setPassword] = useState('');
   const [pending, setPending] = useState(false);
@@ -32,7 +42,10 @@ export default function DemoLoginPage() {
     setError('');
     try {
       const account = await login(identifier, password);
-      navigate(destinations[account.role]);
+      const target = account.role === 'customer' && typeof registrationTournamentId === 'string'
+        ? `/tournaments/${encodeURIComponent(registrationTournamentId)}`
+        : (fromTournament ? tournamentDestinations : destinations)[account.role];
+      navigate(navigationState?.demoTournamentMode ? '/demo' + target : target, { replace: true });
     } catch (cause) {
       setError(apiMessage(cause));
     } finally {

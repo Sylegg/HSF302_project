@@ -1,0 +1,79 @@
+package vn.edu.hsf302.pickleball.service.tournament;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import vn.edu.hsf302.pickleball.dto.Actor;
+import vn.edu.hsf302.pickleball.dto.tournament.TeamRegistrationView;
+import vn.edu.hsf302.pickleball.dto.tournament.TeamRequest;
+import vn.edu.hsf302.pickleball.entity.tournament.Tournament;
+import vn.edu.hsf302.pickleball.exception.ContractException;
+import vn.edu.hsf302.pickleball.repository.tournament.TournamentRepository;
+import vn.edu.hsf302.pickleball.repository.tournament.TournamentTeamRepository;
+import vn.edu.hsf302.pickleball.service.tournament.impl.TournamentRegistrationServiceImpl;
+
+class TournamentRegistrationServiceTest {
+    private final TournamentRepository tournaments = mock(TournamentRepository.class);
+    private final TournamentTeamRepository teams = mock(TournamentTeamRepository.class);
+    private final TournamentRegistrationService service = new TournamentRegistrationServiceImpl(tournaments, teams);
+    private final Actor customer = new Actor(3L, "customer", null);
+    private final TeamRequest request = new TeamRequest("Đội đôi", List.of("3", "4"));
+
+    /** Kiểm tra xác nhận và đọc lại đăng ký theo tài khoản. */
+    @Test
+    void confirmsAnEligibleTeamAndReadsTheCustomerRegistration() {
+        prepareOpenTournament();
+        var confirmed = new TeamRegistrationView(1, "confirmed");
+        when(teams.insertConfirmed(8L, 3L, 4L, "Đội đôi")).thenReturn(confirmed);
+
+        assertThat(service.registerTeam(customer, 8L, request)).isEqualTo(confirmed);
+        when(teams.findRegistration(8L, 3L)).thenReturn(Optional.of(confirmed));
+        assertThat(service.readOwnRegistration(customer, 8L)).isEqualTo(confirmed);
+    }
+
+    /** Kiểm tra mỗi Customer chỉ thuộc một đội trong giải. */
+    @Test
+    void rejectsAPartnerAlreadyRegisteredInTheTournament() {
+        prepareOpenTournament();
+        when(teams.findRegistration(8L, 4L)).thenReturn(Optional.of(new TeamRegistrationView(1, "confirmed")));
+
+        assertThatThrownBy(() -> service.registerTeam(customer, 8L, request))
+                .isInstanceOf(ContractException.class).hasMessageContaining("đã thuộc đội khác");
+    }
+
+    /** Kiểm tra giới hạn số đội khi giải đã đủ suất. */
+    @Test
+    void rejectsAFullTournament() {
+        prepareOpenTournament();
+        when(tournaments.countOccupiedTeamSlots(8L)).thenReturn(2L);
+
+        assertThatThrownBy(() -> service.registerTeam(customer, 8L, request))
+                .isInstanceOf(ContractException.class).hasMessageContaining("đã đủ số đội");
+    }
+
+    /** Kiểm tra người gửi phải thuộc chính đội đăng ký. */
+    @Test
+    void rejectsARequestThatOmitsTheAuthenticatedCustomer() {
+        var otherTeam = new TeamRequest(null, List.of("4", "5"));
+
+        assertThatThrownBy(() -> service.registerTeam(customer, 8L, otherTeam))
+                .isInstanceOf(ContractException.class).hasMessageContaining("tài khoản của bạn");
+        verifyNoInteractions(tournaments, teams);
+    }
+
+    /** Chuẩn bị một giải đang mở với hai tài khoản hợp lệ. */
+    private void prepareOpenTournament() {
+        var tournament = new Tournament(1L, 1L);
+        tournament.configure(null, null, 2, null);
+        tournament.openRegistration();
+        when(tournaments.lockForRegistration(8L)).thenReturn(Optional.of(tournament));
+        when(teams.lockActiveCustomer(3L)).thenReturn(true);
+        when(teams.lockActiveCustomer(4L)).thenReturn(true);
+    }
+}

@@ -29,6 +29,9 @@ public class TournamentServiceImpl implements TournamentService {
     private static final List<String> PUBLISHED =
             List.of("registration_open", "registration_closed", "in_progress", "completed");
 
+    private static final List<String> EDITABLE = List.of("draft", "registration_closed");
+    private static final String CANCELLED = "cancelled";
+
     private final TournamentRepository tournaments;
     private final BranchRepository branches;
 
@@ -43,10 +46,10 @@ public class TournamentServiceImpl implements TournamentService {
     public PageView<TournamentView> listManaged(Actor actor, long branchId, PageQuery page) {
         requireBranchOperator(actor, branchId);
         requireExistingBranch(branchId);
-        return pageView(tournaments.findByBranchId(branchId, pageable(page)));
+        return pageView(tournaments.findByBranchIdAndStatusNot(branchId, CANCELLED, pageable(page)));
     }
 
-    /** Kiểm tra và lưu cấu hình giải nháp. */
+    /** Kiểm tra và lưu cấu hình giải. */
     @Override
     @Transactional
     public TournamentView saveTournament(Actor actor, long branchId, Long id, TournamentRequest request) {
@@ -71,10 +74,27 @@ public class TournamentServiceImpl implements TournamentService {
             tournament = new Tournament(branchId, actor.accountId());
         } else {
             tournament = lockTournament(branchId, id);
-            requireStatus(tournament, "draft");
+            requireEditable(tournament);
+            if ("registration_closed".equals(tournament.getStatus()) && capacity < tournament.getMaxTeams()
+                    && capacity < tournaments.countOccupiedTeamSlots(id)) {
+                throw ContractException.stateConflict("Số đội tối đa không thể thấp hơn số đội đang giữ suất.");
+            }
         }
         tournament.configure(start, end, capacity, prize);
         return view(tournaments.save(tournament));
+    }
+
+    /** Xóa mềm giải nháp hoặc giải đã đóng đăng ký. */
+    @Override
+    @Transactional
+    public void deleteTournament(Actor actor, long branchId, long id) {
+        requireAdmin(actor);
+        Tournament tournament = lockTournament(branchId, id);
+        if (CANCELLED.equals(tournament.getStatus())) {
+            return;
+        }
+        requireEditable(tournament);
+        tournament.cancel();
     }
 
     /** Mở đăng ký khi công bố giải. */
@@ -95,7 +115,7 @@ public class TournamentServiceImpl implements TournamentService {
     @Override
     public TournamentView readManaged(Actor actor, long branchId, long id) {
         requireBranchOperator(actor, branchId);
-        return tournaments.findByIdAndBranchId(id, branchId)
+        return tournaments.findByIdAndBranchIdAndStatusNot(id, branchId, CANCELLED)
                 .map(TournamentServiceImpl::view).orElseThrow(ContractException::notFound);
     }
 
@@ -137,6 +157,13 @@ public class TournamentServiceImpl implements TournamentService {
     private void requireExistingBranch(long branchId) {
         if (!branches.existsById(branchId)) {
             throw ContractException.notFound();
+        }
+    }
+
+    /** Kiểm tra giải đang ở trạng thái cho phép sửa hoặc xóa. */
+    private static void requireEditable(Tournament tournament) {
+        if (!EDITABLE.contains(tournament.getStatus())) {
+            throw ContractException.stateConflict("Chỉ được sửa hoặc xóa giải nháp và giải đã đóng đăng ký.");
         }
     }
 

@@ -1,4 +1,4 @@
-import { tv2DemoLoginPath, useOptionalFoundationSession } from '../../context/FoundationSession';
+import { tv2DemoLoginPath, useAccountSession, useOptionalFoundationSession } from '../../context/foundationSessionContext';
 import { apiMessage } from '../../api/tv2';
 import React, { useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
@@ -77,6 +77,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   } = useApp();
 
   const session = useOptionalFoundationSession();
+  const accountSession = useAccountSession();
   const account = session?.account;
   const livePage = session !== null;
   const location = useLocation();
@@ -90,6 +91,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [demoExpanded, setDemoExpanded] = useState(false);
   const [quickSearch, setQuickSearch] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   const isAuthPage =
     pathname === '/login' ||
@@ -97,6 +99,53 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     pathname === '/register/verify' ||
     pathname === '/forgot-password' ||
     (import.meta.env.DEV && pathname === tv2DemoLoginPath);
+
+  const fromTournament = /^\/(?:demo\/)?(?:admin\/|ops\/)?tournaments(?:\/|$)/.test(pathname);
+  const demoTournamentMode = fromTournament && pathname.startsWith('/demo/');
+
+  async function signOut(changeAccount: boolean) {
+    if (!accountSession?.account || signingOut) return;
+    setSigningOut(true);
+    try {
+      await accountSession.logout();
+      navigate(changeAccount ? tv2DemoLoginPath : '/availability', {
+        replace: true,
+        state: changeAccount ? { fromTournament, demoTournamentMode } : undefined,
+      });
+    } catch (error) {
+      addToast(apiMessage(error), 'error');
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
+  const accountControls = !isAuthPage && (accountSession?.account || import.meta.env.DEV) && (
+    accountSession?.account ? (
+      <details key={pathname} className="relative shrink-0">
+        <summary className="list-none cursor-pointer rounded-control border border-line px-3 py-2 text-xs font-semibold text-ink hover:bg-surface-muted [&::-webkit-details-marker]:hidden">
+          Tài khoản
+        </summary>
+        <div className="absolute right-0 top-full z-50 mt-2 w-48 space-y-1 rounded-control border border-line bg-surface p-2 shadow-elevated">
+          <p className="px-2 py-1 text-xs text-ink-secondary">{labels[accountSession.account.role]}</p>
+          {import.meta.env.DEV && (
+            <button type="button" disabled={signingOut} onClick={() => void signOut(true)}
+              className="w-full rounded-control px-2 py-2 text-left text-sm text-ink hover:bg-surface-muted disabled:opacity-50">
+              Đổi tài khoản demo
+            </button>
+          )}
+          <button type="button" disabled={signingOut} onClick={() => void signOut(false)}
+            className="w-full rounded-control px-2 py-2 text-left text-sm text-ink hover:bg-surface-muted disabled:opacity-50">
+            Đăng xuất
+          </button>
+        </div>
+      </details>
+    ) : !livePage && (
+      <Link to={tv2DemoLoginPath} state={{ fromTournament, demoTournamentMode }}
+        className="shrink-0 rounded-control border border-line px-3 py-2 text-xs font-semibold text-brand hover:bg-surface-muted">
+        Tài khoản demo
+      </Link>
+    )
+  );
 
   const isOpsOrAdminRole = role === 'Staff' || role === 'Admin';
   const assignedBranch = branches.find((b) => b.id === staffAssignedBranchId);
@@ -418,6 +467,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     </p>
                   </div>
                 </div>
+                {accountControls}
               </div>
             </header>
 
@@ -515,6 +565,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     </Link>
                   </>
                 )}
+
+                {accountControls}
 
                 <button
                   type="button"
@@ -632,14 +684,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </footer>
         </div>
       )}
-
-      {session?.account && !isAuthPage && <button type="button"
-        className="fixed bottom-3 left-3 z-40 bg-surface border border-line rounded-control px-3 py-2 text-sm"
-        onClick={() => void session.logout()
-          .then(() => navigate(import.meta.env.DEV ? tv2DemoLoginPath : '/', { replace: true }))
-          .catch(error => addToast(apiMessage(error), 'error'))}>
-        Đăng xuất TV2
-      </button>}
 
       {/* ===================================================
           FLOATING DEMO MODE SWITCHER (Bottom-right, collapsible)

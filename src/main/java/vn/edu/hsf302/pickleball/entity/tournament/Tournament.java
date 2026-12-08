@@ -55,6 +55,9 @@ public class Tournament {
     /** Chuyển giải sang trạng thái đóng đăng ký. */
     public void closeRegistration() { status = "registration_closed"; }
 
+    /** Chuyển giải sang trạng thái đã hủy. */
+    public void cancel() { status = "cancelled"; }
+
     /** Trả ID của giải. */
     public Long getId() { return id; }
     /** Trả ID chi nhánh tổ chức. */

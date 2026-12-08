@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ApiError, apiMessage, list } from '../../api/tv2';
 import type { Account, BranchOption } from '../../api/tv2';
-import { tv2DemoLoginPath, useFoundationSession } from '../../context/FoundationSession';
+import { tv2DemoLoginPath, useFoundationSession } from '../../context/foundationSessionContext';
 import { Button, InlineBanner, SelectInput } from '../../components/ui/Primitives';
 import { SkeletonPageBlock } from '../../components/ui/Overlays';
 
@@ -67,7 +67,7 @@ export function DataPanel({ loading, error, refresh, empty, children }: {
   return <>{children}</>;
 }
 
-export function Access({ roles, children }: { roles: Account['role'][]; children: (account: Account) => ReactNode }) {
+export function Access({ roles, children, loginState }: { roles: Account['role'][]; children: (account: Account) => ReactNode; loginState?: unknown }) {
   const { account, error, loading, reload } = useFoundationSession();
   if (loading) return <SkeletonPageBlock />;
   if (error) return <Notice error={error} retry={reload} />;
@@ -75,7 +75,7 @@ export function Access({ roles, children }: { roles: Account['role'][]; children
     {import.meta.env.DEV ? (
       <>
         <p>Đăng nhập bằng tài khoản demo để kiểm thử chức năng này.</p>
-        <Link to={tv2DemoLoginPath} className="text-brand font-semibold">Đăng nhập demo TV2</Link>
+        <Link to={tv2DemoLoginPath} state={loginState} className="text-brand font-semibold">Đăng nhập demo TV2</Link>
       </>
     ) : <p>Phiên đăng nhập TV2 đang chờ tích hợp với module Account.</p>}
   </div>;

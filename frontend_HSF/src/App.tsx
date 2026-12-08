@@ -1,7 +1,8 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
-import { FoundationSession, tv2DemoLoginPath } from './context/FoundationSession';
+import { FoundationSession } from './context/FoundationSession';
+import { tv2DemoLoginPath } from './context/foundationSessionContext';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorStateScreen, SkeletonPageBlock } from './components/ui/Overlays';
 
@@ -101,6 +102,15 @@ const CustomerLoyaltyPage = lazy(() =>
 const AdminVoucherOffersPage = lazy(() =>
   import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.AdminVoucherOffersPage }))
 );
+const PublishedTournamentListPage = lazy(() =>
+  import('./pages/TournamentLifecyclePages').then(m => ({ default: m.PublishedTournamentListPage }))
+);
+const PublishedTournamentDetailPage = lazy(() =>
+  import('./pages/TournamentLifecyclePages').then(m => ({ default: m.PublishedTournamentDetailPage }))
+);
+const ManageTournamentLifecyclePage = lazy(() =>
+  import('./pages/TournamentLifecyclePages').then(m => ({ default: m.ManageTournamentLifecyclePage }))
+);
 const TournamentsListPage = lazy(() =>
   import('./pages/TournamentCoachReportPages').then((m) => ({ default: m.TournamentsListPage }))
 );
@@ -122,7 +132,7 @@ const ReportsPage = lazy(() =>
 
 export const App: React.FC = () => {
   return (
-    <BrowserRouter>
+    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <FoundationSession>
       <AppProvider>
         <AppShell>
@@ -183,10 +193,16 @@ export const App: React.FC = () => {
               <Route path="/admin/voucher-offers" element={<AdminVoucherOffersPage />} />
 
               {/* TV5 Tournaments, Coaches, Dashboard & Reports */}
-              <Route path="/tournaments" element={<TournamentsListPage />} />
-              <Route path="/tournaments/:id" element={<TournamentDetailPage />} />
-              <Route path="/admin/tournaments" element={<ManageTournamentsPage adminMode />} />
-              <Route path="/ops/tournaments" element={<ManageTournamentsPage adminMode={false} />} />
+              <Route path="/tournaments" element={<PublishedTournamentListPage />} />
+              <Route path="/tournaments/:id" element={<PublishedTournamentDetailPage />} />
+              <Route path="/admin/tournaments" element={<ManageTournamentLifecyclePage adminMode />} />
+              <Route path="/ops/tournaments" element={<ManageTournamentLifecyclePage />} />
+              {import.meta.env.DEV && <>
+                <Route path="/demo/tournaments" element={<TournamentsListPage />} />
+                <Route path="/demo/tournaments/:id" element={<TournamentDetailPage />} />
+                <Route path="/demo/admin/tournaments" element={<ManageTournamentsPage adminMode />} />
+                <Route path="/demo/ops/tournaments" element={<ManageTournamentsPage />} />
+              </>}
               <Route path="/admin/coaches" element={<AdminCoachesPage />} />
               <Route path="/ops/dashboard" element={<OpsDashboardPage />} />
               <Route path="/admin/reports" element={<ReportsPage />} />

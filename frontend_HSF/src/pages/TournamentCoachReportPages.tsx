@@ -19,6 +19,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { tv2DemoLoginPath, useAccountSession } from '../context/foundationSessionContext';
 import { TODAY_STR } from '../data/mockData';
 import {
   Coach,
@@ -53,17 +54,60 @@ import {
   PageStateBoundary,
 } from '../components/ui/Overlays';
 import { CourtScheduleGrid } from '../components/domain/CourtScheduleGrid';
+import { Access } from './tv2/Shared';
+import { findTournamentCourtConflict } from '../utils/tournamentSchedule';
+import { applyTournamentResult, buildTournamentBracket, getMatchOutcome, getTournamentResult, isPlayableMatch } from '../utils/tournamentBracket';
 
 /* =========================================================
    REUSABLE SINGLE-ELIMINATION BRACKET COMPONENT (With BYE & Connector Lines)
 ========================================================= */
+function TournamentResultSummary({ tournament }: { tournament: Tournament }) {
+  const result = getTournamentResult(tournament);
+  if (!result) return null;
+
+  return (
+    <section aria-label="Kết quả giải đấu" className="card-surface border border-brand/40 p-5">
+      <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+        <Trophy className="h-5 w-5 text-brand" aria-hidden="true" />
+        Kết quả giải đấu
+      </h2>
+      <dl className="mt-4 grid gap-4 text-sm sm:grid-cols-3">
+        <div>
+          <dt className="text-ink-secondary">Vô địch</dt>
+          <dd className="font-bold text-brand">{result.winner}</dd>
+        </div>
+        <div>
+          <dt className="text-ink-secondary">Á quân</dt>
+          <dd className="font-semibold text-ink">{result.loser}</dd>
+        </div>
+        <div>
+          <dt className="text-ink-secondary">Tỉ số chung kết</dt>
+          <dd className="font-semibold text-ink">{result.score}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+function MatchOutcomeLabels({ match }: { match: TournamentMatch }) {
+  const result = getMatchOutcome(match);
+  if (!result) return null;
+
+  return (
+    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+      <span className="font-semibold text-brand">Thắng: {result.winner}</span>
+      <span className="text-ink-secondary">Thua: {result.loser}</span>
+    </div>
+  );
+}
+
 const SingleEliminationBracket: React.FC<{
   matches: TournamentMatch[];
   onSelectMatch?: (m: TournamentMatch) => void;
 }> = ({ matches, onSelectMatch }) => {
-  const qf = matches.filter((m) => m.round === 1).sort((a, b) => a.matchOrder - b.matchOrder);
-  const sf = matches.filter((m) => m.round === 2).sort((a, b) => a.matchOrder - b.matchOrder);
-  const fin = matches.filter((m) => m.round === 3);
+  const rounds = [...new Set(matches.map(match => match.round))]
+    .sort((a, b) => a - b)
+    .map(round => matches.filter(match => match.round === round).sort((a, b) => a.matchOrder - b.matchOrder));
 
   if (matches.length === 0) {
     return (
@@ -126,44 +170,15 @@ const SingleEliminationBracket: React.FC<{
 
   return (
     <div className="overflow-x-auto pb-4">
-      <div className="relative min-w-[880px] grid grid-cols-3 gap-10 items-center p-4">
-        {/* Background SVG Connector Lines */}
-        <svg
-          viewBox="0 0 880 520"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-          className="absolute inset-0 w-full h-full pointer-events-none"
-        >
-          {/* QF 1 & 2 -> SF 1 */}
-          <path d="M 272 95 H 296 V 155 H 316" fill="none" stroke="#C8D3CE" strokeWidth="2" />
-          <path d="M 272 215 H 296 V 155 H 316" fill="none" stroke="#C8D3CE" strokeWidth="2" />
-          {/* QF 3 & 4 -> SF 2 */}
-          <path d="M 272 335 H 296 V 395 H 316" fill="none" stroke="#C8D3CE" strokeWidth="2" />
-          <path d="M 272 455 H 296 V 395 H 316" fill="none" stroke="#C8D3CE" strokeWidth="2" />
-          {/* SF 1 & 2 -> Final */}
-          <path d="M 568 155 H 594 V 275 H 616" fill="none" stroke="#0B6E4F" strokeWidth="2" strokeOpacity="0.55" />
-          <path d="M 568 395 H 594 V 275 H 616" fill="none" stroke="#0B6E4F" strokeWidth="2" strokeOpacity="0.55" />
-        </svg>
-
-        {/* Column 1: Tứ kết */}
-        <div className="relative z-10 space-y-4">
-          <p className="text-xs font-bold text-ink-secondary">Vòng Tứ kết (8 nhánh)</p>
-          <div className="space-y-4">{qf.map(renderMatchCard)}</div>
-        </div>
-
-        {/* Column 2: Bán kết */}
-        <div className="relative z-10 space-y-4">
-          <p className="text-xs font-bold text-ink-secondary">Vòng Bán kết</p>
-          <div className="space-y-24 py-8">{sf.map(renderMatchCard)}</div>
-        </div>
-
-        {/* Column 3: Chung kết */}
-        <div className="relative z-10 space-y-4">
-          <p className="text-xs font-bold text-brand flex items-center gap-1.5">
-            <Trophy className="w-4 h-4" /> Trận Chung kết
-          </p>
-          <div className="py-20">{fin.map(renderMatchCard)}</div>
-        </div>
+      <div className="grid w-max gap-8 p-4" style={{ gridTemplateColumns: `repeat(${rounds.length}, minmax(16rem, 1fr))` }}>
+        {rounds.map((round, index) => (
+          <div key={round[0].round} className="space-y-4">
+            <p className="text-xs font-bold text-ink-secondary">
+              {index === rounds.length - 1 ? 'Chung kết' : round[0].roundLabel.replace(/\s+\d+$/, '')}
+            </p>
+            <div className="space-y-4">{round.map(renderMatchCard)}</div>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -280,9 +295,9 @@ export const TournamentsListPage: React.FC = () => {
                       <Button
                         variant="primary"
                         fullWidth
-                        onClick={() => navigate(`/tournaments/${trn.id}`)}
+                        onClick={() => navigate(`/demo/tournaments/${trn.id}`)}
                       >
-                        Xem chi tiết & Sơ đồ thi đấu
+                        {trn.status === 'open' && regCount < trn.maxTeams ? 'Xem giải và đăng ký' : 'Xem chi tiết'}
                       </Button>
                     </div>
                   </div>
@@ -302,6 +317,7 @@ export const TournamentsListPage: React.FC = () => {
 export const TournamentDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const session = useAccountSession();
   const {
     role,
     currentUser,
@@ -320,21 +336,33 @@ export const TournamentDetailPage: React.FC = () => {
   const [partnerPhone, setPartnerPhone] = useState('');
   const [regError, setRegError] = useState<string | undefined>();
 
-  const trn = tournaments.find((t) => t.id === id) || tournaments[0];
+  const trn = tournaments.find((t) => t.id === id && t.status !== 'draft');
   if (!trn) return <ErrorStateScreen code="404" />;
 
   const br = branches.find((b) => b.id === trn.branchId);
   const activeTeamCount = trn.teams.filter((t) => t.status !== 'rejected').length;
-  const myTeam = trn.teams.find(
-    (t) =>
-      t.isCurrentUserTeam ||
-      (currentUser && t.member1Phone.replace(/\s+/g, '') === currentUser.phone.replace(/\s+/g, ''))
+  const demoAccount = session?.account;
+  const member = (import.meta.env.DEV || demoAccount)
+    ? demoAccount?.role === 'customer' && session?.identifier
+      ? { accountId: demoAccount.accountId, name: 'Customer demo', phone: session.identifier }
+      : null
+    : role === 'Customer' && currentUser
+      ? { accountId: currentUser.id, name: currentUser.name, phone: currentUser.phone }
+      : null;
+  const memberPhone = member?.phone.replace(/\s+/g, '');
+  const myTeam = member && trn.teams.find(team =>
+    team.registeredByAccountId === member.accountId
+    || [team.member1Phone, team.member2Phone].some(phone => phone.replace(/\s+/g, '') === memberPhone)
   );
 
   const handleOpenRegister = () => {
-    if (role === 'Guest') {
-      addToast('Vui lòng đăng nhập tài khoản để đăng ký đội thi đấu', 'info');
-      navigate('/login');
+    if (!member) {
+      if (import.meta.env.DEV) {
+        navigate(tv2DemoLoginPath, { state: { fromTournament: true, demoTournamentMode: true, registrationTournamentId: trn.id } });
+      } else {
+        addToast('Vui lòng đăng nhập bằng tài khoản Customer để đăng ký đội thi đấu.', 'info');
+        navigate('/login');
+      }
       return;
     }
     setRegError(undefined);
@@ -343,6 +371,10 @@ export const TournamentDetailPage: React.FC = () => {
 
   const handleSubmitTeam = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!member) {
+      setRegError('Vui lòng đăng nhập bằng tài khoản Customer để đăng ký đội.');
+      return;
+    }
     if (trn.status !== 'open') {
       setRegError('Giải đấu này hiện không trong thời gian mở cổng đăng ký.');
       return;
@@ -356,7 +388,7 @@ export const TournamentDetailPage: React.FC = () => {
       return;
     }
 
-    const cleanM1Phone = (currentUser?.phone || '0908112233').replace(/\s+/g, '');
+    const cleanM1Phone = member.phone.replace(/\s+/g, '');
     const cleanM2Phone = partnerPhone.replace(/\s+/g, '');
     if (!/^0\d{9}$/.test(cleanM2Phone)) {
       setRegError('Số điện thoại thành viên 2 phải gồm 10 chữ số hợp lệ.');
@@ -373,7 +405,7 @@ export const TournamentDetailPage: React.FC = () => {
       const p2 = existing.member2Phone.replace(/\s+/g, '');
       if (cleanM1Phone === p1 || cleanM1Phone === p2) {
         setRegError(
-          `Thành viên 1 (${currentUser?.name}) đã có tên trong đội "${existing.name}". Mỗi người chỉ được tham gia 01 đội trong cùng giải.`
+          `Thành viên 1 (${member.name}) đã có tên trong đội "${existing.name}". Mỗi người chỉ được tham gia 01 đội trong cùng giải.`
         );
         return;
       }
@@ -395,13 +427,13 @@ export const TournamentDetailPage: React.FC = () => {
                 {
                   id: `tm-${Date.now()}`,
                   name: teamName.trim(),
-                  member1Name: currentUser?.name || 'Nguyễn Minh Quân',
-                  member1Phone: currentUser?.phone || '0908 112 233',
+                  member1Name: member.name,
+                  member1Phone: member.phone,
                   member2Name: partnerName.trim(),
                   member2Phone: partnerPhone.trim(),
                   registeredAt: '07/12/2026',
                   status: 'pending',
-                  isCurrentUserTeam: true,
+                  registeredByAccountId: member.accountId,
                 },
               ],
             }
@@ -416,7 +448,7 @@ export const TournamentDetailPage: React.FC = () => {
   return (
     <PageStateBoundary simState={simState} onResetSim={() => setSimState('normal')}>
       <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-8 space-y-6">
-        <Link to="/tournaments" className="text-xs font-semibold text-brand inline-flex items-center gap-1 hover:underline">
+        <Link to="/demo/tournaments" className="text-xs font-semibold text-brand inline-flex items-center gap-1 hover:underline">
           <ArrowLeft className="w-3.5 h-3.5" /> Quay lại danh sách Giải đấu
         </Link>
 
@@ -445,7 +477,7 @@ export const TournamentDetailPage: React.FC = () => {
               <strong>Miễn phí 100%</strong>
             </div>
             {trn.status === 'open' && !myTeam ? (
-              <Button variant="accent-dark" fullWidth onClick={handleOpenRegister}>
+              <Button variant="accent-dark" fullWidth disabled={import.meta.env.DEV && session?.loading} onClick={handleOpenRegister}>
                 Đăng ký đội đôi ngay
               </Button>
             ) : myTeam ? (
@@ -455,6 +487,8 @@ export const TournamentDetailPage: React.FC = () => {
             ) : null}
           </div>
         </section>
+
+        <TournamentResultSummary tournament={trn} />
 
         {/* Prizes Description Cards */}
         <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -547,6 +581,7 @@ export const TournamentDetailPage: React.FC = () => {
                     <p className="font-semibold text-ink">
                       {m.teamAName} <span className="text-ink-secondary mx-1">vs</span> {m.teamBName}
                     </p>
+                    <MatchOutcomeLabels match={m} />
                   </div>
                   <div className="flex items-center gap-4 text-xs num-tabular">
                     <span className="text-ink-secondary">
@@ -602,7 +637,7 @@ export const TournamentDetailPage: React.FC = () => {
             <div className="p-3.5 rounded-control bg-canvas border border-line text-xs space-y-1">
               <span className="font-semibold text-ink-secondary block">Thành viên 1 (Đội trưởng — Tài khoản của bạn)</span>
               <p className="text-sm font-bold text-ink num-tabular">
-                {currentUser?.name || 'Nguyễn Minh Quân'} · {currentUser?.phone || '0908 112 233'}
+                {member?.name} · {member?.phone}
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -634,10 +669,25 @@ export const TournamentDetailPage: React.FC = () => {
 /* =========================================================
    3. QUẢN TRỊ & VẬN HÀNH GIẢI ĐẤU (/admin/tournaments & /ops/tournaments)
 ========================================================= */
-export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ adminMode = false }) => {
+export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ adminMode = false }) => (
+  <Access roles={adminMode ? ['admin'] : ['admin', 'staff']}>
+    {account => (
+      <ManageTournamentsContent
+        adminMode={adminMode}
+        role={account.role === 'admin' ? 'Admin' : 'Staff'}
+        staffBranchId={account.staffBranchId}
+      />
+    )}
+  </Access>
+);
+
+const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
+  adminMode: boolean;
+  role: 'Admin' | 'Staff';
+  staffBranchId?: string;
+}) => {
   const {
-    role,
-    effectiveBranchId,
+    effectiveBranchId: selectedBranchId,
     branches,
     courts,
     bookings,
@@ -648,6 +698,7 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
     setSimState,
     addToast,
   } = useApp();
+  const effectiveBranchId = role === 'Staff' ? staffBranchId : selectedBranchId;
 
   const [selectedTrnId, setSelectedTrnId] = useState(tournaments[0]?.id || 'trn-1');
   const [opsTab, setOpsTab] = useState<'teams' | 'bracket' | 'matches'>('teams');
@@ -671,10 +722,10 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
   const [set1B, setSet1B] = useState('8');
   const [set2A, setSet2A] = useState('11');
   const [set2B, setSet2B] = useState('7');
+  const [set3A, setSet3A] = useState('');
+  const [set3B, setSet3B] = useState('');
+  const needsThirdSet = (Number(set1A) - Number(set1B)) * (Number(set2A) - Number(set2B)) < 0;
   const [revisionNote, setRevisionNote] = useState('Cập nhật kết quả chính thức từ trọng tài sân');
-
-  if (role === 'Guest' || role === 'Customer') return <ErrorStateScreen code="403" />;
-  if (adminMode && role !== 'Admin') return <ErrorStateScreen code="403" />;
 
   const visibleTournaments =
     role === 'Staff' ? tournaments.filter((t) => t.branchId === effectiveBranchId) : tournaments;
@@ -688,116 +739,75 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
     return 5;
   };
 
-  // Generate 8-slot bracket with automatic BYEs when approved teams < 8
+  const hasValidResults = activeTrn?.matches.some(match => isPlayableMatch(match) && match.winner);
+  const hasInvalidResults = activeTrn?.matches.some(match => !match.isBye && !isPlayableMatch(match) && match.setScores);
+
   const handleGenerateBracket = () => {
-    if (!activeTrn) return;
-    const approved = activeTrn.teams.filter((t) => t.status === 'approved');
+    if (!activeTrn || hasValidResults || !['closed', 'ongoing'].includes(activeTrn.status)) return;
+    const approved = activeTrn.teams.filter(team => team.status === 'approved');
     if (approved.length < 2) {
       addToast('Cần tối thiểu 2 đội được duyệt để xếp nhánh thi đấu', 'warning');
       return;
     }
 
-    const slots = Array.from({ length: 8 }, (_, idx) => approved[idx]?.name || 'BYE');
-    const pairs = [
-      [slots[0], slots[7]],
-      [slots[3], slots[4]],
-      [slots[2], slots[5]],
-      [slots[1], slots[6]],
-    ];
-
-    const qfMatches: TournamentMatch[] = pairs.map(([a, b], idx) => {
-      const hasBye = a === 'BYE' || b === 'BYE';
-      return {
-        id: `gen-qf-${idx + 1}`,
-        round: 1,
-        roundLabel: `Tứ kết ${idx + 1}`,
-        matchOrder: idx + 1,
-        teamAName: a,
-        teamBName: b,
-        isBye: hasBye,
-        setScores: hasBye ? 'Đặc cách (BYE)' : undefined,
-        winner: hasBye && a !== 'BYE' ? 'A' : undefined,
-        revisions: [],
-      };
-    });
-
-    const sfMatches: TournamentMatch[] = [
-      {
-        id: 'gen-sf-1',
-        round: 2,
-        roundLabel: 'Bán kết 1',
-        matchOrder: 1,
-        teamAName: qfMatches[0].winner === 'A' ? qfMatches[0].teamAName : 'Chờ thắng Tứ kết 1',
-        teamBName: qfMatches[1].winner === 'A' ? qfMatches[1].teamAName : 'Chờ thắng Tứ kết 2',
-        revisions: [],
-      },
-      {
-        id: 'gen-sf-2',
-        round: 2,
-        roundLabel: 'Bán kết 2',
-        matchOrder: 2,
-        teamAName: qfMatches[2].winner === 'A' ? qfMatches[2].teamAName : 'Chờ thắng Tứ kết 3',
-        teamBName: qfMatches[3].winner === 'A' ? qfMatches[3].teamAName : 'Chờ thắng Tứ kết 4',
-        revisions: [],
-      },
-    ];
-
-    const finalMatch: TournamentMatch = {
-      id: 'gen-final',
-      round: 3,
-      roundLabel: 'Chung kết',
-      matchOrder: 1,
-      teamAName: 'Chờ thắng Bán kết 1',
-      teamBName: 'Chờ thắng Bán kết 2',
-      revisions: [],
-    };
-
-    setTournaments((prev) =>
-      prev.map((t) =>
-        t.id === activeTrn.id
-          ? { ...t, status: 'ongoing', matches: [...qfMatches, ...sfMatches, finalMatch] }
-          : t
-      )
-    );
-    addToast(`Đã xếp nhánh tự động (${8 - approved.length} suất BYE đặc cách)`, 'success');
+    const matches = buildTournamentBracket(approved.map(team => team.name));
+    setTournaments(previous => previous.map(tournament =>
+      tournament.id === activeTrn.id ? { ...tournament, status: 'ongoing', matches } : tournament
+    ));
+    setOpsTab('matches');
+    addToast(`Đã xếp nhánh cho ${approved.length} đội`, 'success');
   };
 
   // Save Match Schedule with 409 Conflict Check
   const handleSaveMatchSchedule = () => {
-    if (!activeTrn || !scheduleMatch) return;
-    const courtObj = courts.find((c) => c.code === schedCourtCode);
+    if (!activeTrn || !scheduleMatch || !isPlayableMatch(scheduleMatch)) return;
+    const courtObj = courts.find(court =>
+      court.code === schedCourtCode && court.branchId === activeTrn.branchId
+    );
+    if (!courtObj) {
+      setSchedConflict409('Chọn sân thuộc chi nhánh tổ chức giải.');
+      return;
+    }
     const sMin = timeToMinutes(schedTime);
     const eMin = sMin + 60;
 
-    if (courtObj) {
-      const bkConflict = bookings.find(
-        (b) =>
-          b.courtId === courtObj.id &&
-          b.date === activeTrn.tournamentDate &&
-          ['held', 'confirmed', 'checked-in'].includes(b.status) &&
-          timeToMinutes(b.startTime) < eMin &&
-          timeToMinutes(b.endTime) > sMin
+    const bkConflict = bookings.find(
+      (b) =>
+        b.courtId === courtObj.id &&
+        b.date === activeTrn.tournamentDate &&
+        ['held', 'confirmed', 'checked-in'].includes(b.status) &&
+        timeToMinutes(b.startTime) < eMin &&
+        timeToMinutes(b.endTime) > sMin
+    );
+    if (bkConflict) {
+      setSchedConflict409(
+        `409 Conflict: Sân ${schedCourtCode} khung ${schedTime} đang có Booking ${bkConflict.code} (${bkConflict.customerName}).`
       );
-      if (bkConflict) {
-        setSchedConflict409(
-          `409 Conflict: Sân ${schedCourtCode} khung ${schedTime} đang có Booking ${bkConflict.code} (${bkConflict.customerName}).`
-        );
-        return;
-      }
+      return;
+    }
 
-      const mntConflict = maintenanceBlocks.find(
-        (m) =>
-          m.courtIds.includes(courtObj.id) &&
-          m.date === activeTrn.tournamentDate &&
-          timeToMinutes(m.startTime) < eMin &&
-          timeToMinutes(m.endTime) > sMin
+    const mntConflict = maintenanceBlocks.find(
+      (m) =>
+        m.courtIds.includes(courtObj.id) &&
+        m.date === activeTrn.tournamentDate &&
+        timeToMinutes(m.startTime) < eMin &&
+        timeToMinutes(m.endTime) > sMin
+    );
+    if (mntConflict) {
+      setSchedConflict409(
+        `409 Conflict: Sân ${schedCourtCode} đang có lịch bảo trì (${mntConflict.reason}).`
       );
-      if (mntConflict) {
-        setSchedConflict409(
-          `409 Conflict: Sân ${schedCourtCode} đang có lịch bảo trì (${mntConflict.reason}).`
-        );
-        return;
-      }
+      return;
+    }
+
+    const scheduledConflict = findTournamentCourtConflict(
+      tournaments, activeTrn, scheduleMatch.id, courtObj.code, schedTime
+    );
+    if (scheduledConflict) {
+      setSchedConflict409(
+        `Sân ${schedCourtCode} đã có trận ${scheduledConflict.match.roundLabel} của giải ${scheduledConflict.tournament.code} lúc ${scheduledConflict.match.scheduledTime}.`
+      );
+      return;
     }
 
     setSchedConflict409(null);
@@ -825,55 +835,49 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
   };
 
   // Save Match Score & Auto-advance Winner + Record Revision History
+  const openMatchScore = (match: TournamentMatch) => {
+    if (!isPlayableMatch(match)) return;
+    const sets = match.setScores?.match(/\d+-\d+/g)?.map(set => set.split('-')) ?? [];
+    setSet1A(sets[0]?.[0] ?? '11');
+    setSet1B(sets[0]?.[1] ?? '8');
+    setSet2A(sets[1]?.[0] ?? '11');
+    setSet2B(sets[1]?.[1] ?? '7');
+    setSet3A(sets[2]?.[0] ?? '');
+    setSet3B(sets[2]?.[1] ?? '');
+    setRevisionNote('');
+    setScoreMatch(match);
+  };
+
   const handleSaveMatchScore = () => {
     if (!activeTrn || !scoreMatch) return;
-    const a1 = Number(set1A) || 0;
-    const b1 = Number(set1B) || 0;
-    const a2 = Number(set2A) || 0;
-    const b2 = Number(set2B) || 0;
-    const winsA = (a1 > b1 ? 1 : 0) + (a2 > b2 ? 1 : 0);
-    const winsB = (b1 > a1 ? 1 : 0) + (b2 > a2 ? 1 : 0);
-    const computedWinner: 'A' | 'B' = winsA >= winsB ? 'A' : 'B';
-    const winnerName = computedWinner === 'A' ? scoreMatch.teamAName : scoreMatch.teamBName;
-    const newScoreStr = `${a1}-${b1}, ${a2}-${b2}`;
-
-    setTournaments((prev) =>
-      prev.map((t) => {
-        if (t.id !== activeTrn.id) return t;
-        const nextMatches = t.matches.map((m) => {
-          if (m.id === scoreMatch.id) {
-            const nextRevs = m.setScores
-              ? [
-                  ...m.revisions,
-                  {
-                    time: '07/12/2026 16:20',
-                    actor: role === 'Admin' ? 'Admin' : 'Staff Chi nhánh',
-                    previousScore: m.setScores,
-                    newScore: newScoreStr,
-                    note: revisionNote,
-                  },
-                ]
-              : m.revisions;
-            return {
-              ...m,
-              setScores: newScoreStr,
-              winner: computedWinner,
-              revisions: nextRevs,
-            };
-          }
-          // Auto-advance winner to next round
-          if (scoreMatch.round === 2 && m.round === 3) {
-            return scoreMatch.matchOrder === 1
-              ? { ...m, teamAName: winnerName }
-              : { ...m, teamBName: winnerName };
-          }
-          return m;
-        });
-        return { ...t, matches: nextMatches };
-      })
-    );
+    const sets = [[set1A, set1B], [set2A, set2B]];
+    if (needsThirdSet) sets.push([set3A, set3B]);
+    if (sets.some(([a, b]) => !/^\d+$/.test(a) || !/^\d+$/.test(b) || Number(a) === Number(b))) {
+      addToast('Nhập điểm hợp lệ và xác định đội thắng cho từng set.', 'warning');
+      return;
+    }
+    if (scoreMatch.setScores && !revisionNote.trim()) {
+      addToast('Nhập lý do sửa tỉ số.', 'warning');
+      return;
+    }
+    const winsA = sets.filter(([a, b]) => Number(a) > Number(b)).length;
+    const winner = winsA > sets.length / 2 ? 'A' : 'B';
+    const newScore = sets.map(([a, b]) => `${Number(a)}-${Number(b)}`).join(', ');
+    const updated = applyTournamentResult(activeTrn, scoreMatch.id, winner, newScore, {
+      time: new Date().toLocaleString('vi-VN'),
+      actor: role === 'Admin' ? 'Admin' : 'Staff Chi nhánh',
+      note: revisionNote.trim(),
+    });
+    if (!updated) {
+      addToast('Không thể lưu kết quả. Kiểm tra cặp đấu hoặc kết quả của trận ở vòng sau.', 'warning');
+      return;
+    }
+    setTournaments(previous => previous.map(tournament => tournament.id === updated.id ? updated : tournament));
     setScoreMatch(null);
-    addToast(`Đã lưu tỉ số — Đội "${winnerName}" tự động tiến vào vòng tiếp theo`, 'success');
+    const winnerName = winner === 'A' ? scoreMatch.teamAName : scoreMatch.teamBName;
+    addToast(updated.status === 'finished'
+      ? `Giải đã kết thúc. Đội vô địch: ${winnerName}`
+      : `Đã lưu kết quả. Đội thắng: ${winnerName}`, 'success');
   };
 
   return (
@@ -905,16 +909,24 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
                 <SelectInput
                   label="Chọn giải đấu thao tác"
                   value={activeTrn.id}
-                  onChange={(e) => setSelectedTrnId(e.target.value)}
-                  options={visibleTournaments.map((t) => ({
-                    value: t.id,
-                    label: `${t.code} — ${t.name}`,
-                  }))}
+                  onChange={(e) => { setSelectedTrnId(e.target.value); setOpsTab('teams'); }}
+                  options={visibleTournaments.map(t => {
+                    const pending = t.teams.filter(team => team.status === 'pending').length;
+                    return {
+                      value: t.id,
+                      label: `${t.code} — ${t.name}${pending ? ` (${pending} đội chờ duyệt)` : ''}`,
+                    };
+                  })}
                 />
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {activeTrn.status === 'draft' && (
+                {hasInvalidResults && !hasValidResults && (
+                  <Button variant="secondary" size="sm" onClick={handleGenerateBracket}>
+                    Xếp lại nhánh lỗi
+                  </Button>
+                )}
+                {activeTrn.status === 'draft' && role === 'Admin' && (
                   <Button variant="primary" size="sm" onClick={() => setPublishTarget(activeTrn)}>
                     Công bố giải đấu
                   </Button>
@@ -924,13 +936,11 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
                     Đóng cổng đăng ký
                   </Button>
                 )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => window.open(`/tournaments/${activeTrn.id}`, '_self')}
-                >
-                  Xem trang công khai
-                </Button>
+                {activeTrn.status !== 'draft' && (
+                  <Link to={`/demo/tournaments/${activeTrn.id}`} className="px-3 py-2 text-sm font-semibold text-brand">
+                    Xem trang công khai
+                  </Link>
+                )}
               </div>
             </div>
 
@@ -941,7 +951,14 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
           </div>
         )}
 
-        {activeTrn && (
+        {activeTrn && <TournamentResultSummary tournament={activeTrn} />}
+
+        {activeTrn?.status === 'draft' && (
+          <InlineBanner tone="info" title="Giải đang ở trạng thái nháp"
+            description="Giải sẽ xuất hiện trên trang giải đấu và nhận đăng ký sau khi Admin công bố." />
+        )}
+
+        {activeTrn && activeTrn.status !== 'draft' && (
           <>
             <Tabs
               tabs={[
@@ -969,7 +986,7 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
                     {activeTrn.teams.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="p-8 text-center text-ink-secondary text-sm">
-                          Giải đấu đang ở trạng thái Nháp — chưa mở nhận đội đăng ký.
+                          Chưa có đội đăng ký giải này.
                         </td>
                       </tr>
                     ) : (
@@ -1047,24 +1064,25 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
               <div className="card-surface p-5 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-line pb-4">
                   <div>
-                    <h2 className="text-base font-semibold text-ink">Sơ đồ nhánh loại trực tiếp (Khung 8 đội)</h2>
+                    <h2 className="text-base font-semibold text-ink">Sơ đồ nhánh loại trực tiếp</h2>
                     <p className="text-xs text-ink-secondary">
-                      Khi số đội đã duyệt không phải lũy thừa của 2 (ví dụ {activeTrn.teams.filter((t) => t.status === 'approved').length} đội), hệ thống tự gán suất BYE đặc cách.
+                      Sơ đồ được xếp theo số đội đã duyệt. Đội được đặc cách sẽ vào vòng sau.
                     </p>
                   </div>
                   <Button
                     variant="primary"
                     size="sm"
                     leftIcon={<Shuffle className="w-4 h-4" />}
+                    disabled={Boolean(hasValidResults) || !['closed', 'ongoing'].includes(activeTrn.status)}
                     onClick={handleGenerateBracket}
                   >
-                    Xếp nhánh / Tạo lại Bracket
+                    {activeTrn.matches.length ? 'Xếp lại nhánh' : 'Xếp nhánh'}
                   </Button>
                 </div>
                 <SingleEliminationBracket
                   matches={activeTrn.matches}
                   onSelectMatch={(m) => {
-                    if (!m.isBye) setScoreMatch(m);
+                    openMatchScore(m);
                   }}
                 />
               </div>
@@ -1090,6 +1108,7 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
                           <span className={m.winner === 'A' ? 'font-bold text-ink' : ''}>{m.teamAName}</span>
                           <span className="mx-2 text-ink-secondary">vs</span>
                           <span className={m.winner === 'B' ? 'font-bold text-ink' : ''}>{m.teamBName}</span>
+                          <MatchOutcomeLabels match={m} />
                         </td>
                         <td className="py-3.5 px-4 num-tabular text-xs">
                           {m.courtCode ? `Sân ${m.courtCode} · ${m.scheduledTime}` : m.isBye ? 'BYE' : 'Chưa xếp sân'}
@@ -1103,13 +1122,15 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
                           )}
                         </td>
                         <td className="py-3.5 px-4 text-right space-x-2">
-                          {!m.isBye && (
+                          {isPlayableMatch(m) && (
                             <>
                               <Button
                                 size="sm"
                                 variant="secondary"
                                 onClick={() => {
                                   setScheduleMatch(m);
+                                  setSchedCourtCode(m.courtCode ?? courts.find(court => court.branchId === activeTrn.branchId)?.code ?? '');
+                                  setSchedTime(m.scheduledTime ?? '18:00');
                                   setSchedConflict409(null);
                                 }}
                               >
@@ -1118,7 +1139,7 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
                               <Button
                                 size="sm"
                                 variant="primary"
-                                onClick={() => setScoreMatch(m)}
+                                onClick={() => openMatchScore(m)}
                               >
                                 {m.setScores ? 'Sửa tỉ số' : 'Nhập kết quả'}
                               </Button>
@@ -1151,7 +1172,7 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
                     id: `trn-${Date.now()}`,
                     code: `TRN-2027-0${tournaments.length + 1}`,
                     name: newName,
-                    branchId: effectiveBranchId,
+                    branchId: selectedBranchId,
                     status: 'draft',
                     tournamentDate: newDate,
                     registrationOpen: TODAY_STR,
@@ -1258,7 +1279,7 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
               .map((c) => ({ value: c.code, label: `Sân ${c.code}` }))}
           />
           <SelectInput
-            label="Giờ bắt đầu trận (Thử chọn Q1-04 lúc 18:00 để kiểm tra lỗi 409)"
+            label="Giờ bắt đầu trận (60 phút)"
             value={schedTime}
             onChange={(e) => {
               setSchedTime(e.target.value);
@@ -1325,8 +1346,17 @@ export const ManageTournamentsPage: React.FC<{ adminMode?: boolean }> = ({ admin
                 />
               </div>
 
+              {needsThirdSet && (
+                <div className="grid grid-cols-2 gap-3.5">
+                  <TextInput label={`Set 3 — ${scoreMatch.teamAName}`} type="number" value={set3A}
+                    onChange={event => setSet3A(event.target.value)} />
+                  <TextInput label={`Set 3 — ${scoreMatch.teamBName}`} type="number" value={set3B}
+                    onChange={event => setSet3B(event.target.value)} />
+                </div>
+              )}
+
               <p className="text-xs font-semibold text-brand">
-                Quy tắc tự động: Đội thắng nhiều set hơn sẽ tự động tiến vào nhánh trận kế tiếp.
+                Đội thắng tiến vào vòng sau. Khi đủ kết quả và xác định được đội vô địch, giải chuyển sang Kết thúc.
               </p>
 
               {scoreMatch.setScores && (

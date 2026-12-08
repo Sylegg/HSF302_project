@@ -9,8 +9,10 @@ import vn.edu.hsf302.pickleball.dto.tournament.TournamentView;
 public interface TournamentService {
     /** Liệt kê giải trong phạm vi quản lý của chi nhánh. */
     PageView<TournamentView> listManaged(Actor actor, long branchId, PageQuery page);
-    /** Tạo hoặc cập nhật giải nháp. */
+    /** Tạo hoặc cập nhật cấu hình giải. */
     TournamentView saveTournament(Actor actor, long branchId, Long id, TournamentRequest request);
+    /** Xóa giải khỏi danh sách quản lý và công khai. */
+    void deleteTournament(Actor actor, long branchId, long id);
     /** Công bố giải và mở đăng ký. */
     TournamentView publishTournament(Actor actor, long branchId, long id);
     /** Xem chi tiết giải trong phạm vi quản lý. */

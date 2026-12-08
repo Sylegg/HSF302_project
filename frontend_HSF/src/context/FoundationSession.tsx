@@ -1,32 +1,57 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { api, ApiError } from '../api/tv2';
 import type { Account } from '../api/tv2';
+import { SessionContext, tv2DemoLoginPath } from './foundationSessionContext';
 
-type Session = { account: Account | null; loading: boolean; error: unknown; reload: () => void;
-  login: (identifier: string, password: string) => Promise<Account>; logout: () => Promise<void> };
+const demoIdentityKey = 'pickleball:demo-login-identity:v1';
+type DemoIdentity = { accountId: string; identifier: string };
 
-const SessionContext = createContext<Session | null>(null);
+function readDemoIdentity(): DemoIdentity | null {
+  if (!import.meta.env.DEV) return null;
+  try {
+    const raw = window.sessionStorage.getItem(demoIdentityKey);
+    if (!raw) return null;
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== 'object' || !('accountId' in value) || !('identifier' in value)) return null;
+    return typeof value.accountId === 'string' && typeof value.identifier === 'string'
+      ? { accountId: value.accountId, identifier: value.identifier }
+      : null;
+  } catch {
+    return null;
+  }
+}
 
-export const tv2DemoLoginPath = '/tv2/demo-login';
+function rememberDemoIdentity(identity: DemoIdentity | null) {
+  if (!import.meta.env.DEV) return;
+  try {
+    if (identity) window.sessionStorage.setItem(demoIdentityKey, JSON.stringify(identity));
+    else window.sessionStorage.removeItem(demoIdentityKey);
+  } catch {
+    // The current session still works when browser storage is disabled.
+  }
+}
 
 const sessionPaths = new Set([
   '/availability', '/admin/branches', '/admin/courts', '/admin/court-types',
   '/admin/prices', '/admin/services', '/ops/maintenance', '/ops/service-offerings',
+  '/admin/tournaments', '/ops/tournaments', '/tournaments', '/demo/admin/tournaments', '/demo/ops/tournaments',
 ]);
 
 export function FoundationSession({ children }: {children: ReactNode}) {
   const pathname = useLocation().pathname.toLowerCase().replace(/\/+$/, '') || '/';
-  const active = sessionPaths.has(pathname) || (import.meta.env.DEV && pathname === tv2DemoLoginPath);
+  const active = sessionPaths.has(pathname) || /^\/tournaments\/[^/]+$/.test(pathname) || (import.meta.env.DEV && pathname === tv2DemoLoginPath);
+  const observeSession = active || import.meta.env.DEV;
   const [account, setAccount] = useState<Account | null>(null);
+  const [demoIdentity, setDemoIdentity] = useState(readDemoIdentity);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [revision, setRevision] = useState(0);
   const reload = () => { setLoading(true); setRevision(value => value + 1); };
 
   useEffect(() => {
-    if (!active) {
+    if (!observeSession) {
       setAccount(null);
       setError(null);
       setLoading(true);
@@ -46,17 +71,20 @@ export function FoundationSession({ children }: {children: ReactNode}) {
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [active, revision]);
+  }, [observeSession, revision]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!observeSession) return;
     const expire = () => setAccount(null);
     window.addEventListener('foundation-session-expired', expire);
     return () => window.removeEventListener('foundation-session-expired', expire);
-  }, [active]);
+  }, [observeSession]);
 
   async function login(identifier: string, password: string) {
     const authenticated = await api<Account>('/auth/login', 'POST', { identifier, password });
+    const identity = { accountId: authenticated.accountId, identifier };
+    rememberDemoIdentity(identity);
+    setDemoIdentity(identity);
     setAccount(authenticated);
     setError(null);
     return authenticated;
@@ -64,22 +92,15 @@ export function FoundationSession({ children }: {children: ReactNode}) {
 
   async function logout() {
     await api<void>('/auth/logout', 'POST');
+    rememberDemoIdentity(null);
+    setDemoIdentity(null);
     setAccount(null);
     setError(null);
   }
 
-  const session = active ? { account, loading, error, reload, login, logout } : null;
-  return <SessionContext.Provider value={session}>
+  const identifier = demoIdentity && demoIdentity.accountId === account?.accountId ? demoIdentity.identifier : null;
+  const session = { account, identifier, loading, error, reload, login, logout };
+  return <SessionContext.Provider value={{ session, active }}>
     {children}
   </SessionContext.Provider>;
-}
-
-export function useOptionalFoundationSession() {
-  return useContext(SessionContext);
-}
-
-export function useFoundationSession() {
-  const session = useOptionalFoundationSession();
-  if (!session) throw new Error('FoundationSession required');
-  return session;
 }
