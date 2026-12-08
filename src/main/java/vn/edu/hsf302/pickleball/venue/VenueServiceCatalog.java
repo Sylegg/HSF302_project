@@ -1,0 +1,90 @@
+package vn.edu.hsf302.pickleball.venue;
+
+import static vn.edu.hsf302.pickleball.venue.VenueApi.*;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.Optional;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import vn.edu.hsf302.pickleball.shared.contract.PageQuery;
+import vn.edu.hsf302.pickleball.shared.contract.PageView;
+import vn.edu.hsf302.pickleball.shared.web.ContractException;
+
+@Service
+@Transactional
+class VenueServiceCatalog implements ServiceCatalog {
+    private static final String AVAILABLE = """
+            dbo.branch_service_offering o JOIN dbo.service s ON s.service_id=o.service_id
+            WHERE o.branch_id=? AND o.availability_status='available'
+            """;
+    private static final String OFFERING = "o.branch_service_offering_id,s.service_id,s.name,s.service_kind,s.unit_label,o.unit_price";
+    private final VenueStore store;
+
+    VenueServiceCatalog(VenueStore store) { this.store = store; }
+
+    @Override
+    public PageView<Offering> availableOfferings(long branchId, PageQuery page) {
+        store.branch(branchId, false);
+        return store.page(page, OFFERING, AVAILABLE, "o.branch_service_offering_id",
+                VenueServiceCatalog::offering, branchId);
+    }
+
+    @Override
+    public Optional<Offering> findAvailableOffering(long branchId, long offeringId) {
+        store.branch(branchId, false);
+        return store.sql().query("SELECT " + OFFERING + " FROM " + AVAILABLE + " AND o.branch_service_offering_id=?",
+                VenueServiceCatalog::offering, branchId, offeringId).stream().findFirst();
+    }
+
+    PageView<ServiceView> services(PageQuery page) {
+        return store.page(page, "service_id,name,service_kind,unit_label", "dbo.service", "service_id",
+                (r,i) -> new ServiceView(r.getString(1), r.getString(2), r.getString(3), r.getString(4)));
+    }
+
+    ServiceView saveService(Long serviceId, ServiceRequest request) {
+        String name = text(request.name(), 160);
+        String kind = choice(request.kind(), "rental", "sale");
+        String unit = text(request.unitLabel(), 160);
+        if (serviceId == null) {
+            serviceId = store.sql().queryForObject("""
+                    INSERT dbo.service (name,service_kind,unit_label) OUTPUT INSERTED.service_id VALUES (?,?,?)
+                    """, Long.class, name, kind, unit);
+        } else if (store.sql().update("UPDATE dbo.service SET name=?,service_kind=?,unit_label=? WHERE service_id=?",
+                name, kind, unit, serviceId) == 0) {
+            throw ContractException.notFound();
+        }
+        return new ServiceView(serviceId.toString(), name, kind, unit);
+    }
+
+    PageView<OfferingView> offerings(long branchId, PageQuery page) {
+        store.branch(branchId, false);
+        return store.page(page, "branch_service_offering_id,branch_id,service_id,unit_price,availability_status",
+                "dbo.branch_service_offering WHERE branch_id=?", "branch_service_offering_id",
+                (r,i) -> new OfferingView(r.getString(1), r.getString(2), r.getString(3),
+                        r.getBigDecimal(4).toPlainString(), r.getString(5)), branchId);
+    }
+
+    OfferingView saveOffering(long branchId, OfferingRequest request) {
+        long serviceId = id(request.serviceId());
+        var amount = money(request.unitPrice(), false);
+        String status = choice(request.availabilityStatus(), "available", "unavailable");
+        store.branch(branchId, true);
+        VenueStore.required(store.sql().queryForList("SELECT service_id FROM dbo.service WHERE service_id=?",
+                Long.class, serviceId));
+        var ids = store.sql().queryForList("""
+                UPDATE dbo.branch_service_offering SET unit_price=?,availability_status=?
+                OUTPUT INSERTED.branch_service_offering_id WHERE branch_id=? AND service_id=?
+                """, Long.class, amount, status, branchId, serviceId);
+        long offeringId = ids.isEmpty() ? store.sql().queryForObject("""
+                INSERT dbo.branch_service_offering (branch_id,service_id,unit_price,availability_status)
+                OUTPUT INSERTED.branch_service_offering_id VALUES (?,?,?,?)
+                """, Long.class, branchId, serviceId, amount, status) : ids.getFirst();
+        return new OfferingView(Long.toString(offeringId), Long.toString(branchId), Long.toString(serviceId),
+                amount.toPlainString(), status);
+    }
+
+    private static Offering offering(ResultSet r, int i) throws SQLException {
+        return new Offering(r.getLong(1), r.getLong(2), r.getString(3), r.getString(4), r.getString(5), r.getBigDecimal(6));
+    }
+}

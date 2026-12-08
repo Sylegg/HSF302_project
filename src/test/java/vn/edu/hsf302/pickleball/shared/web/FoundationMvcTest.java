@@ -25,7 +25,7 @@ import vn.edu.hsf302.pickleball.shared.security.SecurityConfiguration;
 import vn.edu.hsf302.pickleball.venue.VenueSummary;
 
 @ActiveProfiles("dev")
-@WebMvcTest
+@WebMvcTest({AuthController.class, HomeController.class})
 @Import(SecurityConfiguration.class)
 class FoundationMvcTest {
     private static final String API = "/api/v1";
