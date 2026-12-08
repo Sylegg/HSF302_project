@@ -1,0 +1,66 @@
+@startuml
+' SD-03 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 48
+skinparam responseMessageBelowArrow true
+hide footbox
+title SD-03 · Đặt sân định kỳ
+
+actor "Customer / Staff / Admin" as U
+boundary "Browser / View" as V
+control Controller as C
+control Service as S
+participant Repository as R
+database "SQL Server" as D
+
+U -> V: Chọn các thứ, khung, loại và số sân trong kỳ lặp tuần
+V -> C: Yêu cầu xem trước
+C -> S: Kiểm xác thực, quyền tại chi nhánh ở phía máy chủ
+S -> R: Đọc lịch, giá, buổi gốc và xung đột
+R -> D: Tra lịch và giá, không giữ sân khi xem trước
+D --> R: Kết quả
+R --> S: Lịch và giá theo ngày/giờ thực
+S --> C: Bản xem trước gồm buổi xung đột
+C --> V: Hiển thị để thay hoặc loại buổi xung đột
+note over U,D
+  Không giữ giao dịch trong lúc người dùng chọn.
+  OQ-005/006: tương tác giới hạn kỳ/cửa sổ đặt và online từng buổi.
+end note
+U -> V: Xác nhận các buổi đã chọn
+V -> C: Gửi danh sách đã chỉnh
+C -> S: Kiểm lại quyền và danh sách buổi
+S -> R: Kiểm lại khả dụng ban đầu của các buổi đã chọn
+R --> S: Các buổi có thể xử lý hoặc cần sửa
+alt Có buổi cần sửa trước xác nhận
+  S --> C: Báo xung đột, không tự xác nhận buổi đó
+else Danh sách có thể xử lý
+  loop Từng buổi được chọn và đủ điều kiện
+    group GD-04 · Giữ bảo vệ cho một buổi
+      S -> R: Kiểm định danh buổi gốc và trạng thái hiện hành
+      R -> D: Đọc buổi gốc, sân, hold còn hiệu lực và giá
+      D --> R: Dữ liệu hiện hành
+      alt Buổi gốc đã xử lý hoặc đã hủy
+        R --> S: Giữ kết quả và lịch sử cũ, không tái sinh
+      else Đủ mọi sân và giá
+        S -> R: Giữ đủ sân và ghi Booking, Order chính riêng
+        R -> D: Ghi trong cùng thao tác được bảo vệ như SD-02
+        alt Thành công
+          D --> R: Commit buổi và giá xác nhận
+        else Xung đột mới hoặc lỗi ghi
+          D --> R: Rollback toàn bộ tài nguyên và bản ghi của buổi
+        end
+      else Không đủ điều kiện cho buổi
+        R --> S: Không giữ lẻ, không tạo Booking cho buổi
+      end
+    end
+  end
+  S --> C: Kết quả từng buổi, báo buổi không ghi được
+end
+C --> V: Hiện Booking/Order riêng, không thu gộp nhiều Order
+note over S,D
+  Tạo qua luồng xác nhận. Giá theo từng buổi, không tự giảm giá theo chuỗi.
+  Xác nhận chuỗi, giữ sân và xác nhận thu là các sự kiện riêng.
+end note
+@enduml

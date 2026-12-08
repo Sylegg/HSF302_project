@@ -1,0 +1,208 @@
+@startuml
+left to right direction
+hide circle
+skinparam linetype ortho
+skinparam shadowing false
+title PDM tổng thể · DRAFT — FOR TEAM REVIEW
+package "Sân, tài khoản và Booking" {
+entity "account" as E01 {
+  * account_id : BIGINT <<PK>>
+}
+entity "account_verification" as E02 {
+  * verification_id : BIGINT <<PK>>
+}
+entity "branch" as E03 {
+  * branch_id : BIGINT <<PK>>
+}
+entity "court_type" as E04 {
+  * court_type_id : BIGINT <<PK>>
+}
+entity "court" as E05 {
+  * court_id : BIGINT <<PK>>
+}
+entity "operating_hours" as E06 {
+  * operating_hours_id : BIGINT <<PK>>
+}
+entity "pricing_rule" as E07 {
+  * pricing_rule_id : BIGINT <<PK>>
+}
+entity "maintenance" as E08 {
+  * maintenance_id : BIGINT <<PK>>
+}
+entity "court_allocation" as E09 {
+  * allocation_id : BIGINT <<PK>>
+}
+entity "booking" as E10 {
+  * booking_id : BIGINT <<PK>>
+}
+entity "booking_history" as E11 {
+  * booking_history_id : BIGINT <<PK>>
+}
+entity "booking_price_block" as E12 {
+  * booking_price_block_id : BIGINT <<PK>>
+}
+entity "recurring_series" as E13 {
+  * series_id : BIGINT <<PK>>
+}
+entity "recurring_slot" as E14 {
+  * slot_id : BIGINT <<PK>>
+}
+entity "recurring_occurrence" as E15 {
+  * occurrence_id : BIGINT <<PK>>
+}
+}
+package "Order, phục vụ, tài chính và Loyalty" {
+entity "orders" as E16 {
+  * order_id : BIGINT <<PK>>
+}
+entity "order_item" as E17 {
+  * order_item_id : BIGINT <<PK>>
+}
+entity "service" as E18 {
+  * service_id : BIGINT <<PK>>
+}
+entity "branch_service_offering" as E19 {
+  * branch_service_offering_id : BIGINT <<PK>>
+}
+entity "coach" as E20 {
+  * coach_id : BIGINT <<PK>>
+}
+entity "coach_availability" as E21 {
+  * coach_availability_id : BIGINT <<PK>>
+}
+entity "coach_reservation" as E22 {
+  * coach_reservation_id : BIGINT <<PK>>
+}
+entity "payment_attempt" as E23 {
+  * payment_attempt_id : BIGINT <<PK>>
+}
+entity "financial_transaction" as E24 {
+  * financial_transaction_id : BIGINT <<PK>>
+}
+entity "order_collection" as E25 {
+  * order_id : BIGINT <<PK>>
+  --
+  * financial_transaction_id : BIGINT <<UQ>>
+}
+entity "point_transaction" as E26 {
+  * point_transaction_id : BIGINT <<PK>>
+}
+entity "voucher_offer" as E27 {
+  * voucher_offer_id : BIGINT <<PK>>
+}
+entity "voucher" as E28 {
+  * voucher_id : BIGINT <<PK>>
+  --
+  * customer_account_id : BIGINT <<FK>>
+  * redemption_request_id : UNIQUEIDENTIFIER
+  UQ : customer_account_id + redemption_request_id
+}
+entity "voucher_usage" as E29 {
+  * voucher_usage_id : BIGINT <<PK>>
+}
+}
+package "Giải đấu" {
+entity "tournament" as E30 {
+  * tournament_id : BIGINT <<PK>>
+}
+entity "team" as E31 {
+  * tournament_id : BIGINT <<PK>>
+  * team_no : INT <<PK>>
+}
+entity "team_member" as E32 {
+  * tournament_id : BIGINT <<PK>>
+  * customer_account_id : BIGINT <<PK>>
+}
+entity "tournament_matches" as E33 {
+  * tournament_id : BIGINT <<PK>>
+  * match_no : INT <<PK>>
+}
+entity "match_team" as E34 {
+  * tournament_id : BIGINT <<PK>>
+  * match_no : INT <<PK>>
+  * team_slot : TINYINT <<PK>>
+}
+entity "match_result_revision" as E35 {
+  * tournament_id : BIGINT <<PK>>
+  * match_no : INT <<PK>>
+  * revision_no : INT <<PK>>
+}
+entity "match_progression" as E36 {
+  * tournament_id : BIGINT <<PK>>
+  * target_match_no : INT <<PK>>
+  * target_slot : TINYINT <<PK>>
+}
+}
+E03 |o--o{ E01 : FK_account_1
+E01 |o--o{ E02 : FK_account_verification_1
+E03 ||--o{ E05 : FK_court_1
+E04 ||--o{ E05 : FK_court_2
+E03 ||--o{ E06 : FK_operating_hours_1
+E03 ||--o{ E07 : FK_pricing_rule_1
+E04 ||--o{ E07 : FK_pricing_rule_2
+E01 |o--o{ E08 : FK_maintenance_1
+E05 ||--o{ E09 : FK_court_allocation_1
+E10 |o--o{ E09 : FK_court_allocation_2
+E08 |o--o{ E09 : FK_court_allocation_3
+E33 |o--o{ E09 : FK_court_allocation_4
+E03 ||--o{ E10 : FK_booking_1
+E04 ||--o{ E10 : FK_booking_2
+E15 |o--o| E10 : FK_booking_3
+E01 |o--o{ E10 : FK_booking_4
+E01 |o--o{ E10 : FK_booking_5
+E10 ||--o{ E11 : FK_booking_history_1
+E01 |o--o{ E11 : FK_booking_history_2
+E10 ||--o{ E12 : FK_booking_price_block_1
+E07 |o--o{ E12 : FK_booking_price_block_2
+E11 |o--o{ E12 : FK_booking_price_block_3
+E03 ||--o{ E13 : FK_recurring_series_1
+E04 ||--o{ E13 : FK_recurring_series_2
+E01 |o--o{ E13 : FK_recurring_series_3
+E13 ||--o{ E14 : FK_recurring_slot_1
+E14 ||--o{ E15 : FK_recurring_occurrence_1
+E03 ||--o{ E16 : FK_orders_1
+E10 |o--o{ E16 : FK_orders_2
+E01 |o--o{ E16 : FK_orders_3
+E01 |o--o{ E16 : FK_orders_4
+E16 ||--o{ E17 : FK_order_item_1
+E19 |o--o{ E17 : FK_order_item_2
+E22 |o--o{ E17 : FK_order_item_3
+E01 |o--o{ E17 : FK_order_item_4
+E03 ||--o{ E19 : FK_branch_service_offering_1
+E18 ||--o{ E19 : FK_branch_service_offering_2
+E03 ||--o{ E20 : FK_coach_1
+E20 ||--o{ E21 : FK_coach_availability_1
+E20 ||--o{ E22 : FK_coach_reservation_1
+E10 ||--o{ E22 : FK_coach_reservation_2
+E16 ||--o{ E23 : FK_payment_attempt_1
+E23 |o--o{ E24 : FK_financial_transaction_1
+E16 |o--o{ E24 : FK_financial_transaction_2
+E25 |o--o{ E24 : FK_financial_transaction_3
+E01 |o--o{ E24 : FK_financial_transaction_4
+E16 ||--o| E25 : FK_order_collection_1
+E24 ||--o| E25 : FK_order_collection_2
+E01 ||--o{ E26 : FK_point_transaction_1
+E16 |o--o{ E26 : FK_point_transaction_2
+E24 |o--o{ E26 : FK_point_transaction_3
+E01 ||--o{ E28 : FK_voucher_1
+E27 ||--o{ E28 : FK_voucher_2
+E26 ||--o| E28 : FK_voucher_3
+E28 ||--o{ E29 : FK_voucher_usage_1
+E16 ||--o{ E29 : FK_voucher_usage_2
+E24 |o--o{ E29 : FK_voucher_usage_3
+E03 ||--o{ E30 : FK_tournament_1
+E01 ||--o{ E30 : FK_tournament_2
+E30 ||--o{ E31 : FK_team_1
+E01 ||--o{ E31 : FK_team_2
+E31 ||--o{ E32 : FK_team_member_1
+E01 ||--o{ E32 : FK_team_member_2
+E30 ||--o{ E33 : FK_tournament_matches_1
+E33 ||--o{ E34 : FK_match_team_1
+E31 ||--o{ E34 : FK_match_team_2
+E33 ||--o{ E35 : FK_match_result_revision_1
+E31 ||--o{ E35 : FK_match_result_revision_2
+E01 ||--o{ E35 : FK_match_result_revision_3
+E33 ||--o{ E36 : FK_match_progression_1
+E33 |o--o{ E36 : FK_match_progression_2
+E31 |o--o{ E36 : FK_match_progression_3
+@enduml

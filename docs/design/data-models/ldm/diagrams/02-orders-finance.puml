@@ -1,0 +1,137 @@
+@startuml
+' DRAFT — FOR TEAM REVIEW
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam defaultFontName "DejaVu Sans"
+skinparam linetype polyline
+title Order, thanh toán, điểm và voucher
+package "Tài khoản và xác minh" as G1 #EDF4FF {
+  class "account" as L01 {
+    PK account_id
+    FK staff_branch_id
+  }
+}
+
+package "Chi nhánh, sân và giá" as G2 #E9F8F2 {
+  class "branch" as L03 {
+    PK branch_id
+  }
+}
+
+package "Booking và chuỗi" as G3 #EEF5FF {
+  class "booking" as L10 {
+    PK booking_id
+    FK branch_id
+    FK court_type_id
+    FK occurrence_id
+    FK customer_account_id
+    FK created_by_account_id
+  }
+}
+
+package "Order, dịch vụ và HLV" as G4 #F2EEFF {
+  class "order" as L16 {
+    PK order_id
+    FK branch_id
+    FK booking_id
+    FK customer_account_id
+    FK created_by_account_id
+  }
+  class "order_item" as L17 {
+    PK order_item_id
+    FK order_id
+    FK branch_service_offering_id
+    FK coach_reservation_id
+    FK confirmed_by_account_id
+  }
+  class "service" as L18 {
+    PK service_id
+  }
+  class "branch_service_offering" as L19 {
+    PK branch_service_offering_id
+    FK branch_id
+    FK service_id
+  }
+  class "coach_reservation" as L22 {
+    PK coach_reservation_id
+    FK coach_id
+    FK booking_id
+  }
+}
+
+package "Thu, hoàn và đối soát" as G5 #FDEFF3 {
+  class "payment_attempt" as L23 {
+    PK payment_attempt_id
+    FK order_id
+  }
+  class "financial_transaction" as L24 {
+    PK financial_transaction_id
+    FK payment_attempt_id
+    FK context_order_id
+    FK original_collection_id
+    FK approved_by_account_id
+  }
+  class "order_collection" as L25 {
+    PK order_id
+    FK order_id
+    FK financial_transaction_id
+  }
+}
+
+package "Điểm và voucher" as G6 #FFF7E1 {
+  class "point_transaction" as L26 {
+    PK point_transaction_id
+    FK customer_account_id
+    FK source_order_id
+    FK source_refund_id
+  }
+  class "voucher_offer" as L27 {
+    PK voucher_offer_id
+  }
+  class "voucher" as L28 {
+    PK voucher_id
+    FK customer_account_id
+    FK voucher_offer_id
+    FK redemption_point_transaction_id
+  }
+  class "voucher_usage" as L29 {
+    PK voucher_usage_id
+    FK voucher_id
+    FK order_id
+    FK restored_from_refund_id
+  }
+}
+
+L16 "0..*" -- "1" L03 : L-16-F1 · branch_id
+L16 "0..*" -- "0..1" L10 : L-16-F2 · booking_id
+L16 "0..*" -- "0..1" L01 : L-16-F3 · customer_account_id
+L16 "0..*" -- "0..1" L01 : L-16-F4 · created_by_account_id
+L17 "0..*" -- "1" L16 : L-17-F1 · order_id
+L17 "0..*" -- "0..1" L19 : L-17-F2 · branch_service_offering_id
+L17 "0..*" -- "0..1" L22 : L-17-F3 · coach_reservation_id
+L17 "0..*" -- "0..1" L01 : L-17-F4 · confirmed_by_account_id
+L19 "0..*" -- "1" L03 : L-19-F1 · branch_id
+L19 "0..*" -- "1" L18 : L-19-F2 · service_id
+L23 "0..*" -- "1" L16 : L-23-F1 · order_id
+L24 "0..*" -- "0..1" L23 : L-24-F1 · payment_attempt_id
+L24 "0..*" -- "0..1" L16 : L-24-F2 · context_order_id
+L24 "0..*" -- "0..1" L25 : L-24-F3 · original_collection_id
+L24 "0..*" -- "0..1" L01 : L-24-F4 · approved_by_account_id
+L25 "0..1" -- "1" L16 : L-25-F1 · order_id
+L25 "0..1" -- "1" L24 : L-25-F2 · financial_transaction_id
+L26 "0..*" -- "1" L01 : L-26-F1 · customer_account_id
+L26 "0..*" -- "0..1" L16 : L-26-F2 · source_order_id
+L26 "0..*" -- "0..1" L24 : L-26-F3 · source_refund_id
+L28 "0..*" -- "1" L01 : L-28-F1 · customer_account_id
+L28 "0..*" -- "1" L27 : L-28-F2 · voucher_offer_id
+L28 "0..1" -- "1" L26 : L-28-F3 · redemption_point_transaction_id
+L29 "0..*" -- "1" L28 : L-29-F1 · voucher_id
+L29 "0..*" -- "1" L16 : L-29-F2 · order_id
+L29 "0..*" -- "0..1" L24 : L-29-F3 · restored_from_refund_id
+
+legend bottom
+  PK/FK logic; lực lượng theo trạng thái xem RELATIONSHIPS.md.
+  Không biểu diễn cấu trúc vật lý.
+endlegend
+@enduml

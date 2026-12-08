@@ -1,0 +1,32 @@
+@startuml
+' DRAFT — FOR TEAM REVIEW
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 14
+skinparam nodesep 30
+skinparam ranksep 55
+skinparam usecase {
+  BackgroundColor #F4F8FC
+  BorderColor #25445E
+  FontColor #182B3A
+}
+skinparam rectangle {
+  BorderColor #526F86
+}
+title Luật và báo cáo
+actor "Guest" as G
+actor "Customer" as C
+actor "Staff" as S
+actor "Admin" as A
+rectangle "Pickleball Court Management System" {
+  usecase "UC-036\nTra cứu luật chơi" as U036
+  usecase "UC-037\nXem báo cáo theo quyền" as U037
+}
+
+G -right- U036
+C -right- U036
+U037 -right- A
+U037 -right- S
+@enduml

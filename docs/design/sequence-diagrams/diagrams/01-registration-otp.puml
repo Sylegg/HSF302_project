@@ -1,0 +1,65 @@
+@startuml
+' SD-01 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 48
+skinparam responseMessageBelowArrow true
+hide footbox
+title SD-01 · Đăng ký và xác minh email OTP
+
+actor Guest as U
+boundary "Browser / View" as V
+control Controller as C
+control Service as S
+participant Repository as R
+database "SQL Server" as D
+participant "Dịch vụ email" as E
+
+U -> V: Nhập điện thoại, mật khẩu và email
+V -> C: Gửi dữ liệu đăng ký
+C -> S: Kiểm dữ liệu và phạm vi thao tác công khai
+alt Dữ liệu sai hoặc yêu cầu ngoài điều kiện áp dụng
+  S --> C: Từ chối đăng ký
+  C --> V: Hiển thị lý do phù hợp
+else Dữ liệu đủ điều kiện
+  group GD-01 · Ghi yêu cầu xác minh
+    S -> R: Lưu yêu cầu xác minh và thông tin cần đối chiếu OTP
+    R -> D: Ghi yêu cầu chưa xác minh
+    D --> R: Kết quả ghi
+    R --> S: Yêu cầu đã ghi hoặc lỗi
+  end
+  alt Ghi thành công
+    S -> E: Yêu cầu gửi OTP đến email
+    E --> S: Kết quả gửi
+    S --> C: Trả bước nhập OTP hoặc lỗi gửi
+    C --> V: Hiện trạng thái chưa xác minh
+  else Lỗi ghi
+    S --> C: Không gửi OTP
+    C --> V: Báo chưa tạo được yêu cầu
+  end
+end
+opt Guest có yêu cầu xác minh và gửi OTP
+  U -> V: Nhập OTP
+  V -> C: Gửi OTP xác minh
+  C -> S: Kiểm theo quy tắc OTP đã duyệt
+  group GD-02 · Xác minh và ghi nhận kết quả
+    S -> R: Kiểm và cập nhật yêu cầu xác minh cùng kết quả tài khoản
+    R -> D: Đọc yêu cầu, ghi kết quả có điều kiện
+    alt OTP hợp lệ, cập nhật thành công
+      D --> R: Commit xác minh và đăng ký hợp lệ
+      R --> S: Email đã xác minh
+    else OTP sai, hết hạn hoặc lỗi ghi cập nhật
+      D --> R: Không ghi email đã xác minh, rollback cập nhật dở
+      R --> S: Từ chối hoặc trả lỗi ghi
+    end
+  end
+  S --> C: Kết quả xác minh
+  C --> V: Hiển thị kết quả
+end
+note over S,E
+  Gửi email sau khi kết thúc GD-01.
+  Email OTP không xác minh quyền sở hữu số điện thoại.
+  OQ-001: hạn, giới hạn thử/gửi, tính duy nhất định danh và phiên.
+end note
+@enduml

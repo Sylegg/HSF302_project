@@ -1,0 +1,92 @@
+@startuml
+' AD-05 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 14
+skinparam activity {
+  BackgroundColor #F4F8FC
+  BorderColor #25445E
+  DiamondBackgroundColor #FFF8E6
+  DiamondBorderColor #665219
+}
+title AD-05 · Walk-in, check-in, check-out và no-show
+|Staff hoặc Admin|
+start
+:Chọn chi nhánh và nghiệp vụ tại quầy;
+|Hệ thống|
+if (Tác nhân có quyền tại chi nhánh?) then ([có])
+else ([không])
+  :Từ chối thao tác ngoài phạm vi;
+  stop
+endif
+|Staff hoặc Admin|
+|Staff hoặc Admin|
+if (Yêu cầu walk-in?) then ([walk-in])
+  :Nhập tên, điện thoại và nhu cầu khách,\nkhông bắt buộc tài khoản;
+  |Hệ thống|
+  :Kiểm giá, giờ, số sân và khả dụng theo AD-02;
+  if (Đủ điều kiện?) then ([có])
+    :Ghi Booking và Order chính tại sân;
+  else ([không])
+    :Từ chối, không giữ lẻ sân;
+    stop
+  endif
+  stop
+else ([khác])
+endif
+|Staff hoặc Admin|
+if (Yêu cầu check-in?) then ([check-in])
+  |Hệ thống|
+  :Kiểm Booking xác nhận, thời điểm\nvà thu đủ trước check-in tại sân;
+  if (Đủ điều kiện check-in?) then ([có])
+    :Ghi check-in, sớm tối đa 15 phút;
+    if (Sân đã khả dụng để bàn giao?) then ([có])
+      |Staff hoặc Admin|
+      :Bàn giao sân;
+    else ([không])
+      |Staff hoặc Admin|
+      :Chờ sân khả dụng, không cho chiếm sân;
+    endif
+  else ([không])
+    :Từ chối check-in;
+    stop
+  endif
+  stop
+else ([khác])
+endif
+|Staff hoặc Admin|
+if (Yêu cầu check-out?) then ([check-out])
+  |Hệ thống|
+  if (Đã check-in và đến mốc bàn giao?) then ([có])
+    :Ghi check-out và trả suất sân,\nkhông gia hạn giữa buổi;
+    :Cập nhật hoàn tất phục vụ khi có căn cứ,\nxét điểm ở AD-09 nếu Order cũng đã thu;
+  else ([không])
+    :Từ chối kết thúc sai trạng thái;
+    stop
+  endif
+  stop
+else ([khác])
+endif
+|Staff hoặc Admin|
+if (Yêu cầu ghi no-show?) then ([no-show])
+  |Hệ thống|
+  if (Qua 15 phút sau giờ bắt đầu và chưa check-in?) then ([có])
+    :Chỉ ghi một chuyển hợp lệ nếu tranh với check-in;
+    if (No-show được ghi hợp lệ?) then ([có])
+      :Giải phóng suất, không hoàn vì no-show;
+    else ([không])
+      :Giữ kết quả check-in hoặc kết quả hiện hành;
+    endif
+  else ([không])
+    :Từ chối no-show;
+    stop
+  endif
+  stop
+else ([khác])
+endif
+note right
+  FIND-REQ-014: trạng thái kết thúc Order
+  khi hủy, no-show hoặc thiếu dịch vụ còn mở.
+end note
+stop
+@enduml

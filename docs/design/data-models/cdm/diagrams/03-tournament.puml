@@ -1,0 +1,58 @@
+@startuml
+' DRAFT — FOR TEAM REVIEW
+left to right direction
+hide empty members
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam linetype polyline
+skinparam packageStyle rectangle
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #36526A
+}
+title Giải đấu và lịch trận
+
+package "Tài khoản và quyền" as DOMAIN1 #E8F3FF {
+  class "Account" as ACC
+}
+
+package "Sân, giờ và giá" as DOMAIN2 #E8F8F4 {
+  class "Branch" as BRN
+  class "Court Allocation" as ALL
+}
+
+package "Giải đấu" as DOMAIN8 #F0F5E3 {
+  class "Tournament" as EVT
+  class "Team" as TEM
+  class "Team Member" as MBR
+  class "Match" as MAT
+  class "Match Result Revision" as RES
+  class "Match Progression" as ADV
+}
+
+MAT "0..1" -- "0..*" ALL : R-13 · Mục đích trận đấu
+BRN "1" -- "0..*" EVT : R-48 · Giải của chi nhánh
+ACC "1" -- "0..*" EVT : R-49 · Admin tạo giải
+EVT "1" -- "0..*" TEM : R-50 · Đăng ký đội trong giải
+ACC "1" -- "0..*" TEM : R-51 · Customer nộp đội
+TEM "1" -- "0..2" MBR : R-52 · Hai thành viên đội
+EVT "1" -- "0..*" MAT : R-53 · Trận thuộc giải
+MAT "0..*" -- "0..2" TEM : R-54 · Đội tham gia trận
+MAT "1" -- "0..*" RES : R-55 · Lịch sử kết quả
+TEM "1" -- "0..*" RES : R-56 · Đội thắng được ghi
+MAT "0..1" -- "0..1" ADV : R-57 · Trận nguồn tiến vòng
+TEM "0..1" -- "0..*" ADV : R-58 · Đội nguồn BYE
+MAT "1" -- "0..2" ADV : R-59 · Trận nhận suất tiến vòng
+
+note right of ADV
+  C-11: nguồn trận hoặc đội BYE, đúng một nguồn.
+  Sân cùng Branch với Tournament.
+  Trận nguồn và trận đích cùng Tournament.
+  BYE không chiếm sân.
+end note
+note bottom of MBR
+  C-10: đúng hai người khi đội hợp lệ.
+  Duy nhất mỗi người trong một giải.
+  OQ-013 còn mở về định danh.
+end note
+@enduml
