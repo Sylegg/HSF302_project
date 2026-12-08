@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
+import { FoundationSession } from './context/FoundationSession';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorStateScreen, SkeletonPageBlock } from './components/ui/Overlays';
 
@@ -11,7 +12,7 @@ const HomePage = lazy(() =>
   import('./pages/PublicPages').then((m) => ({ default: m.HomePage }))
 );
 const AvailabilityPage = lazy(() =>
-  import('./pages/PublicPages').then((m) => ({ default: m.AvailabilityPage }))
+  import('./pages/tv2/Operations').then((m) => ({ default: m.AvailabilityPage }))
 );
 const RulesPage = lazy(() =>
   import('./pages/PublicPages').then((m) => ({ default: m.RulesPage }))
@@ -38,7 +39,7 @@ const OrderDetailPage = lazy(() =>
   import('./pages/AccountAndOrderPages').then((m) => ({ default: m.OrderDetailPage }))
 );
 const NewBookingWizardPage = lazy(() =>
-  import('./pages/BookingPages').then((m) => ({ default: m.NewBookingWizardPage }))
+  import('./pages/tv2/Operations').then((m) => ({ default: m.NewBookingWizardPage }))
 );
 const CustomerBookingsPage = lazy(() =>
   import('./pages/BookingPages').then((m) => ({ default: m.CustomerBookingsPage }))
@@ -56,22 +57,25 @@ const OpsBookingsPage = lazy(() =>
   import('./pages/BookingPages').then((m) => ({ default: m.OpsBookingsPage }))
 );
 const AdminBranchesPage = lazy(() =>
-  import('./pages/AdminConfigAndSchedulePages').then((m) => ({ default: m.AdminBranchesPage }))
+  import('./pages/tv2/Admin').then((m) => ({ default: m.AdminBranchesPage }))
 );
 const AdminCourtsPage = lazy(() =>
-  import('./pages/AdminConfigAndSchedulePages').then((m) => ({ default: m.AdminCourtsPage }))
+  import('./pages/tv2/Admin').then((m) => ({ default: m.AdminCourtsPage }))
 );
 const AdminPricesPage = lazy(() =>
-  import('./pages/AdminConfigAndSchedulePages').then((m) => ({ default: m.AdminPricesPage }))
+  import('./pages/tv2/Admin').then((m) => ({ default: m.AdminPricesPage }))
 );
 const AdminServicesPage = lazy(() =>
-  import('./pages/AdminConfigAndSchedulePages').then((m) => ({ default: m.AdminServicesPage }))
+  import('./pages/tv2/Admin').then((m) => ({ default: m.AdminServicesPage }))
 );
 const OpsSchedulePage = lazy(() =>
   import('./pages/AdminConfigAndSchedulePages').then((m) => ({ default: m.OpsSchedulePage }))
 );
 const OpsMaintenancePage = lazy(() =>
-  import('./pages/AdminConfigAndSchedulePages').then((m) => ({ default: m.OpsMaintenancePage }))
+  import('./pages/tv2/Operations').then((m) => ({ default: m.OpsMaintenancePage }))
+);
+const OpsOfferingsPage = lazy(() =>
+  import('./pages/tv2/Operations').then((m) => ({ default: m.OpsOfferingsPage }))
 );
 const OnlinePaymentPage = lazy(() =>
   import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.OnlinePaymentPage }))
@@ -113,6 +117,7 @@ const ReportsPage = lazy(() =>
 export const App: React.FC = () => {
   return (
     <BrowserRouter>
+      <FoundationSession>
       <AppProvider>
         <AppShell>
           <Suspense
@@ -159,6 +164,7 @@ export const App: React.FC = () => {
               <Route path="/admin/services" element={<AdminServicesPage />} />
               <Route path="/ops/schedule" element={<OpsSchedulePage />} />
               <Route path="/ops/maintenance" element={<OpsMaintenancePage />} />
+              <Route path="/ops/service-offerings" element={<OpsOfferingsPage />} />
 
               {/* TV4 Payments, Collections, Reconciliation, Refunds, Loyalty & Vouchers */}
               <Route path="/orders/:id/payment" element={<OnlinePaymentPage />} />
@@ -187,6 +193,7 @@ export const App: React.FC = () => {
           </Suspense>
         </AppShell>
       </AppProvider>
+      </FoundationSession>
     </BrowserRouter>
   );
 };

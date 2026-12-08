@@ -264,6 +264,11 @@ class VenueSqlServerTest {
     @Test
     void enforcesBranchScopeAndCsrfAtRestEntryPoints() throws Exception {
         var principal = new AccountPrincipal(accounts.findById(staff).orElseThrow());
+        mvc.perform(get(API + "/ops/branches/" + branch + "/courts?size=1").with(user(principal)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].courtId").value(Long.toString(court)))
+                .andExpect(jsonPath("$.size").value(1));
+        mvc.perform(get(API + "/ops/branches/" + foreignBranch + "/courts").with(user(principal)))
+                .andExpect(status().isForbidden());
         var request = """
                 {"courtIds":["%s"],"date":"%s","startTime":"08:00","endTime":"09:00","reason":"Test"}
                 """.formatted(court, DAY);

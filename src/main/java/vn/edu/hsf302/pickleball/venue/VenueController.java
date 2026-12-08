@@ -139,6 +139,15 @@ class VenueController {
         return operations.maintenance(principal.actor(), id(branchId), page(page, size));
     }
 
+    @GetMapping(OPS + "/courts")
+    PageView<CourtView> opsCourts(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
+                                 @RequestParam(defaultValue = "0") int page,
+                                 @RequestParam(defaultValue = "20") int size) {
+        long branch = id(branchId);
+        VenueOperations.requireOperator(principal.actor(), branch);
+        return config.courts(branch, page(page, size));
+    }
+
     @PostMapping(OPS + "/maintenance")
     @ResponseStatus(HttpStatus.CREATED)
     MaintenanceView scheduleMaintenance(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,

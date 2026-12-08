@@ -1,3 +1,5 @@
+import { useFoundationSession } from '../../context/FoundationSession';
+import { apiMessage } from '../../api/tv2';
 import React, { useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -60,7 +62,7 @@ const BrandLogo: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
-    role,
+    role: demoRole,
     setRole,
     currentUser,
     branches,
@@ -71,9 +73,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setSimState,
     toasts,
     removeToast,
+    addToast,
   } = useApp();
 
+  const { account, logout } = useFoundationSession();
   const location = useLocation();
+  const pathname = location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  const livePage = ['/', '/login', '/availability', '/bookings/new', '/admin/branches', '/admin/courts',
+    '/admin/court-types', '/admin/prices', '/admin/services', '/ops/maintenance', '/ops/service-offerings']
+    .includes(pathname);
+  const labels = {admin: 'Admin', staff: 'Staff', customer: 'Customer'} as const;
+  const role: UserRole = livePage ? (account ? labels[account.role] : 'Guest') : demoRole;
   const navigate = useNavigate();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -83,10 +93,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [notifOpen, setNotifOpen] = useState(false);
 
   const isAuthPage =
-    location.pathname === '/login' ||
-    location.pathname === '/register' ||
-    location.pathname === '/register/verify' ||
-    location.pathname === '/forgot-password';
+    pathname === '/login' ||
+    pathname === '/register' ||
+    pathname === '/register/verify' ||
+    pathname === '/forgot-password';
 
   const isOpsOrAdminRole = role === 'Staff' || role === 'Admin';
   const assignedBranch = branches.find((b) => b.id === staffAssignedBranchId);
@@ -107,6 +117,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { to: '/ops/schedule', label: 'Lưới lịch sân 30p', icon: Calendar, roles: ['Staff', 'Admin'] },
         { to: '/ops/bookings', label: 'Booking & Walk-in', icon: ClipboardList, roles: ['Staff', 'Admin'] },
         { to: '/ops/orders', label: 'Order & Dịch vụ sân', icon: CreditCard, roles: ['Staff', 'Admin'] },
+        { to: '/ops/service-offerings', label: 'Dịch vụ chi nhánh', icon: Sparkles, roles: ['Staff', 'Admin'] },
         { to: '/ops/maintenance', label: 'Lịch bảo trì sân', icon: Wrench, roles: ['Staff', 'Admin'] },
         { to: '/ops/tournaments', label: 'Vận hành giải đấu', icon: Trophy, roles: ['Staff', 'Admin'] },
       ],
@@ -198,7 +209,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </div>
 
             {/* Branch Context Box (Admin dropdown vs Staff locked badge) */}
-            {!sidebarCollapsed && (
+            {!sidebarCollapsed && !livePage && (
               <div className="p-3.5 border-b border-line bg-surface-muted/50">
                 {role === 'Admin' ? (
                   <div className="space-y-1">
@@ -401,9 +412,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     {role === 'Admin' ? 'HĐ' : 'TT'}
                   </div>
                   <div className="hidden sm:block leading-tight">
-                    <p className="text-xs font-semibold text-ink">{currentUser?.name}</p>
+                    <p className="text-xs font-semibold text-ink">{livePage ? role : currentUser?.name}</p>
                     <p className="text-[11px] text-ink-secondary">
-                      {role === 'Admin' ? 'Admin toàn chuỗi' : 'Staff · Quận 1'}
+                      {role === 'Admin' ? 'Admin toàn chuỗi' : livePage ? 'Chi nhánh #' + account?.staffBranchId : 'Staff · Quận 1'}
                     </p>
                   </div>
                 </div>
@@ -500,7 +511,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       <span className="w-7 h-7 rounded-full bg-brand text-white text-xs font-bold flex items-center justify-center shrink-0">
                         MQ
                       </span>
-                      <span className="text-xs font-semibold text-ink">{currentUser?.name}</span>
+                      <span className="text-xs font-semibold text-ink">{livePage ? role : currentUser?.name}</span>
                     </Link>
                   </>
                 )}
@@ -622,6 +633,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
       )}
 
+      {account && !isAuthPage && <button type="button"
+        className="fixed bottom-3 left-3 z-40 bg-surface border border-line rounded-control px-3 py-2 text-sm"
+        onClick={() => void logout().then(() => navigate('/login')).catch(error => addToast(apiMessage(error), 'error'))}>
+        Đăng xuất
+      </button>}
+
       {/* ===================================================
           FLOATING DEMO MODE SWITCHER (Bottom-right, collapsible)
       =================================================== */}
@@ -654,6 +671,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   <button
                     key={r}
                     type="button"
+                    disabled={livePage}
                     onClick={() => {
                       setRole(r);
                       if ((r === 'Staff' || r === 'Admin') && location.pathname === '/') {
