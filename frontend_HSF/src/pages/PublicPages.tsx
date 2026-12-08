@@ -15,7 +15,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { useFoundationSession } from '../context/FoundationSession';
 import type { BranchOption } from '../api/tv2';
-import { Notice, useList } from './tv2/Shared';
+import { DataPanel, Notice, useJson, useList } from './tv2/Shared';
 import { TODAY_STR } from '../data/mockData';
 import {
   addMinutesToTime,
@@ -30,6 +30,7 @@ import {
 import { Button, InlineBanner, SelectInput, StatusBadge } from '../components/ui/Primitives';
 import { PageStateBoundary } from '../components/ui/Overlays';
 import { PickleballCourtSvg } from '../components/domain/PickleballCourtSvg';
+import type { CourtZoneKey } from '../components/domain/PickleballCourtSvg';
 
 /* =========================================================
    1. TRANG CHỦ CÔNG KHAI (/) — Mode: Persuade
@@ -658,157 +659,113 @@ export const AvailabilityPage: React.FC = () => {
 /* =========================================================
    3. LUẬT CHƠI PICKLEBALL (/rules) — Mode: Read
 ========================================================= */
-export const RulesPage: React.FC = () => {
-  const { simState, setSimState } = useApp();
-  const navigate = useNavigate();
+interface RuleNote {
+  title: string;
+  detail: string;
+}
 
-  const sections = [
-    { id: 'diagram', title: '1. Sơ đồ kích thước sân' },
-    { id: 'scoring', title: '2. Cách tính điểm & Đọc điểm' },
-    { id: 'serve', title: '3. Luật giao bóng & Hai lần nảy' },
-    { id: 'kitchen', title: '4. Luật vùng Non-Volley (Kitchen)' },
-    { id: 'faults', title: '5. Các lỗi thường gặp khi thi đấu' },
-  ];
+interface RulesView {
+  source: string;
+  edition: string;
+  content: {
+    highlights: string[];
+    sections: { id: string; title: string; paragraphs: string[]; notes: RuleNote[] }[];
+    courtZones: Record<CourtZoneKey, RuleNote>;
+  };
+}
+
+export const RulesPage: React.FC = () => {
+  const navigate = useNavigate();
+  const query = useJson<RulesView>('/rules');
+  const rules = query.data;
 
   return (
-    <PageStateBoundary simState={simState} onResetSim={() => setSimState('normal')}>
-      <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-10">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-          {/* Sticky Left TOC */}
-          <aside className="lg:col-span-3 lg:sticky lg:top-[88px] space-y-4">
-            <div className="card-surface p-4 space-y-3">
-              <p className="text-xs font-bold text-ink">Mục lục tra cứu nhanh</p>
-              <nav aria-label="Mục lục luật chơi" className="space-y-1">
-                {sections.map((s) => (
-                  <a
-                    key={s.id}
-                    href={`#${s.id}`}
-                    className="block px-3 py-2 rounded-control text-xs font-medium text-ink-secondary hover:text-brand hover:bg-brand-soft/50 transition-colors duration-150"
-                  >
-                    {s.title}
-                  </a>
-                ))}
-              </nav>
-            </div>
-
-            {/* Quick Remember Summary Card */}
-            <div className="rounded-card bg-[#073B2A] text-white p-5 space-y-3 border border-[#125841]">
-              <div className="flex items-center gap-2 text-lime-ball text-xs font-bold">
-                <Sparkles className="w-4 h-4" aria-hidden="true" />
-                <span>Nhớ nhanh trong 30 giây</span>
+    <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-10">
+      <DataPanel {...query} empty={!rules?.content.sections.length}>
+        {rules && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+            <aside className="lg:col-span-3 lg:sticky lg:top-[88px] space-y-4">
+              <div className="card-surface p-4 space-y-3">
+                <p className="text-xs font-bold text-ink">Mục lục tra cứu nhanh</p>
+                <nav aria-label="Mục lục luật chơi" className="space-y-1">
+                  {rules.content.sections.map(section => (
+                    <a
+                      key={section.id}
+                      href={`#${section.id}`}
+                      className="block px-3 py-2 rounded-control text-xs font-medium text-ink-secondary hover:text-brand hover:bg-brand-soft/50 transition-colors duration-150"
+                    >
+                      {section.title}
+                    </a>
+                  ))}
+                </nav>
               </div>
-              <ul className="space-y-2 text-xs text-white/90 leading-relaxed list-disc pl-4">
-                <li>Chỉ đội <strong>đang cầm giao bóng</strong> mới được ghi điểm.</li>
-                <li>Bóng phải <strong>nảy 1 lần mỗi bên sân</strong> (Two-Bounce Rule) trước khi được đánh volley trên không.</li>
-                <li>Không được đập volley khi chân chạm <strong>vùng Kitchen 2,13m</strong>.</li>
-                <li>Đọc đủ 3 con số trong đánh đôi: <strong>Điểm mình – Điểm đối phương – Lượt giao (1 hoặc 2)</strong>.</li>
-              </ul>
-            </div>
-          </aside>
 
-          {/* Editorial Main Content (16px body, optimal 68ch reading measure) */}
-          <article className="lg:col-span-9 space-y-10 max-w-[70ch]">
-            <header className="space-y-3 border-b border-line pb-6">
-              <h1 className="text-3xl sm:text-[34px] font-bold text-ink leading-tight">
-                Cẩm nang Luật chơi Pickleball Chuẩn Thi Đấu
-              </h1>
-              <p className="text-base text-ink-secondary leading-relaxed">
-                Tóm tắt đầy đủ, dễ hiểu các quy tắc cốt lõi theo chuẩn USAPA áp dụng tại toàn bộ hệ thống sân và các giải đôi cộng đồng của CourtLine.
-              </p>
-            </header>
-
-            <section id="diagram" className="scroll-mt-24 space-y-4">
-              <h2 className="text-xl font-bold text-ink">1. Sơ đồ sân tiêu chuẩn (13,41m × 6,10m)</h2>
-              <p className="text-base text-ink-secondary leading-relaxed">
-                Một sân Pickleball có cùng kích thước với sân cầu lông đánh đôi (rộng 6,10m, dài 13,41m), lưới giữa cao 91,4cm ở hai cột biên và võng nhẹ còn 86,4cm tại tâm lưới. Bấm vào từng vùng trên sơ đồ dưới đây để xem quy tắc vị trí:
-              </p>
-              <PickleballCourtSvg interactive />
-            </section>
-
-            <section id="scoring" className="scroll-mt-24 space-y-3">
-              <h2 className="text-xl font-bold text-ink">2. Cách ghi điểm & Thứ tự hô điểm đánh đôi</h2>
-              <p className="text-base text-ink leading-[1.7]">
-                Một set đấu tiêu chuẩn kết thúc ở <strong>11 điểm</strong> và đội thắng phải dẫn cách biệt tối thiểu <strong>2 điểm</strong> (ví dụ: 11–9, 12–10). Tại các trận Chung kết giải chi nhánh, trận đấu có thể áp dụng chạm 15 điểm.
-              </p>
-              <div className="card-surface p-5 space-y-2 text-sm">
-                <p className="font-semibold text-ink">Ví dụ khi trọng tài hoặc người giao bóng hô: <span className="text-brand num-tabular font-bold">“4 – 2 – 2”</span></p>
-                <ul className="space-y-1.5 text-ink-secondary list-disc pl-5">
-                  <li>Số thứ nhất (<strong>4</strong>): Điểm hiện tại của đội đang giao bóng.</li>
-                  <li>Số thứ hai (<strong>2</strong>): Điểm hiện tại của đội đỡ giao bóng.</li>
-                  <li>Số thứ ba (<strong>2</strong>): Người giao bóng thứ 2 của đội đang cầm giao. (Riêng lượt mở màn đầu trận luôn bắt đầu bằng <strong className="num-tabular">0 – 0 – 2</strong> để tránh lợi thế quá lớn cho đội giao trước).</li>
+              <div className="rounded-card bg-[#073B2A] text-white p-5 space-y-3 border border-[#125841]">
+                <div className="flex items-center gap-2 text-lime-ball text-xs font-bold">
+                  <Sparkles className="w-4 h-4" aria-hidden="true" />
+                  <span>Nhớ nhanh trong 30 giây</span>
+                </div>
+                <ul className="space-y-2 text-xs text-white/90 leading-relaxed list-disc pl-4">
+                  {rules.content.highlights.map(highlight => <li key={highlight}>{highlight}</li>)}
                 </ul>
               </div>
-            </section>
+            </aside>
 
-            <section id="serve" className="scroll-mt-24 space-y-3">
-              <h2 className="text-xl font-bold text-ink">3. Giao bóng thấp tay & Quy tắc Hai lần nảy (Two-Bounce Rule)</h2>
-              <p className="text-base text-ink leading-[1.7]">
-                Cú giao bóng phải thực hiện <strong>thấp tay từ dưới lên</strong>: điểm tiếp xúc bóng nằm dưới thắt lưng, đầu vợt thấp hơn cổ tay, đánh chéo sân vào ô giao bóng đối diện (bóng không được rơi vào vùng Kitchen hoặc đè lên vạch Kitchen khi giao).
-              </p>
-              <p className="text-base text-ink leading-[1.7]">
-                <strong>Quy tắc 2 lần nảy bắt buộc:</strong> Sau cú giao bóng, đội đỡ phải để bóng nảy 1 lần trên sân mình rồi mới đánh trả; tiếp đó đội giao bóng cũng phải để cú trả bóng nảy 1 lần bên sân mình rồi mới được đánh. Kể từ chạm thứ 3 trở đi, hai đội được tự do đánh bóng trên không (volley) hoặc đợi nảy.
-              </p>
-            </section>
-
-            <section id="kitchen" className="scroll-mt-24 space-y-3">
-              <h2 className="text-xl font-bold text-ink">4. Luật vùng Non-Volley (Vùng “Bếp” — Kitchen 2,13m)</h2>
-              <p className="text-base text-ink leading-[1.7]">
-                Khu vực rộng 2,13m tính từ lưới về mỗi bên được gọi là vùng Non-Volley (Kitchen). Quy định quan trọng nhất:
-              </p>
-              <ul className="space-y-2 text-base text-ink leading-[1.65] list-disc pl-5">
-                <li>Bạn <strong>được phép bước vào vùng Kitchen</strong> bất cứ lúc nào để đánh một quả bóng <strong>đã nảy xuống mặt sân</strong>.</li>
-                <li>Bạn <strong>phạm lỗi mất điểm</strong> nếu đánh bóng trên không (volley) khi bất kỳ phần nào của bàn chân đang chạm vùng Kitchen hoặc chạm vạch giới hạn Kitchen.</li>
-                <li>Nếu bạn nhảy đập volley từ ngoài vạch Kitchen nhưng <strong>đà quán tính</strong> làm chân đáp xuống vùng Kitchen (hoặc làm rơi mũ, vợt vào Kitchen) ngay sau cú volley, pha bóng đó vẫn tính là phạm lỗi.</li>
-              </ul>
-            </section>
-
-            <section id="faults" className="scroll-mt-24 space-y-4">
-              <h2 className="text-xl font-bold text-ink">5. Bốn lỗi thường gặp nhất của người mới chơi</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {[
-                  {
-                    title: 'Tràn lưới đánh Volley sớm',
-                    desc: 'Đội giao bóng chạy lên lưới bắt volley ngay cú trả giao bóng của đối thủ khi bóng chưa kịp nảy lần thứ 2.',
-                  },
-                  {
-                    title: 'Giao bóng chạm vạch Kitchen',
-                    desc: 'Khác với các vạch biên dọc và cuối sân (chạm vạch là trong sân), riêng lúc giao bóng nếu chạm vạch Kitchen bị tính là lỗi ngắn.',
-                  },
-                  {
-                    title: 'Dẫm vạch Baseline khi giao',
-                    desc: 'Một bàn chân dẫm lên vạch cuối sân trước thời điểm mặt vợt chạm bóng khi thực hiện cú giao.',
-                  },
-                  {
-                    title: 'Đứng sai ô Chẵn / Lẻ',
-                    desc: 'Quên đổi chỗ đồng đội sau khi ghi điểm, dẫn tới sai vị trí người giao bóng theo điểm số hiện tại.',
-                  },
-                ].map((f) => (
-                  <div key={f.title} className="card-surface p-4 space-y-1.5">
-                    <h3 className="text-sm font-bold text-ink">{f.title}</h3>
-                    <p className="text-xs text-ink-secondary leading-relaxed">{f.desc}</p>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            <div className="card-surface p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-brand-soft/50 border-[#B8DFCE]">
-              <div>
-                <h3 className="text-base font-bold text-ink">Đã nắm vững luật chơi?</h3>
-                <p className="text-xs text-ink-secondary mt-0.5">
-                  Đặt sân trải nghiệm hoặc thuê kèm Huấn luyện viên hướng dẫn kỹ thuật trong 60 phút đầu tiên.
+            <article className="lg:col-span-9 space-y-10 max-w-[70ch]">
+              <header className="space-y-3 border-b border-line pb-6">
+                <h1 className="text-3xl sm:text-[34px] font-bold text-ink leading-tight">
+                  Cẩm nang Luật chơi Pickleball Chuẩn Thi Đấu
+                </h1>
+                <p className="text-base text-ink-secondary leading-relaxed">
+                  Tóm tắt tiếng Việt các quy tắc cốt lõi.{' '}
+                  <a href={rules.source} className="font-semibold text-brand underline">
+                    USA Pickleball Official Rulebook · Ấn bản {rules.edition}
+                  </a>
                 </p>
+              </header>
+
+              {rules.content.sections.map(section => (
+                <section key={section.id} id={section.id} className="scroll-mt-24 space-y-4">
+                  <h2 className="text-xl font-bold text-ink">{section.title}</h2>
+                  {section.paragraphs.map(paragraph => (
+                    <p key={paragraph} className="text-base text-ink leading-[1.7]">{paragraph}</p>
+                  ))}
+                  {section.id === 'diagram' && <PickleballCourtSvg zones={rules.content.courtZones} />}
+                  {section.id === 'scoring' && (
+                    <div className="card-surface p-5 space-y-2 text-sm">
+                      {section.notes.map(note => (
+                        <p className="text-ink-secondary" key={note.title}>
+                          <strong className="text-ink">{note.title}.</strong> {note.detail}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                  {section.id === 'faults' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {section.notes.map(note => (
+                        <div key={note.title} className="card-surface p-4 space-y-1.5">
+                          <h3 className="text-sm font-bold text-ink">{note.title}</h3>
+                          <p className="text-xs text-ink-secondary leading-relaxed">{note.detail}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              ))}
+
+              <div className="card-surface p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-brand-soft/50 border-[#B8DFCE]">
+                <div>
+                  <h3 className="text-base font-bold text-ink">Đã nắm vững luật chơi?</h3>
+                  <p className="text-xs text-ink-secondary mt-0.5">Tra cứu sân còn trống để lên lịch chơi thử.</p>
+                </div>
+                <Button variant="primary" className="whitespace-nowrap shrink-0" onClick={() => navigate('/availability')}>
+                  Tra cứu sân trống ngay
+                </Button>
               </div>
-              <Button
-                variant="primary"
-                className="whitespace-nowrap shrink-0"
-                onClick={() => navigate('/availability')}
-              >
-                Tra cứu sân trống ngay
-              </Button>
-            </div>
-          </article>
-        </div>
-      </div>
-    </PageStateBoundary>
+            </article>
+          </div>
+        )}
+      </DataPanel>
+    </div>
   );
 };

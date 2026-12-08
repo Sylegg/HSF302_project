@@ -1,27 +1,13 @@
 import React, { useState } from 'react';
 
-export type CourtZoneKey = 'kitchen' | 'service_even' | 'service_odd' | 'baseline' | null;
+export type CourtZoneKey = 'kitchen' | 'service_even' | 'service_odd' | 'baseline';
 
-const ZONE_INFO: Record<Exclude<CourtZoneKey, null>, { title: string; detail: string }> = {
-  kitchen: {
-    title: 'Vùng Non-Volley (Kitchen — rộng 2,13m mỗi bên lưới)',
-    detail: 'Tuyệt đối không được đập bóng trên không (volley) khi chân đang chạm vùng này hoặc vạch Kitchen, kể cả khi đà quán tính kéo người bước vào sau cú đánh.',
-  },
-  service_even: {
-    title: 'Ô giao bóng Bên Phải (Ô Chẵn — Even Court)',
-    detail: 'Vị trí đứng giao bóng đầu tiên khi điểm số của đội giao bóng là số chẵn (0, 2, 4, 6, 8, 10). Giao bóng chéo sân qua khỏi vạch Kitchen đối diện.',
-  },
-  service_odd: {
-    title: 'Ô giao bóng Bên Trái (Ô Lẻ — Odd Court)',
-    detail: 'Vị trí giao bóng khi điểm số của đội đang giao là số lẻ (1, 3, 5, 7, 9). Giao bóng thấp tay dưới thắt lưng, mặt vợt thấp hơn cổ tay.',
-  },
-  baseline: {
-    title: 'Đường cuối sân (Baseline — rộng 6,10m)',
-    detail: 'Khi giao bóng, cả hai bàn chân phải ở phía sau vạch Baseline, không dẫm lên vạch hoặc bước vào trong sân trước khi vợt chạm bóng.',
-  },
-};
+interface CourtProps {
+  interactive?: boolean;
+  zones: Record<CourtZoneKey, { title: string; detail: string }>;
+}
 
-export const PickleballCourtSvg: React.FC<{ interactive?: boolean }> = ({ interactive = true }) => {
+export const PickleballCourtSvg: React.FC<CourtProps> = ({ interactive = true, zones }) => {
   const [activeZone, setActiveZone] = useState<CourtZoneKey>('kitchen');
 
   return (
@@ -183,6 +169,7 @@ export const PickleballCourtSvg: React.FC<{ interactive?: boolean }> = ({ intera
               <button
                 key={key}
                 type="button"
+                aria-pressed={activeZone === key}
                 onClick={() => setActiveZone(key)}
                 className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors duration-150 cursor-pointer ${
                   activeZone === key
@@ -197,10 +184,10 @@ export const PickleballCourtSvg: React.FC<{ interactive?: boolean }> = ({ intera
         )}
       </div>
 
-      {interactive && activeZone && (
-        <div className="p-4 rounded-control bg-brand-soft border border-[#B8DFCE] text-sm">
-          <p className="font-semibold text-brand">{ZONE_INFO[activeZone].title}</p>
-          <p className="text-xs text-ink-secondary mt-1 leading-relaxed">{ZONE_INFO[activeZone].detail}</p>
+      {interactive && (
+        <div aria-live="polite" className="p-4 rounded-control bg-brand-soft border border-[#B8DFCE] text-sm">
+          <p className="font-semibold text-brand">{zones[activeZone].title}</p>
+          <p className="text-xs text-ink-secondary mt-1 leading-relaxed">{zones[activeZone].detail}</p>
         </div>
       )}
     </div>

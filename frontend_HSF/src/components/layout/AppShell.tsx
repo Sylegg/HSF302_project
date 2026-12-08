@@ -79,7 +79,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const { account, logout } = useFoundationSession();
   const location = useLocation();
   const pathname = location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
-  const livePage = ['/', '/login', '/availability', '/bookings/new', '/admin/branches', '/admin/courts',
+  const livePage = ['/', '/login', '/rules', '/availability', '/bookings/new', '/admin/branches', '/admin/courts',
     '/admin/court-types', '/admin/prices', '/admin/services', '/ops/maintenance', '/ops/service-offerings']
     .includes(pathname);
   const labels = {admin: 'Admin', staff: 'Staff', customer: 'Customer'} as const;

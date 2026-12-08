@@ -1,8 +1,11 @@
 package vn.edu.hsf302.pickleball.shared.web;
 
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -22,10 +25,11 @@ import vn.edu.hsf302.pickleball.account.Account;
 import vn.edu.hsf302.pickleball.account.AccountRepository;
 import vn.edu.hsf302.pickleball.account.AccountPrincipal;
 import vn.edu.hsf302.pickleball.shared.security.SecurityConfiguration;
+import vn.edu.hsf302.pickleball.venue.RulesController;
 import vn.edu.hsf302.pickleball.venue.VenueSummary;
 
 @ActiveProfiles("dev")
-@WebMvcTest({AuthController.class, HomeController.class})
+@WebMvcTest({AuthController.class, HomeController.class, RulesController.class})
 @Import(SecurityConfiguration.class)
 class FoundationMvcTest {
     private static final String API = "/api/v1";
@@ -38,6 +42,22 @@ class FoundationMvcTest {
     @Autowired PasswordEncoder passwords;
     @MockitoBean AccountRepository accounts;
     @MockitoBean VenueSummary branches;
+
+    @Test
+    void guestCanReadPublishedRulesButCannotWrite() throws Exception {
+        mvc.perform(get(API + "/rules"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("application/json"))
+                .andExpect(header().doesNotExist("Set-Cookie"))
+                .andExpect(jsonPath("$.source").value("https://usapickleball.org/docs/rules/USAP-Official-Rulebook.pdf"))
+                .andExpect(jsonPath("$.edition").value("2026"))
+                .andExpect(jsonPath("$.content.highlights").isNotEmpty())
+                .andExpect(jsonPath("$.content.sections[*].id", contains("diagram", "scoring", "serve", "kitchen", "faults")))
+                .andExpect(jsonPath("$.content.sections[3].title").value(containsString("Kitchen")))
+                .andExpect(jsonPath("$.content.courtZones.baseline.detail").isNotEmpty());
+        mvc.perform(post(API + "/rules").with(csrf()))
+                .andExpect(status().isUnauthorized());
+    }
 
     @Test
     void publicSummaryAndSecurityErrorsUseJson() throws Exception {
