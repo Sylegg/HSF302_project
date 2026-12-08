@@ -1,5 +1,11 @@
 package vn.edu.hsf302.pickleball.venue;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import com.fasterxml.jackson.databind.deser.std.StdScalarDeserializer;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -16,12 +22,32 @@ final class VenueApi {
     record HoursRequest(List<Hour> slots) {}
     record Hour(int isoWeekday, String openTime, String closeTime) {}
     record CourtTypeRequest(String name, String description) {}
-    record CourtRequest(String courtTypeId, String courtCode, String courtStatus) {}
-    record PriceRequest(String courtTypeId, String dayGroup, String startTime, String endTime,
-                        LocalDate effectiveFrom, LocalDate effectiveUntil, String blockPrice) {}
-    record MaintenanceRequest(List<String> courtIds, LocalDate date, String startTime, String endTime, String reason) {}
+    record CourtRequest(@JsonDeserialize(using = WireString.class) String courtTypeId,
+                        String courtCode, String courtStatus) {}
+    record PriceRequest(@JsonDeserialize(using = WireString.class) String courtTypeId,
+                        String dayGroup, String startTime, String endTime,
+                        LocalDate effectiveFrom, LocalDate effectiveUntil,
+                        @JsonDeserialize(using = WireString.class) String blockPrice) {}
+    record MaintenanceRequest(@JsonDeserialize(contentUsing = WireString.class) List<String> courtIds,
+                              LocalDate date, String startTime, String endTime, String reason) {}
     record ServiceRequest(String name, String kind, String unitLabel) {}
-    record OfferingRequest(String serviceId, String unitPrice, String availabilityStatus) {}
+    record OfferingRequest(@JsonDeserialize(using = WireString.class) String serviceId,
+                           @JsonDeserialize(using = WireString.class) String unitPrice, String availabilityStatus) {}
+
+    // IDs and money are JSON strings so clients can preserve BIGINT and decimal precision.
+    static final class WireString extends StdScalarDeserializer<String> {
+        WireString() {
+            super(String.class);
+        }
+
+        @Override
+        public String deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+            if (!parser.hasToken(JsonToken.VALUE_STRING)) {
+                return context.reportInputMismatch(String.class, "Expected a JSON string for an ID or monetary value");
+            }
+            return parser.getText();
+        }
+    }
 
     record BranchOption(String branchId, String name) {}
     record BranchView(String branchId, String name, String operatingStatus, List<Hour> slots) {}

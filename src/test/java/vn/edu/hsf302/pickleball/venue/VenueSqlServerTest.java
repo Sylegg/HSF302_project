@@ -6,6 +6,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static vn.edu.hsf302.pickleball.venue.VenueApi.*;
 
@@ -293,6 +294,36 @@ class VenueSqlServerTest {
                         .param("startTime", "09:00").param("endTime", "10:00").param("courtCount", "1"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.available").value(true))
                 .andExpect(jsonPath("$.quote.total").value("22")).andExpect(jsonPath("$.quote.currency").value("VND"));
+    }
+
+    @Test
+    void rejectsNumericJsonForStringIdentifiersAndMoney() throws Exception {
+        var principal = new AccountPrincipal(accounts.findById(staff).orElseThrow());
+        var admin = user("test-admin").roles("ADMIN");
+        String adminBranch = API + "/admin/branches/" + branch;
+
+        mvc.perform(put(adminBranch + "/courts/" + court).with(admin).with(csrf())
+                        .contentType("application/json").content("""
+                                {"courtTypeId":%d,"courtCode":"TV2-1","courtStatus":"active"}
+                                """.formatted(type)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mvc.perform(post(adminBranch + "/prices").with(admin).with(csrf())
+                        .contentType("application/json").content("""
+                                {"courtTypeId":"%d","dayGroup":"weekday","startTime":"08:00","endTime":"09:00",
+                                 "effectiveFrom":"%s","blockPrice":10.5}
+                                """.formatted(type, DAY)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mvc.perform(post(adminBranch + "/service-offerings").with(admin).with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {"serviceId":"1","unitPrice":10.5,"availabilityStatus":"available"}
+                                """))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mvc.perform(post(API + "/ops/branches/" + branch + "/maintenance").with(user(principal)).with(csrf())
+                        .contentType("application/json").content("""
+                                {"courtIds":[%d],"date":"%s","startTime":"08:00","endTime":"09:00","reason":"Test"}
+                                """.formatted(court, DAY)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
     }
 
     private Actor operator() { return new Actor(staff, "staff", branch); }
