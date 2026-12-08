@@ -1,6 +1,6 @@
 # Routes Spring MVC và Thymeleaf
 
-**DRAFT — FOR TEAM REVIEW** · Baseline `b4b429a`
+**LỊCH SỬ · Đã được thay thế trong Mission 09** · Baseline `b4b429a`. Xem [REST API Contract](API_CONTRACT.md) cho triển khai hiện tại.
 
 [API và validation](API_CONTRACT.md) · [Service contracts](SERVICE_CONTRACTS.md) · [Use Cases](../use-cases/README.md#danh-mục-use-case)
 

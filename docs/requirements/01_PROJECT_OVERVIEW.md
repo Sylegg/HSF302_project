@@ -10,7 +10,7 @@
 
 ## Bối cảnh
 
-Pickleball Court Management System là dự án phần mềm đại học về vận hành trung tâm pickleball nhiều chi nhánh. Ứng dụng web ưu tiên desktop. Stack định hướng gồm Java, Spring Boot/Spring MVC, Spring Security, Spring Data JPA/Hibernate, Thymeleaf, HTML/CSS/JavaScript, Microsoft SQL Server và Git/GitHub. Phiên bản và phụ thuộc thực tế chờ kiểm tra khi có mã nguồn.
+Pickleball Court Management System là dự án phần mềm đại học về vận hành trung tâm pickleball nhiều chi nhánh. Ứng dụng web ưu tiên desktop. Stack chính thức gồm frontend React + TypeScript (TSX), backend Java 21 + Spring Boot REST API, Spring Security, Spring Data JPA/Hibernate, SQL Server 2019 trở lên (compatibility level từ 150) và Flyway. Frontend giao tiếp với backend qua HTTP/JSON.
 
 Customer tìm và đặt sân theo loại, xem giao dịch của mình và đăng ký giải. Staff hỗ trợ điều phối và thu tiền tại cơ sở theo quyền. Admin quản lý cấu hình và tạo giải. Staff vận hành giải và phục vụ walk-in trong chi nhánh theo quyền. Guest xem luật chơi công khai. Nhóm dự án có năm thành viên.
 
