@@ -51,7 +51,7 @@ Mở `http://127.0.0.1:5173`. Vite chuyển tiếp `/api` đến Backend tại `
 
 ### 3. Đăng nhập bằng tài khoản demo
 
-Profile `dev` tạo dữ liệu mẫu tại **Chi nhánh Demo**. Lần chạy đầu có `DEV_SAMPLE_PASSWORD`, Backend tạo các tài khoản bên dưới với mật khẩu vừa nhập, tối thiểu 12 ký tự và tối đa 72 byte UTF-8. Tài khoản đã có giữ nguyên mật khẩu. Mở `/login` và nhập đầy đủ số điện thoại, gồm dấu `+`.
+Profile `dev` tạo dữ liệu mẫu tại **Chi nhánh Demo**. Lần chạy đầu có `DEV_SAMPLE_PASSWORD`, Backend tạo các tài khoản bên dưới với mật khẩu vừa nhập, tối thiểu 12 ký tự và tối đa 72 byte UTF-8. Tài khoản đã có giữ nguyên mật khẩu. Mở `http://127.0.0.1:5173/tv2/demo-login` khi chạy Vite dev và chọn vai trò dùng để kiểm thử.
 
 | Vai trò | Số điện thoại demo | Màn hình TV2 để kiểm tra |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ Profile `dev` tạo dữ liệu mẫu tại **Chi nhánh Demo**. Lần chạy đ
 | Staff | `+12025550101` | Bảo trì tại Chi nhánh Demo |
 | Customer | `+12025550102` | Tra cứu sân trống và báo giá |
 
-Chỉ dùng tài khoản demo trong môi trường dev. Các bước gọi trực tiếp API cho CSRF, đăng nhập, kiểm phiên và đăng xuất nằm trong [REST API Contract](docs/design/api/API_CONTRACT.md).
+Route demo phục vụ kiểm thử TV2 trong môi trường dev. Tra cứu dữ liệu thật và báo giá TV2 ở `/availability`. Tra cứu mẫu từ trang chủ ở `/demo/availability`. Luồng đăng nhập chung vẫn ở `/login`. Ngoài môi trường dev, TV2 chờ module Account cấp phiên. Các bước gọi trực tiếp API cho CSRF, đăng nhập, kiểm phiên và đăng xuất nằm trong [REST API Contract](docs/design/api/API_CONTRACT.md).
 
 ## Migration và module
 

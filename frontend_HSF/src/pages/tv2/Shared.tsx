@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ApiError, apiMessage, list } from '../../api/tv2';
 import type { Account, BranchOption } from '../../api/tv2';
-import { useFoundationSession } from '../../context/FoundationSession';
+import { tv2DemoLoginPath, useFoundationSession } from '../../context/FoundationSession';
 import { Button, InlineBanner, SelectInput } from '../../components/ui/Primitives';
 import { SkeletonPageBlock } from '../../components/ui/Overlays';
 
@@ -72,7 +72,12 @@ export function Access({ roles, children }: { roles: Account['role'][]; children
   if (loading) return <SkeletonPageBlock />;
   if (error) return <Notice error={error} retry={reload} />;
   if (!account) return <div className="card-surface p-5 space-y-3">
-    <p>Đăng nhập để truy cập chức năng này.</p><Link to="/login" className="text-brand font-semibold">Đăng nhập</Link>
+    {import.meta.env.DEV ? (
+      <>
+        <p>Đăng nhập bằng tài khoản demo để kiểm thử chức năng này.</p>
+        <Link to={tv2DemoLoginPath} className="text-brand font-semibold">Đăng nhập demo TV2</Link>
+      </>
+    ) : <p>Phiên đăng nhập TV2 đang chờ tích hợp với module Account.</p>}
   </div>;
   if (!roles.includes(account.role)) return <Notice error={new ApiError(403)} />;
   return <>{children(account)}</>;

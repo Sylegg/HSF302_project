@@ -10,8 +10,8 @@ type QuoteInput = {courtTypeId:string; date:string; startTime:string; endTime:st
 const timeZone = 'Asia/Ho_Chi_Minh';
 const dateTime = new Intl.DateTimeFormat('vi-VN', {dateStyle:'short',timeStyle:'short',timeZone});
 
-export function QuoteForm({branchId, initial, booking = false}: {
-  branchId:string; initial?: Partial<QuoteInput>; booking?: boolean;
+export function QuoteForm({branchId, initial}: {
+  branchId:string; initial?: Partial<QuoteInput>;
 }) {
   const types = useList<CourtType>(bookBranch(branchId) + '/court-types');
   const [selection,setSelection] = useState<QuoteInput>({
@@ -58,18 +58,16 @@ export function QuoteForm({branchId, initial, booking = false}: {
           description={`Số sân trống: ${quote.data.availableCourtCount}`} />
         {quote.data.quote && <div className="text-brand font-bold text-xl">{vnd(quote.data.quote.total)}</div>}
         <p className="text-xs text-ink-secondary">Kiểm tra lúc {dateTime.format(new Date(quote.data.checkedAt))} · Chưa giữ sân</p>
-        {quote.data.available && !booking && type &&
-          <Link className="inline-flex items-center gap-2 font-semibold text-brand"
-            to={'/bookings/new?' + new URLSearchParams({branch:branchId,...selection,courtTypeId:type.courtTypeId})}>
-            Tiếp tục chọn sân <ArrowRight size={16}/>
+        {quote.data.available &&
+          <Link className="inline-flex items-center gap-2 font-semibold text-brand" to="/bookings/new">
+            Mở wizard Booking mẫu <ArrowRight size={16}/>
           </Link>}
       </>}
-      {booking && <InlineBanner tone="info" title="Xác nhận đặt sân thuộc Booking" />}
     </div>
   </div>;
 }
 
-function AvailabilityView({booking}: {booking:boolean}) {
+function AvailabilityView() {
   const [params] = useSearchParams();
   const branches = useList<BranchOption>('/branches');
   const [chosen, setChosen] = useState(params.get('branch') ?? params.get('branchId') ?? '');
@@ -80,18 +78,16 @@ function AvailabilityView({booking}: {booking:boolean}) {
     if (value) initial[key] = value;
   }
   return <div className="space-y-6">
-    <Heading title={booking ? 'Đặt sân mới · Chọn sân và báo giá' : 'Tra cứu Sân trống & Báo giá'} />
+    <Heading title="Tra cứu Sân trống & Báo giá" />
     <DataPanel {...branches} empty={!branches.data?.length}>
       {!branch && <p role="alert">Chi nhánh đã chọn không khả dụng. Vui lòng chọn lại.</p>}
       <BranchSelect branches={branches.data ?? []} value={branch?.branchId ?? ''} onChange={setChosen} />
-      {branch && <QuoteForm key={branch.branchId} branchId={branch.branchId} initial={initial} booking={booking}/>}
+      {branch && <QuoteForm key={branch.branchId} branchId={branch.branchId} initial={initial}/>}
     </DataPanel>
   </div>;
 }
 export const AvailabilityPage = () => <Access roles={['admin','staff','customer']}>{() =>
-  <AvailabilityView booking={false}/>}</Access>;
-export const NewBookingWizardPage = () => <Access roles={['customer']}>{() =>
-  <AvailabilityView booking/>}</Access>;
+  <AvailabilityView/>}</Access>;
 
 function OperatorBranch({account, children}: {account:Account;children:(id:string)=>React.ReactNode}) {
   const branches = useList<Branch>(account.role === 'admin' ? '/admin/branches' : null);

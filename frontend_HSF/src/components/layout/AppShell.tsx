@@ -1,4 +1,4 @@
-import { useFoundationSession } from '../../context/FoundationSession';
+import { tv2DemoLoginPath, useOptionalFoundationSession } from '../../context/FoundationSession';
 import { apiMessage } from '../../api/tv2';
 import React, { useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
@@ -76,12 +76,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     addToast,
   } = useApp();
 
-  const { account, logout } = useFoundationSession();
+  const session = useOptionalFoundationSession();
+  const account = session?.account;
+  const livePage = session !== null;
   const location = useLocation();
   const pathname = location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
-  const livePage = ['/', '/login', '/rules', '/availability', '/bookings/new', '/admin/branches', '/admin/courts',
-    '/admin/court-types', '/admin/prices', '/admin/services', '/ops/maintenance', '/ops/service-offerings']
-    .includes(pathname);
   const labels = {admin: 'Admin', staff: 'Staff', customer: 'Customer'} as const;
   const role: UserRole = livePage ? (account ? labels[account.role] : 'Guest') : demoRole;
   const navigate = useNavigate();
@@ -96,7 +95,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     pathname === '/login' ||
     pathname === '/register' ||
     pathname === '/register/verify' ||
-    pathname === '/forgot-password';
+    pathname === '/forgot-password' ||
+    (import.meta.env.DEV && pathname === tv2DemoLoginPath);
 
   const isOpsOrAdminRole = role === 'Staff' || role === 'Admin';
   const assignedBranch = branches.find((b) => b.id === staffAssignedBranchId);
@@ -483,17 +483,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <div className="flex items-center gap-2.5 shrink-0">
                 {role === 'Guest' ? (
                   <>
-                    <Button
+                    {(!livePage || import.meta.env.DEV) && <Button
                       variant="ghost"
                       size="sm"
                       leftIcon={<LogIn className="w-4 h-4" />}
-                      onClick={() => navigate('/login')}
+                      onClick={() => navigate(livePage && import.meta.env.DEV ? tv2DemoLoginPath : '/login')}
                     >
-                      Đăng nhập
-                    </Button>
-                    <Button variant="primary" size="sm" onClick={() => navigate('/register')}>
+                      {livePage && import.meta.env.DEV ? 'Đăng nhập demo TV2' : 'Đăng nhập'}
+                    </Button>}
+                    {!livePage && <Button variant="primary" size="sm" onClick={() => navigate('/register')}>
                       Đăng ký tài khoản
-                    </Button>
+                    </Button>}
                   </>
                 ) : (
                   <>
@@ -633,10 +633,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
       )}
 
-      {account && !isAuthPage && <button type="button"
+      {session?.account && !isAuthPage && <button type="button"
         className="fixed bottom-3 left-3 z-40 bg-surface border border-line rounded-control px-3 py-2 text-sm"
-        onClick={() => void logout().then(() => navigate('/login')).catch(error => addToast(apiMessage(error), 'error'))}>
-        Đăng xuất
+        onClick={() => void session.logout()
+          .then(() => navigate(import.meta.env.DEV ? tv2DemoLoginPath : '/', { replace: true }))
+          .catch(error => addToast(apiMessage(error), 'error'))}>
+        Đăng xuất TV2
       </button>}
 
       {/* ===================================================
@@ -645,6 +647,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       <aside
         aria-label="Thanh điều khiển chế độ Demo"
         className="fixed bottom-3 right-3 z-40 no-print"
+        hidden={livePage}
       >
         {demoExpanded ? (
           <div className="bg-[#0F1F1A] text-white rounded-card border border-white/15 shadow-modal p-3 w-[320px] sm:w-[356px] space-y-2.5">
@@ -671,7 +674,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   <button
                     key={r}
                     type="button"
-                    disabled={livePage}
                     onClick={() => {
                       setRole(r);
                       if ((r === 'Staff' || r === 'Admin') && location.pathname === '/') {

@@ -1,7 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
-import { FoundationSession } from './context/FoundationSession';
+import { FoundationSession, tv2DemoLoginPath } from './context/FoundationSession';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorStateScreen, SkeletonPageBlock } from './components/ui/Overlays';
 
@@ -14,12 +14,18 @@ const HomePage = lazy(() =>
 const AvailabilityPage = lazy(() =>
   import('./pages/tv2/Operations').then((m) => ({ default: m.AvailabilityPage }))
 );
+const DemoAvailabilityPage = lazy(() =>
+  import('./pages/PublicPages').then((m) => ({ default: m.AvailabilityPage }))
+);
 const RulesPage = lazy(() =>
   import('./pages/PublicPages').then((m) => ({ default: m.RulesPage }))
 );
 const LoginPage = lazy(() =>
   import('./pages/AuthPages').then((m) => ({ default: m.LoginPage }))
 );
+const Tv2DemoLoginPage = import.meta.env.DEV
+  ? lazy(() => import('./pages/tv2/DemoLoginPage'))
+  : null;
 const RegisterPage = lazy(() =>
   import('./pages/AuthPages').then((m) => ({ default: m.RegisterPage }))
 );
@@ -39,7 +45,7 @@ const OrderDetailPage = lazy(() =>
   import('./pages/AccountAndOrderPages').then((m) => ({ default: m.OrderDetailPage }))
 );
 const NewBookingWizardPage = lazy(() =>
-  import('./pages/tv2/Operations').then((m) => ({ default: m.NewBookingWizardPage }))
+  import('./pages/BookingPages').then((m) => ({ default: m.NewBookingWizardPage }))
 );
 const CustomerBookingsPage = lazy(() =>
   import('./pages/BookingPages').then((m) => ({ default: m.CustomerBookingsPage }))
@@ -133,8 +139,10 @@ export const App: React.FC = () => {
 
               {/* TV2 Public: Home, Availability & Quote, Rules */}
               <Route path="/" element={<HomePage />} />
+              <Route path="/demo/availability" element={<DemoAvailabilityPage />} />
               <Route path="/availability" element={<AvailabilityPage />} />
               <Route path="/rules" element={<RulesPage />} />
+              {Tv2DemoLoginPage && <Route path={tv2DemoLoginPath} element={<Tv2DemoLoginPage />} />}
 
               {/* TV1 Auth */}
               <Route path="/login" element={<LoginPage />} />

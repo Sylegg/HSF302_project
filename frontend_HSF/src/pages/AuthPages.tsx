@@ -12,8 +12,6 @@ import {
   User,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { useFoundationSession } from '../context/FoundationSession';
-import { ApiError, apiMessage } from '../api/tv2';
 import {
   Button,
   InlineBanner,
@@ -86,36 +84,53 @@ const AuthBrandColumn: React.FC<{ headline: string; subcopy: string }> = ({ head
    1. ĐĂNG NHẬP (/login)
 ========================================================= */
 export const LoginPage: React.FC = () => {
-  const { login } = useFoundationSession();
+  const { accounts, setRole, addToast } = useApp();
   const navigate = useNavigate();
-  const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('');
+
+  const [phone, setPhone] = useState('0908 112 233');
+  const [password, setPassword] = useState('CourtLine@2026');
   const [fieldErrors, setFieldErrors] = useState<{ phone?: string; password?: string }>({});
-  const [authBanner, setAuthBanner] = useState('');
+  const [authBanner, setAuthBanner] = useState<'none' | 'wrong_cred' | 'locked'>('none');
   const [submitting, setSubmitting] = useState(false);
 
-  async function handleLogin(e: React.FormEvent) {
+  const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
-    const normalized = phone.replace(/\s+/g, '');
-    const identifier = /^0\d{9}$/.test(normalized) ? '+84' + normalized.slice(1) : normalized;
-    const errors: {phone?: string; password?: string} = {};
-    if (!/^\+[1-9]\d{7,14}$/.test(identifier)) errors.phone = 'Nhập số điện thoại có mã quốc gia.';
-    if (!password) errors.password = 'Nhập mật khẩu.';
-    setFieldErrors(errors);
-    if (Object.keys(errors).length) return;
-    setSubmitting(true);
-    setAuthBanner('');
-    try {
-      const account = await login(identifier, password);
-      navigate(account.role === 'admin' ? '/admin/branches' : account.role === 'staff' ? '/ops/maintenance' : '/availability');
-    } catch (error) {
-      setAuthBanner(error instanceof ApiError && error.status === 401 ?
-        'Số điện thoại hoặc mật khẩu không đúng.' : apiMessage(error));
-    } finally {
-      setSubmitting(false);
+    const errs: { phone?: string; password?: string } = {};
+    const normalizedPhone = phone.replace(/\s+/g, '');
+
+    if (!/^0\d{9}$/.test(normalizedPhone)) {
+      errs.phone = 'Vui lòng nhập số điện thoại hợp lệ gồm 10 chữ số (ví dụ: 0908 112 233).';
     }
-  }
+    if (password.trim().length < 6) {
+      errs.password = 'Mật khẩu phải có tối thiểu 6 ký tự.';
+    }
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setSubmitting(true);
+    window.setTimeout(() => {
+      setSubmitting(false);
+      // Locked account check (Hoàng Gia Huy 0977889900)
+      const matched = accounts.find((a) => a.phone.replace(/\s+/g, '') === normalizedPhone);
+      if (matched?.status === 'locked' || normalizedPhone === '0977889900') {
+        setAuthBanner('locked');
+        return;
+      }
+      if (password === 'wrongpass' || !matched) {
+        setAuthBanner('wrong_cred');
+        return;
+      }
+
+      setAuthBanner('none');
+      setRole(matched.role);
+      addToast(`Chào mừng quay lại, ${matched.name}`, 'success');
+      if (matched.role === 'Admin' || matched.role === 'Staff') {
+        navigate('/ops/dashboard');
+      } else {
+        navigate('/availability');
+      }
+    }, 350);
+  };
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-surface">
@@ -139,11 +154,73 @@ export const LoginPage: React.FC = () => {
             </p>
           </div>
 
-          {import.meta.env.DEV && <div className="p-3 rounded-control bg-canvas border border-line flex flex-wrap gap-2">
-            {([['Admin', '+12025550100'], ['Staff', '+12025550101'], ['Customer', '+12025550102']]).map(([label, number]) =>
-              <Button key={label} type="button" variant="secondary" onClick={() => setPhone(number)}>{label} demo</Button>)}
-          </div>}
-          {authBanner && <InlineBanner tone="danger" title="Không thể đăng nhập" description={authBanner} />}
+          {/* Demo Quick-fill Presets to inspect normal, locked, and wrong credentials */}
+          <div className="p-3 rounded-control bg-canvas border border-line space-y-2">
+            <p className="text-[11px] font-semibold text-ink-secondary">Điền nhanh kịch bản kiểm thử:</p>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPhone('0908 112 233');
+                  setPassword('CourtLine@2026');
+                  setAuthBanner('none');
+                  setFieldErrors({});
+                }}
+                className="px-2.5 py-1 rounded text-xs font-medium bg-surface border border-line hover:border-brand text-ink cursor-pointer"
+              >
+                Customer hoạt động
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPhone('0977 889 900');
+                  setPassword('CourtLine@2026');
+                  setAuthBanner('locked');
+                }}
+                className="px-2.5 py-1 rounded text-xs font-medium bg-state-danger-bg border border-state-danger-border text-state-danger cursor-pointer"
+              >
+                Tài khoản bị khóa
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPhone('0908 112 233');
+                  setPassword('wrongpass');
+                  setAuthBanner('wrong_cred');
+                }}
+                className="px-2.5 py-1 rounded text-xs font-medium bg-state-warning-bg border border-state-warning-border text-state-warning cursor-pointer"
+              >
+                Sai mật khẩu
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPhone('0901 999 888');
+                  setPassword('CourtLine@2026');
+                  setAuthBanner('none');
+                }}
+                className="px-2.5 py-1 rounded text-xs font-medium bg-brand-soft border border-[#B8DFCE] text-brand cursor-pointer"
+              >
+                Admin toàn chuỗi
+              </button>
+            </div>
+          </div>
+
+          {authBanner === 'locked' && (
+            <InlineBanner
+              tone="danger"
+              title="Tài khoản đang bị tạm khóa"
+              description="Tài khoản 0977 889 900 đã bị khóa do vi phạm chính sách đặt giữ sân nhiều lần không thanh toán. Vui lòng liên hệ Quản trị viên qua support@courtline.example hoặc quầy lễ tân chi nhánh để mở khóa."
+            />
+          )}
+
+          {authBanner === 'wrong_cred' && (
+            <InlineBanner
+              tone="danger"
+              title="Thông tin đăng nhập không chính xác"
+              description="Số điện thoại hoặc mật khẩu không khớp. Vui lòng kiểm tra lại hoặc dùng chức năng Quên mật khẩu."
+            />
+          )}
 
           <form onSubmit={handleLogin} noValidate className="space-y-4">
             <TextInput
