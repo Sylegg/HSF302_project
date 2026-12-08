@@ -4,7 +4,9 @@ import lombok.*;
 import java.math.BigDecimal;
 import java.time.Instant;
 
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.Nationalized;
+import org.hibernate.type.SqlTypes;
 import vn.edu.hsf302.pickleball.payment.entity.enums.*;
 @Entity
 @Table(name = "financial_transaction")
@@ -46,6 +48,7 @@ public class FinancialTransaction {
     @Column(name = "amount_observed", precision = 19, scale = 4)
     private BigDecimal amountObserved;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "currency", nullable = false, length = 3)
     private String currency = "VND";
 
