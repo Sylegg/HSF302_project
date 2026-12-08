@@ -1,0 +1,144 @@
+package vn.edu.hsf302.pickleball.controller;
+
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import vn.edu.hsf302.pickleball.config.AccountPrincipal;
+import vn.edu.hsf302.pickleball.config.SecurityConfiguration;
+import vn.edu.hsf302.pickleball.entity.account.Account;
+import vn.edu.hsf302.pickleball.repository.account.AccountRepository;
+import vn.edu.hsf302.pickleball.service.VenueSummary;
+
+@ActiveProfiles("dev")
+@WebMvcTest({AuthController.class, HomeController.class, RulesController.class})
+@Import(SecurityConfiguration.class)
+class FoundationMvcTest {
+    private static final String API = "/api/v1";
+    private static final String LOGIN = """
+            {"identifier":"+12025550102","password":"demo-password"}
+            """;
+
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+    @Autowired PasswordEncoder passwords;
+    @MockitoBean AccountRepository accounts;
+    @MockitoBean VenueSummary branches;
+
+    @Test
+    void guestCanReadPublishedRulesButCannotWrite() throws Exception {
+        mvc.perform(get(API + "/rules"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("application/json"))
+                .andExpect(header().doesNotExist("Set-Cookie"))
+                .andExpect(jsonPath("$.source").value("https://usapickleball.org/docs/rules/USAP-Official-Rulebook.pdf"))
+                .andExpect(jsonPath("$.edition").value("2026"))
+                .andExpect(jsonPath("$.content.highlights").isNotEmpty())
+                .andExpect(jsonPath("$.content.sections[*].id", contains("diagram", "scoring", "serve", "kitchen", "faults")))
+                .andExpect(jsonPath("$.content.sections[3].title").value(containsString("Kitchen")))
+                .andExpect(jsonPath("$.content.courtZones.baseline.detail").isNotEmpty());
+        mvc.perform(post(API + "/rules").with(csrf()))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void publicSummaryAndSecurityErrorsUseJson() throws Exception {
+        when(branches.countBranches()).thenReturn(1L);
+        mvc.perform(get(API + "/foundation/summary")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.branchCount").value(1));
+        mvc.perform(get(API + "/auth/me")).andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"));
+        mvc.perform(post(API + "/auth/login").contentType("application/json").content(LOGIN))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(get(API + "/ops/branches/1/dashboard").with(user("demo").roles("CUSTOMER")))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(API + "/admin/accounts").with(user("demo").roles("STAFF")))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(API + "/missing").with(user("demo").roles("CUSTOMER")))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void staffCanOnlyEnterRoutesForTheirCurrentBranch() throws Exception {
+        var account = mock(Account.class);
+        when(account.getId()).thenReturn(17L);
+        when(account.getPhone()).thenReturn("+12025550101");
+        when(account.getRole()).thenReturn("staff");
+        when(account.getStaffBranchId()).thenReturn(5L);
+        when(account.getPasswordHash()).thenReturn("unused");
+        when(account.isActive()).thenReturn(true);
+        when(accounts.findById(17L)).thenReturn(Optional.of(account));
+        var staff = new AccountPrincipal(account);
+
+        mvc.perform(get(API + "/ops/branches/6/dashboard").with(user(staff)))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(get(API + "/ops/branches/5/dashboard").with(user(staff)))
+                .andExpect(status().isNotFound());
+        when(accounts.findById(17L)).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("offline"));
+        mvc.perform(get(API + "/ops/branches/5/dashboard").with(user(staff)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("TEMPORARILY_UNAVAILABLE"));
+        org.mockito.Mockito.doReturn(Optional.of(account)).when(accounts).findById(17L);
+        when(account.isActive()).thenReturn(false);
+        mvc.perform(get(API + "/ops/branches/5/dashboard").with(user(staff)))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void browserCanLogInRefreshCsrfAndLogOut() throws Exception {
+        var account = mock(Account.class);
+        when(account.getId()).thenReturn(42L);
+        when(account.getPhone()).thenReturn("+12025550102");
+        when(account.getRole()).thenReturn("customer");
+        when(account.getPasswordHash()).thenReturn(passwords.encode("demo-password"));
+        when(account.isActive()).thenReturn(true);
+        when(accounts.findByPhone("+12025550102")).thenReturn(Optional.of(account));
+        when(accounts.findById(42L)).thenReturn(Optional.of(account));
+
+        var bootstrap = mvc.perform(get(API + "/auth/csrf")).andExpect(status().isOk()).andReturn();
+        var session = (MockHttpSession) bootstrap.getRequest().getSession(false);
+        var token = json.readTree(bootstrap.getResponse().getContentAsString()).get("token").asText();
+        var initialSessionId = session.getId();
+
+        mvc.perform(post(API + "/auth/login").session(session).header("X-CSRF-TOKEN", token)
+                        .contentType("application/json").content("{"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mvc.perform(post(API + "/auth/login").session(session).header("X-CSRF-TOKEN", token)
+                        .contentType("application/json").content(LOGIN.replace("demo-password", "bad-password")))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+        mvc.perform(post(API + "/auth/login").session(session).header("X-CSRF-TOKEN", token)
+                        .contentType("application/json").content(LOGIN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.accountId").value("42"))
+                .andExpect(jsonPath("$.role").value("customer")).andExpect(jsonPath("$.password").doesNotExist());
+        org.junit.jupiter.api.Assertions.assertNotEquals(initialSessionId, session.getId());
+        mvc.perform(get(API + "/auth/me").session(session)).andExpect(status().isOk());
+        mvc.perform(post(API + "/auth/logout").session(session).header("X-CSRF-TOKEN", token))
+                .andExpect(status().isForbidden());
+
+        var fresh = mvc.perform(get(API + "/auth/csrf").session(session)).andExpect(status().isOk()).andReturn();
+        var freshToken = json.readTree(fresh.getResponse().getContentAsString()).get("token").asText();
+        mvc.perform(post(API + "/auth/logout").session(session).header("X-CSRF-TOKEN", freshToken))
+                .andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertTrue(session.isInvalid());
+        mvc.perform(get(API + "/auth/me")).andExpect(status().isUnauthorized());
+    }
+}

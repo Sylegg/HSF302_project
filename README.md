@@ -65,7 +65,7 @@ Route demo phục vụ kiểm thử TV2 trong môi trường dev. Tra cứu dữ
 
 - `src/main/resources/db/migration/` chứa migration nền theo PDM. Flyway chạy trước Hibernate. Hibernate dùng `validate` cho các Entity đã có. Profile dev nạp thêm seed từ `db/devseed/`. Khi cần thay đổi schema, thêm migration mới.
 - Các chú thích SQL Server 2022 trong migration V1 và PDM ghi lại baseline thiết kế ban đầu. V2 giữ 36 bảng và bổ sung `booking_request_id`, `booking_request_fingerprint`, một CHECK và một filtered unique index trên `booking` so với PDM xuất bản. ID được gắn với `created_by_account_id` từ server. Walk-in dùng ID nhân viên thao tác. `BookingRequestGuard` chạy trong transaction tạo Booking, trước khóa tài nguyên, và chỉ gọi writer khi chưa có kết quả. Writer phải ghi Booking, Order chính và các phân bổ trong cùng transaction, đồng thời flush nếu dùng JPA trước khi trả Booking ID. Kiểm quyền cả đường tạo mới và gửi lại.
-- Package gốc là `vn.edu.hsf302.pickleball`. Năm nhóm tích hợp có thể làm song song theo phạm vi Account/Security, Venue/Pricing/Reports, Booking/Recurring/Coach, Order/Service/Payment/Loyalty, và Tournament. Giữ controller, service và persistence trong package nghiệp vụ. Hạ tầng chung ở `shared`. Xem [hợp đồng module](docs/design/api/SERVICE_CONTRACTS.md).
+- Package gốc là `vn.edu.hsf302.pickleball`. Mã Java chia theo lớp: `config`, `controller`, `dto`, `entity`, `repository` và `service`. Có thể nhóm lớp theo nghiệp vụ bên trong từng package. Ví dụ, Tournament đặt interface ở `service.tournament` và lớp triển khai ở `service.tournament.impl`. Các nhóm tiếp tục sở hữu hợp đồng theo phạm vi nghiệp vụ. Xem [hợp đồng module](docs/design/api/SERVICE_CONTRACTS.md).
 
 ## Kiểm tra
 

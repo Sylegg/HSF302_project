@@ -12,15 +12,15 @@ Quy ước chữ ký trong bảng: các method trình duyệt có tham số đ�
 
 ## Bàn giao năm nhóm triển khai
 
-| Phạm vi | Package Java dưới `vn.edu.hsf302.pickleball` | Interface sở hữu |
-| --- | --- | --- |
-| Account và Security | `account`, `shared.security` | Accounts |
-| Venue, Pricing, Reports và Service Catalog | `venue`, `reports` | Venue, Pricing, Reports, CourtSchedule, ServiceCatalog, VenueSummary |
-| Booking, Recurring và Coach | `booking`, `coach` | Booking, Coaches, CoachSchedule, BookingPaymentPort |
-| Order, Service Fulfillment, Payment và Loyalty | `order`, `payment`, `loyalty` | Orders, Payments, Loyalty, OrderBookingPort, OrderPaymentPort, VoucherPaymentPort, LoyaltyEffects, Gateway |
-| Tournament | `tournament` | Tournaments |
+| Phạm vi | Interface sở hữu |
+| --- | --- |
+| Account và Security | Accounts |
+| Venue, Pricing, Reports và Service Catalog | Venue, Pricing, Reports, CourtSchedule, ServiceCatalog, VenueSummary |
+| Booking, Recurring và Coach | Booking, Coaches, CoachSchedule, BookingPaymentPort |
+| Order, Service Fulfillment, Payment và Loyalty | Orders, Payments, Loyalty, OrderBookingPort, OrderPaymentPort, VoucherPaymentPort, LoyaltyEffects, Gateway |
+| Tournament | Tournaments |
 
-Các package đã có được tái sử dụng. Package nghiệp vụ còn lại được tạo khi nhóm triển khai interface tương ứng. Đặt interface và DTO public tại biên module sở hữu, triển khai và persistence trong cùng module. Dùng constructor injection. `shared.contract` cung cấp kiểu Actor, BranchScope và phân trang dùng chung. Mock port tại biên khi kiểm thử, giữ giao dịch tại service sở hữu luồng.
+Java dùng các package theo lớp dưới `vn.edu.hsf302.pickleball`: `config`, `controller`, `dto`, `entity`, `repository` và `service`. Các chức năng TV5 dùng package con theo nghiệp vụ trong từng lớp. Task 5.1 dùng `controller.tournament`, `dto.tournament`, `entity.tournament` và `repository.tournament`. Interface `TournamentService` nằm ở `service.tournament` và lớp `TournamentServiceImpl` nằm ở `service.tournament.impl`. Dùng cùng quy ước cho các chức năng Tournament, Coach và Reports tiếp theo. Chỉ tạo package khi có lớp đảm nhiệm vai trò tương ứng. Controller dùng constructor injection và trao đổi với service qua DTO. `dto` chứa Actor, BranchScope và các kiểu phân trang dùng chung. Giữ quyền ghi dữ liệu và transaction tại service sở hữu luồng. Mock port tại biên khi kiểm thử.
 
 ### Truy vấn phục vụ form React
 
