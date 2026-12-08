@@ -18,3 +18,6 @@
 *.log
 Thumbs.db
 .DS_Store
+
+# Local module guides
+docs/guides/
