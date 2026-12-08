@@ -19,6 +19,7 @@ spring:
     open-in-view: false
     properties:
       hibernate.jdbc.time_zone: UTC
+      hibernate.type.preferred_instant_jdbc_type: TIMESTAMP
   jackson:
     deserialization:
       fail-on-unknown-properties: true

@@ -5,6 +5,8 @@ import jakarta.persistence.*;
 import lombok.*;
 import java.math.BigDecimal;
 import java.time.Instant;
+
+import org.hibernate.annotations.Nationalized;
 import vn.edu.hsf302.pickleball.payment.entity.enums.*;
 
 @Entity
@@ -29,9 +31,11 @@ public class PaymentAttempt {
     private BigDecimal requestedAmount;
 
     @Column(name = "request_reference", nullable = false, length = 200)
+    @Nationalized
     private String requestReference;          // khóa idempotency do client gửi
 
     @Column(name = "provider_attempt_reference", length = 200)
+    @Nationalized
     private String providerAttemptReference;
 
     @Enumerated(EnumType.STRING)
