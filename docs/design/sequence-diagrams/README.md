@@ -30,7 +30,7 @@ Human Project Owner cho phép dùng các baseline trên để thiết kế nháp
 
 ## Quy ước kiến trúc và giao dịch
 
-- **Browser / View** biểu diễn trình duyệt và giao diện Thymeleaf. **Controller** điều phối request/response và tiếp nhận kết quả tích hợp. **Service** thực thi chính sách, đối chiếu quyền theo vai trò, chi nhánh, chủ thể và trạng thái nghiệp vụ. Kiểm phiên và vai trò ở máy chủ theo Spring Security, kể cả khi sơ đồ rút gọn participant kiểm tra.
+- **Browser / View** biểu diễn frontend React trong trình duyệt. **Controller** biểu diễn điểm vào REST, điều phối HTTP/JSON và tiếp nhận kết quả tích hợp. **Service** thực thi chính sách, đối chiếu quyền theo vai trò, chi nhánh, chủ thể và trạng thái nghiệp vụ. Kiểm phiên và vai trò ở máy chủ theo Spring Security, kể cả khi sơ đồ rút gọn participant kiểm tra.
 - **Repository** biểu diễn truy cập dữ liệu qua Spring Data JPA/Hibernate. **SQL Server** biểu diễn nơi lưu và cập nhật có điều kiện. Service chịu trách nhiệm ranh giới giao dịch. Các nhóm `GD-*` là ranh giới logic của thao tác cục bộ. Chỉ commit trạng thái hợp lệ và rollback toàn bộ ghi dở khi thao tác nguyên tử lỗi.
 - Mũi tên gọi trực tiếp và trả kết quả thể hiện tương tác đồng bộ trong mô hình. Callback có thể đến bất đồng bộ. Một lần xử lý callback hoặc hết hạn có thể lặp hoặc tranh thứ tự với lần khác. Hai đường đi là các sự kiện được xử lý riêng. Cần kiểm lại trạng thái ngay khi cập nhật.
 - Kết thúc giao dịch cục bộ trước khi chờ người dùng, gửi email, khởi tạo hoặc xác minh thanh toán và thực hiện hay đối soát hoàn với nhà cung cấp. Việc ghi lại kết quả ở giao dịch sau dùng tham chiếu và kiểm chống lặp. Rollback cục bộ chỉ tác động dữ liệu nội bộ.

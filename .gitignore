@@ -1,0 +1,21 @@
+# Java build outputs
+/target/
+/build/
+*.class
+/frontend_HSF/node_modules/
+
+# Local IDE settings
+.idea/
+.vscode/
+*.iml
+.classpath
+.project
+.settings/
+
+# Local environment and generated files
+.env
+.env.*
+!.env.example
+*.log
+Thumbs.db
+.DS_Store

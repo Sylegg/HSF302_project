@@ -1,0 +1,194 @@
+package vn.edu.hsf302.pickleball.venue;
+
+import static vn.edu.hsf302.pickleball.venue.VenueApi.*;
+
+import java.time.LocalDate;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import vn.edu.hsf302.pickleball.account.AccountPrincipal;
+import vn.edu.hsf302.pickleball.shared.contract.PageView;
+
+@RestController
+@RequestMapping("/api/v1")
+class VenueController {
+    private static final String BRANCH = "/admin/branches/{branchId}";
+    private static final String OPS = "/ops/branches/{branchId}";
+
+    private final VenueConfiguration config;
+    private final VenueOperations operations;
+    private final VenueServiceCatalog catalog;
+
+    VenueController(VenueConfiguration config, VenueOperations operations, VenueServiceCatalog catalog) {
+        this.config = config;
+        this.operations = operations;
+        this.catalog = catalog;
+    }
+
+    @GetMapping("/admin/branches")
+    PageView<BranchView> branches(@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return config.branches(page(page, size));
+    }
+
+    @PostMapping("/admin/branches")
+    @ResponseStatus(HttpStatus.CREATED)
+    BranchView createBranch(@RequestBody BranchRequest request) {
+        return config.saveBranch(null, request);
+    }
+
+    @PutMapping(BRANCH)
+    BranchView updateBranch(@PathVariable String branchId, @RequestBody BranchRequest request) {
+        return config.saveBranch(id(branchId), request);
+    }
+
+    @PutMapping(BRANCH + "/hours")
+    BranchView updateHours(@PathVariable String branchId, @RequestBody HoursRequest request) {
+        return config.saveHours(id(branchId), request);
+    }
+
+    @GetMapping("/admin/court-types")
+    PageView<CourtTypeView> courtTypes(@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return config.courtTypes(null, page(page, size));
+    }
+
+    @PostMapping("/admin/court-types")
+    @ResponseStatus(HttpStatus.CREATED)
+    CourtTypeView createType(@RequestBody CourtTypeRequest request) {
+        return config.saveCourtType(null, request);
+    }
+
+    @PutMapping("/admin/court-types/{typeId}")
+    CourtTypeView updateType(@PathVariable String typeId, @RequestBody CourtTypeRequest request) {
+        return config.saveCourtType(id(typeId), request);
+    }
+
+    @GetMapping(BRANCH + "/courts")
+    PageView<CourtView> courts(@PathVariable String branchId,
+                              @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return config.courts(id(branchId), page(page, size));
+    }
+
+    @PostMapping(BRANCH + "/courts")
+    @ResponseStatus(HttpStatus.CREATED)
+    CourtView createCourt(@PathVariable String branchId, @RequestBody CourtRequest request) {
+        return config.saveCourt(id(branchId), null, request);
+    }
+
+    @PutMapping(BRANCH + "/courts/{courtId}")
+    CourtView updateCourt(@PathVariable String branchId, @PathVariable String courtId, @RequestBody CourtRequest request) {
+        return config.saveCourt(id(branchId), id(courtId), request);
+    }
+
+    @GetMapping(BRANCH + "/prices")
+    PageView<PriceView> prices(@PathVariable String branchId,
+                              @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return config.prices(id(branchId), page(page, size));
+    }
+
+    @PostMapping(BRANCH + "/prices")
+    @ResponseStatus(HttpStatus.CREATED)
+    PriceView createPrice(@PathVariable String branchId, @RequestBody PriceRequest request) {
+        return config.savePrice(id(branchId), null, request);
+    }
+
+    @PutMapping(BRANCH + "/prices/{priceId}")
+    PriceView updatePrice(@PathVariable String branchId, @PathVariable String priceId, @RequestBody PriceRequest request) {
+        return config.savePrice(id(branchId), id(priceId), request);
+    }
+
+    @GetMapping("/branches")
+    PageView<BranchOption> bookableBranches(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+                                           @RequestParam(defaultValue = "0") int page,
+                                           @RequestParam(defaultValue = "20") int size) {
+        return config.bookableBranches(principal.actor(), page(page, size));
+    }
+
+    @GetMapping("/branches/{branchId}/court-types")
+    PageView<CourtTypeView> bookableTypes(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+                                         @PathVariable String branchId, @RequestParam(defaultValue = "0") int page,
+                                         @RequestParam(defaultValue = "20") int size) {
+        long branch = id(branchId);
+        scope(principal.actor(), branch);
+        return config.courtTypes(branch, page(page, size));
+    }
+
+    @GetMapping("/branches/{branchId}/availability")
+    AvailabilityView availability(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+                                  @PathVariable String branchId, @RequestParam String courtTypeId,
+                                  @RequestParam LocalDate date, @RequestParam String startTime,
+                                  @RequestParam String endTime, @RequestParam int courtCount,
+                                  @RequestParam(required = false) String coachId,
+                                  @RequestParam(required = false) String coachStartTime,
+                                  @RequestParam(required = false) String coachEndTime) {
+        return operations.availability(principal.actor(), id(branchId), id(courtTypeId), slot(date, startTime, endTime),
+                courtCount, coachId, coachStartTime, coachEndTime);
+    }
+
+    @GetMapping(OPS + "/maintenance")
+    PageView<MaintenanceView> maintenance(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
+                                         @RequestParam(defaultValue = "0") int page,
+                                         @RequestParam(defaultValue = "20") int size) {
+        return operations.maintenance(principal.actor(), id(branchId), page(page, size));
+    }
+
+    @GetMapping(OPS + "/courts")
+    PageView<CourtView> opsCourts(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
+                                 @RequestParam(defaultValue = "0") int page,
+                                 @RequestParam(defaultValue = "20") int size) {
+        long branch = id(branchId);
+        VenueOperations.requireOperator(principal.actor(), branch);
+        return config.courts(branch, page(page, size));
+    }
+
+    @PostMapping(OPS + "/maintenance")
+    @ResponseStatus(HttpStatus.CREATED)
+    MaintenanceView scheduleMaintenance(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
+                                       @RequestBody MaintenanceRequest request) {
+        return operations.scheduleMaintenance(principal.actor(), id(branchId), request);
+    }
+
+    @GetMapping("/admin/services")
+    PageView<ServiceView> services(@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return catalog.services(page(page, size));
+    }
+
+    @PostMapping("/admin/services")
+    @ResponseStatus(HttpStatus.CREATED)
+    ServiceView createService(@RequestBody ServiceRequest request) {
+        return catalog.saveService(null, request);
+    }
+
+    @PutMapping("/admin/services/{serviceId}")
+    ServiceView updateService(@PathVariable String serviceId, @RequestBody ServiceRequest request) {
+        return catalog.saveService(id(serviceId), request);
+    }
+
+    @GetMapping(BRANCH + "/service-offerings")
+    PageView<OfferingView> adminOfferings(@PathVariable String branchId,
+                                        @RequestParam(defaultValue = "0") int page,
+                                        @RequestParam(defaultValue = "20") int size) {
+        return catalog.offerings(id(branchId), page(page, size));
+    }
+
+    @PostMapping(BRANCH + "/service-offerings")
+    OfferingView saveOffering(@PathVariable String branchId, @RequestBody OfferingRequest request) {
+        return catalog.saveOffering(id(branchId), request);
+    }
+
+    @GetMapping(OPS + "/service-offerings")
+    PageView<OfferingView> opsOfferings(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
+                                       @RequestParam(defaultValue = "0") int page,
+                                       @RequestParam(defaultValue = "20") int size) {
+        long branch = id(branchId);
+        VenueOperations.requireOperator(principal.actor(), branch);
+        return catalog.offerings(branch, page(page, size));
+    }
+}
