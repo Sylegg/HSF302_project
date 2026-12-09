@@ -2,16 +2,17 @@
 
 Dự án môn học HSF302 về quản lý và vận hành sân pickleball.
 
-Nhánh `develop` dùng để tích hợp. Tài liệu yêu cầu và thiết kế được soạn trên `docs/system-design` và đưa vào review qua Pull Request.
+Nhánh `dev` dùng để tích hợp. Tài liệu yêu cầu và thiết kế được soạn trên `docs/system-design` và đưa vào review qua Pull Request.
+
+## Cấu trúc dự án
+
+- `frontend/` chứa giao diện React, TypeScript và cấu hình Vite.
+- `backend/` chứa ứng dụng Spring Boot, Maven Wrapper, migration SQL và kiểm thử.
+- `docs/` chứa tài liệu yêu cầu và thiết kế dùng chung.
 
 ## Chạy Backend và Frontend local
 
-Checkout nhánh `dung` để chạy bản bàn giao TV2. Cần Git, JDK 21, Node.js 22 trở lên cùng npm, và SQL Server 2019 trở lên với compatibility level tối thiểu 150.
-
-```powershell
-git clone --branch dung https://github.com/Sylegg/HSF302_project.git
-cd HSF302_project
-```
+Cần JDK 21, Node.js 22 trở lên cùng npm và SQL Server 2019 trở lên với compatibility level tối thiểu 150. Bắt đầu ở thư mục gốc của dự án.
 
 ### 1. Cấu hình SQL Server và chạy Backend
 
@@ -20,6 +21,7 @@ Tạo hai database riêng trên instance dev/test. Dùng `HSF302_Foundation_Dev`
 Ví dụ dùng PowerShell 7.2 trở lên với Windows Authentication. Đặt DLL `mssql-jdbc_auth-12.10.2.x64.dll` từ bản phân phối Microsoft vào PATH hoặc `java.library.path` trước khi khởi động JVM.
 
 ```powershell
+cd backend
 $sqlHost = Read-Host 'Hostname SQL Server'
 $sqlPort = Read-Host 'Cổng TCP SQL Server'
 $env:DB_URL = "jdbc:sqlserver://${sqlHost}:${sqlPort};databaseName=HSF302_Foundation_Dev;integratedSecurity=true;encrypt=true;trustServerCertificate=true"
@@ -42,7 +44,7 @@ Spring Boot chạy Flyway và Hibernate validate khi khởi động. Mở `http:
 Giữ Backend chạy. Mở PowerShell thứ hai tại thư mục repo và chạy các lệnh sau.
 
 ```powershell
-cd frontend_HSF
+cd frontend
 npm.cmd ci
 npm.cmd run dev
 ```
@@ -63,13 +65,13 @@ Route demo phục vụ kiểm thử TV2 trong môi trường dev. Tra cứu dữ
 
 ## Migration và module
 
-- `src/main/resources/db/migration/` chứa migration nền theo PDM. Flyway chạy trước Hibernate. Hibernate dùng `validate` cho các Entity đã có. Profile dev nạp thêm seed từ `db/devseed/`. Khi cần thay đổi schema, thêm migration mới.
+- `backend/src/main/resources/db/migration/` chứa migration nền theo PDM. Flyway chạy trước Hibernate. Hibernate dùng `validate` cho các Entity đã có. Profile dev nạp thêm seed từ `db/devseed/`. Khi cần thay đổi schema, thêm migration mới.
 - Các chú thích SQL Server 2022 trong migration V1 và PDM ghi lại baseline thiết kế ban đầu. V2 giữ 36 bảng và bổ sung `booking_request_id`, `booking_request_fingerprint`, một CHECK và một filtered unique index trên `booking` so với PDM xuất bản. ID được gắn với `created_by_account_id` từ server. Walk-in dùng ID nhân viên thao tác. `BookingRequestGuard` chạy trong transaction tạo Booking, trước khóa tài nguyên, và chỉ gọi writer khi chưa có kết quả. Writer phải ghi Booking, Order chính và các phân bổ trong cùng transaction, đồng thời flush nếu dùng JPA trước khi trả Booking ID. Kiểm quyền cả đường tạo mới và gửi lại.
 - Package gốc là `vn.edu.hsf302.pickleball`. Mã Java chia theo lớp: `config`, `controller`, `dto`, `entity`, `repository` và `service`. Có thể nhóm lớp theo nghiệp vụ bên trong từng package. Ví dụ, Tournament đặt interface ở `service.tournament` và lớp triển khai ở `service.tournament.impl`. Các nhóm tiếp tục sở hữu hợp đồng theo phạm vi nghiệp vụ. Xem [hợp đồng module](docs/design/api/SERVICE_CONTRACTS.md).
 
 ## Kiểm tra
 
-- Chạy `.\mvnw.cmd verify` (Linux/macOS dùng `sh ./mvnw verify`) để kiểm build, fingerprint và REST/Security.
+- Từ `backend/`, chạy `.\mvnw.cmd verify` (Linux/macOS dùng `sh ./mvnw verify`) để kiểm build, fingerprint và REST/Security.
 - Đặt `DB_TEST_URL` cho đúng `HSF302_Foundation_Test`, cùng `DB_TEST_USER` và `DB_TEST_PASSWORD` nếu dùng SQL Authentication. Sau khi dừng Backend, trong cùng cửa sổ PowerShell chạy `Remove-Item Env:SPRING_PROFILES_ACTIVE -ErrorAction SilentlyContinue`, rồi chạy `.\mvnw.cmd verify`. Flyway áp V1/V2 vào database test. Các test SQL Server kiểm tra giao dịch, đồng thời và rollback của lịch sân, biểu giá, bảo trì và chống gửi lại Booking. Khi thiếu URL, các test cần SQL Server được bỏ qua.
-- Từ `frontend_HSF`, chạy `npm.cmd run build` để kiểm tra TypeScript và build Vite. Kết quả nằm trong `frontend_HSF/dist/`.
-- Sau khi migrate test, chạy `src/test/sql/RT01_schema.sql` và `src/test/sql/constraints.sql` bằng `sqlcmd -b` trên database test. Kiểm catalog và một số ràng buộc RT-02, RT-06, RT-08, RT-09, RT-10. Các luồng xuyên Service còn lại theo [RT-01 đến RT-13](docs/design/data-models/pdm/TRANSACTIONS_AND_LOCKING.md#kiểm-thử-bắt-buộc-trong-mission-08) và cần chạy khi module tương ứng có triển khai.
+- Từ `frontend/`, chạy `npm.cmd run build` để kiểm tra TypeScript và build Vite. Kết quả nằm trong `frontend/dist/`.
+- Sau khi migrate test, chạy `backend/src/test/sql/RT01_schema.sql` và `backend/src/test/sql/constraints.sql` bằng `sqlcmd -b` trên database test. Kiểm catalog và một số ràng buộc RT-02, RT-06, RT-08, RT-09, RT-10. Các luồng xuyên Service còn lại theo [RT-01 đến RT-13](docs/design/data-models/pdm/TRANSACTIONS_AND_LOCKING.md#kiểm-thử-bắt-buộc-trong-mission-08) và cần chạy khi module tương ứng có triển khai.

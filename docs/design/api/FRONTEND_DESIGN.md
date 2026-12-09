@@ -4,7 +4,7 @@
 
 ## Trang và React Router
 
-Routes thực tế đối chiếu từ [main/frontend_HSF/src/App.tsx](https://github.com/Sylegg/HSF302_project/blob/main/frontend_HSF/src/App.tsx). Quyền dưới đây là quyền cần áp dụng khi kết nối API. Màn hình vận hành lấy Branch từ phiên Staff hoặc lựa chọn Admin rồi đưa vào path API.
+Routes thực tế đối chiếu từ [frontend/src/App.tsx](../../../frontend/src/App.tsx). Quyền dưới đây là quyền cần áp dụng khi kết nối API. Màn hình vận hành lấy Branch từ phiên Staff hoặc lựa chọn Admin rồi đưa vào path API.
 
 | Route React hiện có | Quyền | API chính |
 | --- | --- | --- |
