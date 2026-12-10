@@ -1,0 +1,166 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Core Brand Tokens */
+  --color-primary: #0B6E4F;
+  --color-primary-hover: #095A41;
+  --color-primary-soft: #E6F4EE;
+  --color-primary-deep: #073B2A;
+  --color-accent: #C6F432;
+
+  /* Tinted Architectural Neutrals */
+  --color-bg: #F6F8F7;
+  --color-surface: #FFFFFF;
+  --color-surface-muted: #EFF3F1;
+  --color-border: #E3E8E6;
+  --color-border-strong: #C8D3CE;
+
+  /* Ink / Typography */
+  --color-text: #0F1F1A;
+  --color-text-secondary: #5B6B65;
+  --color-text-muted: #6C7D76;
+
+  /* Semantic Status (WCAG AA >= 4.5:1 verified) */
+  --color-success: #15803D;
+  --color-success-bg: #ECFDF3;
+  --color-success-border: #BBF7D0;
+
+  --color-warning: #B45309;
+  --color-warning-bg: #FEF3C7;
+  --color-warning-border: #FDE68A;
+
+  --color-danger: #B91C1C;
+  --color-danger-bg: #FEF2F2;
+  --color-danger-border: #FECACA;
+
+  --color-info: #1D4ED8;
+  --color-info-bg: #EFF6FF;
+  --color-info-border: #BFDBFE;
+
+  --color-orange: #C2410C;
+  --color-orange-bg: #FFF7ED;
+  --color-orange-border: #FED7AA;
+
+  /* Layout Rhythm */
+  --header-height: 68px;
+}
+
+@layer base {
+  html {
+    font-family: 'Be Vietnam Pro', Inter, system-ui, -apple-system, sans-serif;
+    background-color: var(--color-bg);
+    color: var(--color-text);
+    scroll-padding-top: 88px;
+    -webkit-tap-highlight-color: rgba(11, 110, 79, 0.12);
+  }
+
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior-x: none;
+    }
+  }
+
+  body {
+    min-height: 100vh;
+    overflow-x: hidden;
+    caret-color: var(--color-primary);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+    letter-spacing: -0.015em;
+  }
+
+  select {
+    background-color: var(--color-surface);
+    color: var(--color-text);
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [role="button"],
+  [role="tab"] {
+    touch-action: manipulation;
+  }
+
+  /* Accessible Keyboard Focus Ring */
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  /* Custom Browser Scrollbar */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #EFF3F1;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #C4D0CA;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #9AAEA5;
+  }
+}
+
+@layer components {
+  .num-tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .card-surface {
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 16px;
+    box-shadow: 0 1px 2px rgba(15, 31, 26, 0.06);
+  }
+
+  .interactive-lift {
+    transition-property: transform, border-color, box-shadow, background-color, color;
+    transition-duration: 160ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .interactive-lift:hover {
+    transform: translateY(-1px);
+    border-color: var(--color-border-strong);
+  }
+}
+
+/* Honor Reduced Motion Preferences */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .interactive-lift:hover {
+    transform: none;
+  }
+}
+
+/* Print Styles for Receipts & Vouchers */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #FFFFFF !important;
+  }
+}
