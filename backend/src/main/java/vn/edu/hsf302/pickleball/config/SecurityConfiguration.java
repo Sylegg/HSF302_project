@@ -49,9 +49,13 @@ public class SecurityConfiguration {
 
     @Bean
     UserDetailsService accountUsers(AccountRepository accounts) {
-        return identifier -> accounts.findByPhone(identifier.strip())
-                .map(AccountPrincipal::new)
-                .orElseThrow(() -> new UsernameNotFoundException("Invalid credentials"));
+        return identifier -> {
+            var normalized = identifier.strip();
+            return accounts.findByPhone(normalized)
+                    .or(() -> accounts.findByEmail(normalized.toLowerCase(Locale.ROOT)))
+                    .map(AccountPrincipal::new)
+                    .orElseThrow(() -> new UsernameNotFoundException("Invalid credentials"));
+        };
     }
 
     @Bean
