@@ -19,6 +19,7 @@ export function QuoteForm({branchId, branchName, branchSlot, initial}: {
 }) {
   const navigate = useNavigate();
   const types = useList<CourtType>(bookBranch(branchId) + '/court-types');
+  const typesEmpty = !types.data?.length;
   const [selection,setSelection] = useState<QuoteInput>({
     date:localDate(),startTime:'08:00',endTime:'09:00',courtCount:'1',courtTypeId:'',...initial,
   });
@@ -62,7 +63,8 @@ export function QuoteForm({branchId, branchName, branchSlot, initial}: {
           Hệ thống kiểm tra sân trống theo thời gian thực và tính báo giá theo từng khung 30 phút.
         </p>
       </div>
-      <DataPanel {...types} empty={!types.data?.length}>
+      {types.loading || types.error || typesEmpty ? branchSlot : null}
+      <DataPanel {...types} empty={typesEmpty}>
         {!type && <InlineBanner tone="warning" title="Loại sân đã chọn không khả dụng" description="Vui lòng chọn lại loại sân khác." />}
         <div className={`grid grid-cols-1 ${branchSlot ? 'sm:grid-cols-2' : ''} gap-4`}>
           {branchSlot}
@@ -197,6 +199,17 @@ function AvailabilityView() {
   const branches = useList<BranchOption>('/branches');
   const [chosen, setChosen] = useState(params.get('branch') ?? params.get('branchId') ?? '');
   const branch = chosen ? branches.data?.find(row => row.branchId === chosen) : branches.data?.[0];
+  const branchSelect = (
+    <SelectInput
+      label="Chi nhánh"
+      value={branch?.branchId ?? ''}
+      onChange={event => setChosen(event.target.value)}
+      options={[
+        ...(!branch ? [{ value: '', label: 'Chọn chi nhánh' }] : []),
+        ...(branches.data ?? []).map(b => ({ value: b.branchId, label: b.name })),
+      ]}
+    />
+  );
   const initial: Partial<QuoteInput> = {};
   for (const key of ['courtTypeId','date','startTime','endTime','courtCount'] as const) {
     const value = params.get(key);
@@ -219,22 +232,19 @@ function AvailabilityView() {
     </div>
 
     <DataPanel {...branches} empty={!branches.data?.length}>
-      {!branch && <InlineBanner tone="warning" title="Chi nhánh đã chọn không khả dụng" description="Vui lòng chọn lại chi nhánh khác." />}
-      {branch && (
+      {branch ? (
         <QuoteForm
           key={branch.branchId}
           branchId={branch.branchId}
           branchName={branch.name}
-          branchSlot={
-            <SelectInput
-              label="Chi nhánh"
-              value={branch.branchId}
-              onChange={event => setChosen(event.target.value)}
-              options={(branches.data ?? []).map(b => ({ value: b.branchId, label: b.name }))}
-            />
-          }
+          branchSlot={branchSelect}
           initial={initial}
         />
+      ) : (
+        <div className="card-surface p-5 sm:p-6 space-y-5">
+          <InlineBanner tone="warning" title="Chi nhánh đã chọn không khả dụng" description="Vui lòng chọn lại chi nhánh khác." />
+          {branchSelect}
+        </div>
       )}
     </DataPanel>
   </div>;
