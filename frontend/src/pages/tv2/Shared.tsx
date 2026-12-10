@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { Lock } from 'lucide-react';
 import { api, ApiError, apiMessage, list } from '../../api/tv2';
 import type { Account, BranchOption } from '../../api/tv2';
 import { tv2DemoLoginPath, useFoundationSession } from '../../context/foundationSessionContext';
@@ -71,14 +72,22 @@ export function Access({ roles, children, loginState }: { roles: Account['role']
   const { account, error, loading, reload } = useFoundationSession();
   if (loading) return <SkeletonPageBlock />;
   if (error) return <Notice error={error} retry={reload} />;
-  if (!account) return <div className="card-surface p-5 space-y-3">
-    {import.meta.env.DEV ? (
-      <>
-        <p>Đăng nhập bằng tài khoản demo để kiểm thử chức năng này.</p>
-        <Link to={tv2DemoLoginPath} state={loginState} className="text-brand font-semibold">Đăng nhập demo TV2</Link>
-      </>
-    ) : <p>Phiên đăng nhập TV2 đang chờ tích hợp với module Account.</p>}
-  </div>;
+  if (!account) return (
+    <div className="card-surface p-8 sm:p-10 text-center flex flex-col items-center justify-center max-w-xl mx-auto my-4 space-y-4">
+      <div className="w-12 h-12 rounded-full bg-brand-soft text-brand flex items-center justify-center">
+        <Lock className="w-6 h-6" aria-hidden="true" />
+      </div>
+      <div className="space-y-1.5">
+        <h2 className="text-lg font-semibold text-ink">Vui lòng đăng nhập để tiếp tục</h2>
+        <p className="text-sm text-ink-secondary max-w-md leading-relaxed">
+          Đăng nhập tài khoản CourtLine để đặt sân, quản lý lịch đặt hoặc truy cập các tính năng dành cho thành viên.
+        </p>
+      </div>
+      <Link to={tv2DemoLoginPath} state={loginState}>
+        <Button variant="primary" size="md">Đăng nhập ngay</Button>
+      </Link>
+    </div>
+  );
   if (!roles.includes(account.role)) return <Notice error={new ApiError(403)} />;
   return <>{children(account)}</>;
 }

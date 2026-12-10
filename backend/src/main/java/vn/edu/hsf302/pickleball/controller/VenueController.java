@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.hsf302.pickleball.config.AccountPrincipal;
+import vn.edu.hsf302.pickleball.dto.Actor;
 import vn.edu.hsf302.pickleball.dto.PageView;
 import vn.edu.hsf302.pickleball.dto.VenueApi.*;
 import vn.edu.hsf302.pickleball.service.VenueCatalogService;
@@ -112,31 +113,35 @@ class VenueController {
         return config.savePrice(id(branchId), id(priceId), request);
     }
 
+    private static Actor guestOrActor(AccountPrincipal principal) {
+        return principal != null ? principal.actor() : new Actor(0L, "customer", null);
+    }
+
     @GetMapping("/branches")
-    PageView<BranchOption> bookableBranches(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+    PageView<BranchOption> bookableBranches(@AuthenticationPrincipal AccountPrincipal principal,
                                            @RequestParam(defaultValue = "0") int page,
                                            @RequestParam(defaultValue = "20") int size) {
-        return config.bookableBranches(principal.actor(), page(page, size));
+        return config.bookableBranches(guestOrActor(principal), page(page, size));
     }
 
     @GetMapping("/branches/{branchId}/court-types")
-    PageView<CourtTypeView> bookableTypes(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+    PageView<CourtTypeView> bookableTypes(@AuthenticationPrincipal AccountPrincipal principal,
                                          @PathVariable String branchId, @RequestParam(defaultValue = "0") int page,
                                          @RequestParam(defaultValue = "20") int size) {
         long branch = id(branchId);
-        scope(principal.actor(), branch);
+        scope(guestOrActor(principal), branch);
         return config.courtTypes(branch, page(page, size));
     }
 
     @GetMapping("/branches/{branchId}/availability")
-    AvailabilityView availability(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+    AvailabilityView availability(@AuthenticationPrincipal AccountPrincipal principal,
                                   @PathVariable String branchId, @RequestParam String courtTypeId,
                                   @RequestParam LocalDate date, @RequestParam String startTime,
                                   @RequestParam String endTime, @RequestParam int courtCount,
                                   @RequestParam(required = false) String coachId,
                                   @RequestParam(required = false) String coachStartTime,
                                   @RequestParam(required = false) String coachEndTime) {
-        return operations.availability(principal.actor(), id(branchId), id(courtTypeId), slot(date, startTime, endTime),
+        return operations.availability(guestOrActor(principal), id(branchId), id(courtTypeId), slot(date, startTime, endTime),
                 courtCount, coachId, coachStartTime, coachEndTime);
     }
 

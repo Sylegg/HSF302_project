@@ -1,5 +1,5 @@
-import { tv2DemoLoginPath, useAccountSession, useOptionalFoundationSession } from '../../context/foundationSessionContext';
-import { apiMessage } from '../../api/tv2';
+import { useOptionalFoundationSession } from '../../context/foundationSessionContext';
+import { ProfileMenu } from './ProfileMenu';
 import React, { useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -20,11 +20,9 @@ import {
   Lock,
   LogIn,
   Menu,
-  Palette,
   RefreshCcw,
   Repeat,
   Search,
-  Settings2,
   SlidersHorizontal,
   Sparkles,
   Ticket,
@@ -63,89 +61,36 @@ const BrandLogo: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     role: demoRole,
-    setRole,
     currentUser,
     branches,
     staffAssignedBranchId,
     adminBranchFilter,
     setAdminBranchFilter,
-    simState,
-    setSimState,
     toasts,
     removeToast,
-    addToast,
   } = useApp();
 
   const session = useOptionalFoundationSession();
-  const accountSession = useAccountSession();
   const account = session?.account;
   const livePage = session !== null;
   const location = useLocation();
   const pathname = location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
   const labels = {admin: 'Admin', staff: 'Staff', customer: 'Customer'} as const;
-  const role: UserRole = livePage ? (account ? labels[account.role] : 'Guest') : demoRole;
+  const role: UserRole = account ? labels[account.role] : demoRole;
   const navigate = useNavigate();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [demoExpanded, setDemoExpanded] = useState(false);
   const [quickSearch, setQuickSearch] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
 
   const isAuthPage =
     pathname === '/login' ||
     pathname === '/register' ||
     pathname === '/register/verify' ||
     pathname === '/forgot-password' ||
-    (import.meta.env.DEV && pathname === tv2DemoLoginPath);
+    false;
 
-  const fromTournament = /^\/(?:demo\/)?(?:admin\/|ops\/)?tournaments(?:\/|$)/.test(pathname);
-  const demoTournamentMode = fromTournament && pathname.startsWith('/demo/');
-
-  async function signOut(changeAccount: boolean) {
-    if (!accountSession?.account || signingOut) return;
-    setSigningOut(true);
-    try {
-      await accountSession.logout();
-      navigate(changeAccount ? tv2DemoLoginPath : '/availability', {
-        replace: true,
-        state: changeAccount ? { fromTournament, demoTournamentMode } : undefined,
-      });
-    } catch (error) {
-      addToast(apiMessage(error), 'error');
-    } finally {
-      setSigningOut(false);
-    }
-  }
-
-  const accountControls = !isAuthPage && (accountSession?.account || import.meta.env.DEV) && (
-    accountSession?.account ? (
-      <details key={pathname} className="relative shrink-0">
-        <summary className="list-none cursor-pointer rounded-control border border-line px-3 py-2 text-xs font-semibold text-ink hover:bg-surface-muted [&::-webkit-details-marker]:hidden">
-          Tài khoản
-        </summary>
-        <div className="absolute right-0 top-full z-50 mt-2 w-48 space-y-1 rounded-control border border-line bg-surface p-2 shadow-elevated">
-          <p className="px-2 py-1 text-xs text-ink-secondary">{labels[accountSession.account.role]}</p>
-          {import.meta.env.DEV && (
-            <button type="button" disabled={signingOut} onClick={() => void signOut(true)}
-              className="w-full rounded-control px-2 py-2 text-left text-sm text-ink hover:bg-surface-muted disabled:opacity-50">
-              Đổi tài khoản demo
-            </button>
-          )}
-          <button type="button" disabled={signingOut} onClick={() => void signOut(false)}
-            className="w-full rounded-control px-2 py-2 text-left text-sm text-ink hover:bg-surface-muted disabled:opacity-50">
-            Đăng xuất
-          </button>
-        </div>
-      </details>
-    ) : !livePage && (
-      <Link to={tv2DemoLoginPath} state={{ fromTournament, demoTournamentMode }}
-        className="shrink-0 rounded-control border border-line px-3 py-2 text-xs font-semibold text-brand hover:bg-surface-muted">
-        Tài khoản demo
-      </Link>
-    )
-  );
 
   const isOpsOrAdminRole = role === 'Staff' || role === 'Admin';
   const assignedBranch = branches.find((b) => b.id === staffAssignedBranchId);
@@ -155,7 +100,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { to: '/recurring/new', label: 'Đặt lịch cố định' },
     { to: '/tournaments', label: 'Giải đấu đôi' },
     { to: '/rules', label: 'Luật chơi' },
-    { to: '/style-guide', label: 'Style Guide' },
   ];
 
   const opsNavGroups = [
@@ -193,9 +137,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       ],
     },
     {
-      title: 'Tiện ích & Chuẩn giao diện',
+      title: 'Tiện ích',
       items: [
-        { to: '/style-guide', label: 'Design System Guide', icon: Palette, roles: ['Staff', 'Admin'] },
         { to: '/availability', label: 'Giao diện Đặt sân khách', icon: CalendarClock, roles: ['Staff', 'Admin'] },
         { to: '/rules', label: 'Cẩm nang Luật chơi', icon: BookOpen, roles: ['Staff', 'Admin'] },
       ],
@@ -455,19 +398,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   )}
                 </div>
 
-                {/* User Pill */}
-                <div className="flex items-center gap-2.5 pl-2 border-l border-line">
-                  <div className="w-8 h-8 rounded-full bg-brand text-white text-xs font-bold flex items-center justify-center">
-                    {role === 'Admin' ? 'HĐ' : 'TT'}
-                  </div>
-                  <div className="hidden sm:block leading-tight">
-                    <p className="text-xs font-semibold text-ink">{livePage ? role : currentUser?.name}</p>
-                    <p className="text-[11px] text-ink-secondary">
-                      {role === 'Admin' ? 'Admin toàn chuỗi' : livePage ? 'Chi nhánh #' + account?.staffBranchId : 'Staff · Quận 1'}
-                    </p>
-                  </div>
-                </div>
-                {accountControls}
+                <ProfileMenu />
               </div>
             </header>
 
@@ -533,17 +464,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <div className="flex items-center gap-2.5 shrink-0">
                 {role === 'Guest' ? (
                   <>
-                    {(!livePage || import.meta.env.DEV) && <Button
-                      variant="ghost"
-                      size="sm"
-                      leftIcon={<LogIn className="w-4 h-4" />}
-                      onClick={() => navigate(livePage && import.meta.env.DEV ? tv2DemoLoginPath : '/login')}
-                    >
-                      {livePage && import.meta.env.DEV ? 'Đăng nhập demo TV2' : 'Đăng nhập'}
-                    </Button>}
-                    {!livePage && <Button variant="primary" size="sm" onClick={() => navigate('/register')}>
-                      Đăng ký tài khoản
-                    </Button>}
+                    <Button variant="ghost" size="sm" leftIcon={<LogIn className="w-4 h-4" />} onClick={() => navigate('/login')}>Đăng nhập</Button>
+                    <Button variant="primary" size="sm" onClick={() => navigate('/register')}>Đăng ký tài khoản</Button>
                   </>
                 ) : (
                   <>
@@ -554,19 +476,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       <span className="w-2 h-2 rounded-full bg-lime-ball shrink-0" aria-hidden="true" />
                       <span>{formatNumber(currentUser?.loyaltyPoints || 0)} điểm</span>
                     </Link>
-                    <Link
-                      to="/bookings"
-                      className="hidden sm:flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full border border-line bg-surface hover:bg-surface-muted whitespace-nowrap transition-colors duration-150"
-                    >
-                      <span className="w-7 h-7 rounded-full bg-brand text-white text-xs font-bold flex items-center justify-center shrink-0">
-                        MQ
-                      </span>
-                      <span className="text-xs font-semibold text-ink">{livePage ? role : currentUser?.name}</span>
-                    </Link>
                   </>
                 )}
 
-                {accountControls}
+                <ProfileMenu />
 
                 <button
                   type="button"
@@ -674,106 +587,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 <h3 className="text-xs font-bold text-ink">Giờ hoạt động & Liên hệ</h3>
                 <p className="text-xs text-ink-secondary num-tabular">Mở cửa hàng ngày: 06:00 – 22:00</p>
                 <p className="text-xs text-ink-secondary">Email hỗ trợ: support@courtline.example</p>
-                <p className="text-xs text-ink-secondary">
-                  <Link to="/style-guide" className="text-brand font-medium hover:underline">
-                    Xem tài liệu Design System (Style Guide)
-                  </Link>
-                </p>
               </div>
             </div>
           </footer>
         </div>
       )}
 
-      {/* ===================================================
-          FLOATING DEMO MODE SWITCHER (Bottom-right, collapsible)
-      =================================================== */}
-      <aside
-        aria-label="Thanh điều khiển chế độ Demo"
-        className="fixed bottom-3 right-3 z-40 no-print"
-        hidden={livePage}
-      >
-        {demoExpanded ? (
-          <div className="bg-[#0F1F1A] text-white rounded-card border border-white/15 shadow-modal p-3 w-[320px] sm:w-[356px] space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Settings2 className="w-4 h-4 text-lime-ball" aria-hidden="true" />
-                <span className="text-xs font-bold tracking-tight">Chế độ Demo Vai trò & Trạng thái</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDemoExpanded(false)}
-                aria-label="Thu gọn thanh chế độ Demo"
-                className="text-[11px] text-white/70 hover:text-white px-1.5 py-0.5 rounded cursor-pointer"
-              >
-                Thu gọn
-              </button>
-            </div>
-
-            {/* Role Buttons */}
-            <div className="grid grid-cols-4 gap-1 bg-white/10 p-1 rounded-control">
-              {(['Guest', 'Customer', 'Staff', 'Admin'] as UserRole[]).map((r) => {
-                const active = role === r;
-                return (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => {
-                      setRole(r);
-                      if ((r === 'Staff' || r === 'Admin') && location.pathname === '/') {
-                        navigate('/ops/dashboard');
-                      } else if ((r === 'Guest' || r === 'Customer') && (location.pathname.startsWith('/admin') || location.pathname.startsWith('/ops'))) {
-                        navigate('/');
-                      }
-                    }}
-                    className={`py-1.5 px-1 rounded-[7px] text-[11px] font-semibold transition-colors duration-150 cursor-pointer ${
-                      active
-                        ? 'bg-lime-ball text-ink font-bold'
-                        : 'text-white/80 hover:text-white hover:bg-white/10'
-                    }`}
-                  >
-                    {r}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* State Simulator */}
-            <div className="flex items-center justify-between gap-2 pt-0.5">
-              <label htmlFor="demo-sim-state" className="text-[11px] text-white/75 shrink-0">
-                Kiểm thử trạng thái:
-              </label>
-              <select
-                id="demo-sim-state"
-                value={simState}
-                onChange={(e) => setSimState(e.target.value as SimPageState)}
-                className="h-7 rounded-[7px] bg-white/10 text-white border border-white/20 px-2 text-[11px] font-medium flex-1 cursor-pointer"
-              >
-                <option value="normal" className="text-ink">Mặc định (Đủ dữ liệu)</option>
-                <option value="loading" className="text-ink">Loading (Skeleton)</option>
-                <option value="empty" className="text-ink">Empty (Trạng thái rỗng)</option>
-                <option value="403" className="text-ink">403 (Sai quyền / Chi nhánh)</option>
-                <option value="404" className="text-ink">404 (Không tìm thấy)</option>
-                <option value="409" className="text-ink">409 (Xung đột lịch / Dữ liệu)</option>
-              </select>
-            </div>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setDemoExpanded(true)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#0F1F1A] text-white border border-white/15 shadow-elevated text-xs font-semibold hover:bg-[#1a332b] cursor-pointer"
-          >
-            <span className="w-2 h-2 rounded-full bg-lime-ball" aria-hidden="true" />
-            <span>Demo: {role}</span>
-            {simState !== 'normal' && (
-              <span className="px-1.5 py-0.5 rounded bg-state-warning text-white text-[10px]">
-                {simState}
-              </span>
-            )}
-          </button>
-        )}
-      </aside>
     </div>
   );
 };

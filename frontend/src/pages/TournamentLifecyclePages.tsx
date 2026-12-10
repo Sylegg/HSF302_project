@@ -6,6 +6,7 @@ import { api, ApiError, apiMessage } from '../api/tv2';
 import type { Account, BranchOption, Page } from '../api/tv2';
 import { Button, InlineBanner, SelectInput, Stepper, TextInput } from '../components/ui/Primitives';
 import { ConfirmModal, EmptyStateBox } from '../components/ui/Overlays';
+import { tv2DemoLoginPath, useOptionalFoundationSession } from '../context/foundationSessionContext';
 import { Access, DataPanel, useJson, useList, useWrite } from './tv2/Shared';
 
 type Status = 'draft' | 'registration_open' | 'registration_closed' | 'in_progress' | 'completed' | 'cancelled';
@@ -361,7 +362,7 @@ function TeamRegistrationForm({ accountId, tournament }: { accountId: string; to
   </section>;
 }
 
-function PublishedDetail({ id, account }: { id: string; account: Account }) {
+function PublishedDetail({ id, account }: { id: string; account: Account | null }) {
   const result = useJson<Tournament>(`/tournaments/${encodeURIComponent(id)}`);
   const tournament = result.data;
   return <div className="mx-auto max-w-6xl space-y-5 px-4 py-8">
@@ -375,21 +376,31 @@ function PublishedDetail({ id, account }: { id: string; account: Account }) {
         </header>
         <section className="card-surface space-y-4 p-5"><h2 className="font-semibold">Thông tin giải</h2>
           <TournamentFacts tournament={tournament} /></section>
-        {account.role === 'customer' && <TeamRegistrationForm key={id + ':' + account.accountId}
-          accountId={account.accountId} tournament={tournament} />}
+        {account?.role === 'customer' ? (
+          <TeamRegistrationForm key={id + ':' + account.accountId}
+            accountId={account.accountId} tournament={tournament} />
+        ) : !account ? (
+          <section className="card-surface p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="font-semibold text-ink">Đăng ký tham gia giải đấu</h2>
+              <p className="text-sm text-ink-secondary mt-0.5">Đăng nhập tài khoản hội viên để đăng ký đội đôi cho giải đấu này.</p>
+            </div>
+            <Link to={tv2DemoLoginPath} state={{ fromTournament: true, registrationTournamentId: id }}>
+              <Button variant="primary">Đăng nhập để đăng ký</Button>
+            </Link>
+          </section>
+        ) : null}
       </>}
     </DataPanel>
   </div>;
 }
 
 export function PublishedTournamentListPage() {
-  return <Access roles={['admin', 'staff', 'customer']} loginState={{ fromTournament: true }}>{() => <PublishedList />}</Access>;
+  return <PublishedList />;
 }
 
 export function PublishedTournamentDetailPage() {
   const { id = '' } = useParams();
-  return <Access roles={['admin', 'staff', 'customer']} loginState={{ fromTournament: true, registrationTournamentId: id }}>
-    {account => <PublishedDetail id={id} account={account} />}
-  </Access>;
+  const session = useOptionalFoundationSession();
+  return <PublishedDetail id={id} account={session?.account ?? null} />;
 }
-

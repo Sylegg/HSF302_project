@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.hsf302.pickleball.config.AccountPrincipal;
+import vn.edu.hsf302.pickleball.dto.Actor;
 import vn.edu.hsf302.pickleball.dto.PageView;
 import vn.edu.hsf302.pickleball.dto.tournament.TournamentRequest;
 import vn.edu.hsf302.pickleball.dto.tournament.TournamentView;
@@ -102,19 +103,23 @@ public class TournamentController {
         return service.closeRegistration(principal.actor(), id(branchId), id(tournamentId));
     }
 
+    private static Actor guestOrActor(AccountPrincipal principal) {
+        return principal != null ? principal.actor() : new Actor(0L, "customer", null);
+    }
+
     /** Liệt kê các giải đã công bố. */
     @GetMapping("/tournaments")
     PageView<TournamentView> published(@AuthenticationPrincipal AccountPrincipal principal,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return service.listPublished(principal.actor(), page(page, size));
+        return service.listPublished(guestOrActor(principal), page(page, size));
     }
 
     /** Xem chi tiết giải đã công bố. */
     @GetMapping("/tournaments/{tournamentId}")
     TournamentView publishedDetail(@AuthenticationPrincipal AccountPrincipal principal,
             @PathVariable String tournamentId) {
-        return service.readPublished(principal.actor(), id(tournamentId));
+        return service.readPublished(guestOrActor(principal), id(tournamentId));
     }
 
 }

@@ -2,7 +2,6 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
 import { FoundationSession } from './context/FoundationSession';
-import { tv2DemoLoginPath } from './context/foundationSessionContext';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorStateScreen, SkeletonPageBlock } from './components/ui/Overlays';
 
@@ -21,12 +20,12 @@ const DemoAvailabilityPage = lazy(() =>
 const RulesPage = lazy(() =>
   import('./pages/PublicPages').then((m) => ({ default: m.RulesPage }))
 );
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
 const LoginPage = lazy(() =>
   import('./pages/AuthPages').then((m) => ({ default: m.LoginPage }))
 );
-const Tv2DemoLoginPage = import.meta.env.DEV
-  ? lazy(() => import('./pages/tv2/DemoLoginPage'))
-  : null;
 const RegisterPage = lazy(() =>
   import('./pages/AuthPages').then((m) => ({ default: m.RegisterPage }))
 );
@@ -46,22 +45,22 @@ const OrderDetailPage = lazy(() =>
   import('./pages/AccountAndOrderPages').then((m) => ({ default: m.OrderDetailPage }))
 );
 const NewBookingWizardPage = lazy(() =>
-  import('./pages/BookingPages').then((m) => ({ default: m.NewBookingWizardPage }))
+  import('./pages/tv3/Bookings').then((m) => ({ default: m.NewBookingPage }))
 );
 const CustomerBookingsPage = lazy(() =>
-  import('./pages/BookingPages').then((m) => ({ default: m.CustomerBookingsPage }))
+  import('./pages/tv3/Bookings').then((m) => ({ default: m.CustomerBookingsPage }))
 );
 const BookingDetailPage = lazy(() =>
-  import('./pages/BookingPages').then((m) => ({ default: m.BookingDetailPage }))
+  import('./pages/tv3/Bookings').then((m) => ({ default: m.BookingDetailPage }))
 );
 const RecurringBookingNewPage = lazy(() =>
-  import('./pages/BookingPages').then((m) => ({ default: m.RecurringBookingNewPage }))
+  import('./pages/tv3/Recurring').then((m) => ({ default: m.RecurringBookingNewPage }))
 );
 const RecurringSeriesDetailPage = lazy(() =>
-  import('./pages/BookingPages').then((m) => ({ default: m.RecurringSeriesDetailPage }))
+  import('./pages/tv3/Recurring').then((m) => ({ default: m.RecurringSeriesDetailPage }))
 );
 const OpsBookingsPage = lazy(() =>
-  import('./pages/BookingPages').then((m) => ({ default: m.OpsBookingsPage }))
+  import('./pages/tv3/OpsBookings').then((m) => ({ default: m.OpsBookingsPage }))
 );
 const AdminBranchesPage = lazy(() =>
   import('./pages/tv2/Admin').then((m) => ({ default: m.AdminBranchesPage }))
@@ -152,9 +151,9 @@ export const App: React.FC = () => {
               <Route path="/demo/availability" element={<DemoAvailabilityPage />} />
               <Route path="/availability" element={<AvailabilityPage />} />
               <Route path="/rules" element={<RulesPage />} />
-              {Tv2DemoLoginPage && <Route path={tv2DemoLoginPath} element={<Tv2DemoLoginPage />} />}
 
               {/* TV1 Auth */}
+              <Route path="/profile" element={<ProfilePage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/register/verify" element={<VerifyOtpPage />} />
