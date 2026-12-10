@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useAccountSession } from '../context/foundationSessionContext';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -104,6 +105,7 @@ const AuthBrandColumn: React.FC<{ headline: string; subcopy: string }> = ({ head
 ========================================================= */
 export const LoginPage: React.FC = () => {
   const { setRole, addToast } = useApp();
+  const accountSession = useAccountSession();
   const navigate = useNavigate();
 
   const [identifier, setIdentifier] = useState('');
@@ -130,10 +132,12 @@ export const LoginPage: React.FC = () => {
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const account = await api<Account>('/auth/login', 'POST', {
-        identifier: normalized,
-        password,
-      });
+      const account = accountSession
+          ? await accountSession.login(normalized, password)
+          : await api<Account>('/auth/login', 'POST', {
+            identifier: normalized,
+            password,
+          });
       const nextRole = toAppRole(account.role);
       setRole(nextRole);
       addToast('Đăng nhập thành công', 'success');

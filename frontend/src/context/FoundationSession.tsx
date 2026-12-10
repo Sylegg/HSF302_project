@@ -42,7 +42,7 @@ const sessionPaths = new Set([
 export function FoundationSession({ children }: {children: ReactNode}) {
   const pathname = useLocation().pathname.toLowerCase().replace(/\/+$/, '') || '/';
   const active = sessionPaths.has(pathname) || /^\/tournaments\/[^/]+$/.test(pathname) || (import.meta.env.DEV && pathname === tv2DemoLoginPath);
-  const observeSession = active || import.meta.env.DEV;
+  const observeSession = true;
   const [account, setAccount] = useState<Account | null>(null);
   const [demoIdentity, setDemoIdentity] = useState(readDemoIdentity);
   const [loading, setLoading] = useState(true);

@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useAccountSession } from './foundationSessionContext';
 import { repairTwoTeamBracket } from '../utils/tournamentBracket';
 import {
   Booking,
@@ -132,6 +133,7 @@ function restoreTournamentCatalog(raw: string | null, current: Tournament[]): To
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const accountSession = useAccountSession();
   const [role, setRoleState] = useState<UserRole>(() => {
     if (typeof window !== 'undefined') {
       const qRole = new URLSearchParams(window.location.search).get('role');
@@ -139,8 +141,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return qRole;
       }
     }
-    return 'Customer';
+    return 'Guest';
   });
+
+  useEffect(() => {
+    if (!accountSession || accountSession.loading) return;
+    const acct = accountSession.account;
+    if (acct) {
+      setRoleState(acct.role === 'admin' ? 'Admin' : acct.role === 'staff' ? 'Staff' : 'Customer');
+    } else if (!new URLSearchParams(window.location.search).get('role')) {
+      setRoleState('Guest');
+    }
+  }, [accountSession]);
   const [adminBranchFilter, setAdminBranchFilter] = useState<string>('b-q1');
   const [simState, setSimState] = useState<SimPageState>('normal');
 
