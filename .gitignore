@@ -1,6 +1,4 @@
 # Java build outputs
-/target/
-/build/
 /backend/target/
 /backend/build/
 *.class
