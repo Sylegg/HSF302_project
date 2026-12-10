@@ -1,0 +1,53 @@
+@startuml
+' AD-11 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 14
+skinparam activity {
+  BackgroundColor #F4F8FC
+  BorderColor #25445E
+  DiamondBackgroundColor #FFF8E6
+  DiamondBorderColor #665219
+}
+title AD-11 · Đăng ký giải, xếp nhánh và tiến vòng
+|Admin|
+start
+:Tạo giải đôi miễn phí của một chi nhánh,\ncấu hình tối đa đội, loại trực tiếp và BYE;
+:Công bố cửa sổ đăng ký khi đủ điều kiện;
+|Customer|
+:Gửi đăng ký đội với hai người chơi;
+|Hệ thống|
+:Kiểm giải đang mở, đúng hai người mỗi đội,\nmỗi người chỉ thuộc một đội trong cùng giải và còn suất;
+if (Đăng ký đủ điều kiện?) then ([có])
+  :Tự xác nhận đội, không thu phí,\nhoàn tất xét duyệt nhưng vẫn còn vòng đời đăng ký;
+else ([không])
+  :Từ chối và báo nguyên nhân;
+  stop
+endif
+|Staff hoặc Admin|
+:Khi đóng đăng ký, kiểm quyền chi nhánh\nvà chốt danh sách đội đủ điều kiện;
+:Xếp nhánh loại trực tiếp, xử lý BYE;
+|Hệ thống|
+:Kiểm lịch sân chung gồm Booking, giải,\nbảo trì và online hold còn hiệu lực,\nđồng thời kiểm lịch của đội và từng người chơi;
+if (Sân, đội và người chơi không xung đột?) then ([có])
+  :Ghi suất sân cho trận thực,\nBYE không tạo trận sân;
+else ([không])
+  :Từ chối ghi đè và trả lịch cần xếp lại;
+  stop
+endif
+|Staff hoặc Admin|
+:Nhập điểm và đội thắng của trận;
+|Hệ thống|
+if (Kết quả hợp lệ và không ghi đè trận sau đã đấu?) then ([có])
+  :Ghi kết quả, đưa đội thắng đi tiếp một lần,\nchốt kết quả giải khi đủ điều kiện;
+else ([không])
+  :Từ chối kết quả hoặc sửa gây ghi đè;
+  stop
+endif
+note right
+  OQ-013: định danh người chơi, rút đội và định dạng điểm.
+  FIND-REQ-017: thống nhất cách áp online hold
+  trong kiểm lịch chung.
+end note
+stop
+@enduml

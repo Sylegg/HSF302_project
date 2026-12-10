@@ -38,6 +38,7 @@ const sessionPaths = new Set([
   '/admin/prices', '/admin/services', '/ops/maintenance', '/ops/service-offerings',
   '/admin/accounts', '/admin/tournaments', '/ops/tournaments', '/tournaments',
   '/demo/admin/tournaments', '/demo/ops/tournaments',
+  '/bookings', '/bookings/new', '/recurring/new', '/ops/bookings',
 ]);
 
 export function FoundationSession({ children }: {children: ReactNode}) {

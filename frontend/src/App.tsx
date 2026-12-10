@@ -22,6 +22,9 @@ const DemoAvailabilityPage = lazy(() =>
 const RulesPage = lazy(() =>
     import('./pages/PublicPages').then((m) => ({ default: m.RulesPage }))
 );
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
 const LoginPage = lazy(() =>
     import('./pages/AuthPages').then((m) => ({ default: m.LoginPage }))
 );
@@ -47,22 +50,22 @@ const OrderDetailPage = lazy(() =>
     import('./pages/AccountAndOrderPages').then((m) => ({ default: m.OrderDetailPage }))
 );
 const NewBookingWizardPage = lazy(() =>
-    import('./pages/BookingPages').then((m) => ({ default: m.NewBookingWizardPage }))
+  import('./pages/tv3/Bookings').then((m) => ({ default: m.NewBookingPage }))
 );
 const CustomerBookingsPage = lazy(() =>
-    import('./pages/BookingPages').then((m) => ({ default: m.CustomerBookingsPage }))
+  import('./pages/tv3/Bookings').then((m) => ({ default: m.CustomerBookingsPage }))
 );
 const BookingDetailPage = lazy(() =>
-    import('./pages/BookingPages').then((m) => ({ default: m.BookingDetailPage }))
+  import('./pages/tv3/Bookings').then((m) => ({ default: m.BookingDetailPage }))
 );
 const RecurringBookingNewPage = lazy(() =>
-    import('./pages/BookingPages').then((m) => ({ default: m.RecurringBookingNewPage }))
+  import('./pages/tv3/Recurring').then((m) => ({ default: m.RecurringBookingNewPage }))
 );
 const RecurringSeriesDetailPage = lazy(() =>
-    import('./pages/BookingPages').then((m) => ({ default: m.RecurringSeriesDetailPage }))
+  import('./pages/tv3/Recurring').then((m) => ({ default: m.RecurringSeriesDetailPage }))
 );
 const OpsBookingsPage = lazy(() =>
-    import('./pages/BookingPages').then((m) => ({ default: m.OpsBookingsPage }))
+  import('./pages/tv3/OpsBookings').then((m) => ({ default: m.OpsBookingsPage }))
 );
 const AdminBranchesPage = lazy(() =>
     import('./pages/tv2/Admin').then((m) => ({ default: m.AdminBranchesPage }))
@@ -190,6 +193,7 @@ export const App: React.FC = () => {
                   <Route path="/register" element={<RegisterPage />} />
                   <Route path="/register/verify" element={<VerifyOtpPage />} />
                   <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                  <Route path="/profile" element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><ProfilePage /></RequireRole>} />
 
                   {/* TV1 Accounts & Orders (Mượn / Trả vợt & Dịch vụ) */}
                   <Route

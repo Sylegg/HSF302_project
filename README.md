@@ -2,46 +2,29 @@
 
 Dự án môn học HSF302 về quản lý và vận hành sân pickleball.
 
-Nhánh `dev` dùng để tích hợp. Tài liệu yêu cầu và thiết kế được soạn trên `docs/system-design` và đưa vào review qua Pull Request.
+- `frontend/` chứa ứng dụng React, TypeScript và Vite.
+- `backend/` chứa ứng dụng Spring Boot, migration SQL Server và kiểm thử.
 
-## Cấu trúc dự án
+## Chạy trên máy local
 
-- `frontend/` chứa giao diện React, TypeScript và cấu hình Vite.
-- `backend/` chứa ứng dụng Spring Boot, Maven Wrapper, migration SQL và kiểm thử.
-- `docs/` chứa tài liệu yêu cầu và thiết kế dùng chung.
+Cài JDK 21, Node.js 22 trở lên và SQL Server 2019 trở lên. Tạo database `HSF302_Foundation_Dev` với compatibility level từ 150. Tài khoản SQL Server cần quyền chạy migration và thao tác dữ liệu.
 
-## Chạy Backend và Frontend local
-
-Cần JDK 21, Node.js 22 trở lên cùng npm và SQL Server 2019 trở lên với compatibility level tối thiểu 150. Bắt đầu ở thư mục gốc của dự án.
-
-### 1. Cấu hình SQL Server và chạy Backend
-
-Tạo hai database riêng trên instance dev/test. Dùng `HSF302_Foundation_Dev` cho ứng dụng và `HSF302_Foundation_Test` cho kiểm thử. Lần chạy đầu, cả hai database phải trống. Tài khoản JDBC cần quyền chạy migration và thao tác dữ liệu trong các database này. Xác nhận hostname và cổng TCP của instance trước khi kết nối. Maven Wrapper tải Maven 3.9.15 khi chạy lần đầu.
-
-Ví dụ dùng PowerShell 7.2 trở lên với Windows Authentication. Đặt DLL `mssql-jdbc_auth-12.10.2.x64.dll` từ bản phân phối Microsoft vào PATH hoặc `java.library.path` trước khi khởi động JVM.
+Mở PowerShell 7.2 trở lên từ thư mục gốc:
 
 ```powershell
 cd backend
-$sqlHost = Read-Host 'Hostname SQL Server'
-$sqlPort = Read-Host 'Cổng TCP SQL Server'
-$env:DB_URL = "jdbc:sqlserver://${sqlHost}:${sqlPort};databaseName=HSF302_Foundation_Dev;integratedSecurity=true;encrypt=true;trustServerCertificate=true"
-$env:DB_TEST_URL = "jdbc:sqlserver://${sqlHost}:${sqlPort};databaseName=HSF302_Foundation_Test;integratedSecurity=true;encrypt=true;trustServerCertificate=true"
-Remove-Item Env:DB_USER,Env:DB_PASSWORD,Env:DB_TEST_USER,Env:DB_TEST_PASSWORD -ErrorAction SilentlyContinue
+$env:DB_USER = Read-Host 'Tài khoản SQL Server'
+$env:DB_PASSWORD = Read-Host 'Mật khẩu SQL Server' -MaskInput
 $env:SPRING_PROFILES_ACTIVE = 'dev'
 $env:SERVER_ADDRESS = '127.0.0.1'
 $env:SERVER_PORT = '8080'
 $env:SESSION_COOKIE_SECURE = 'false'
-$env:DEV_SAMPLE_PASSWORD = Read-Host 'Mật khẩu tài khoản mẫu (ít nhất 12 ký tự)' -MaskInput
 .\mvnw.cmd spring-boot:run
 ```
 
-Nếu Windows Authentication báo *untrusted domain* khi dùng IP loopback, dùng hostname của SQL Server. Với SQL Authentication, bỏ `integratedSecurity=true` trong URL và đặt `DB_USER`, `DB_PASSWORD` cho Backend, cùng `DB_TEST_USER`, `DB_TEST_PASSWORD` cho database test. Chỉ dùng `trustServerCertificate=true` cho SQL Server local đã xác minh và chỉ tắt cookie Secure khi chạy HTTP loopback. [Microsoft JDBC · Kết nối và xác thực](https://learn.microsoft.com/en-us/sql/connect/jdbc/building-the-connection-url)
+Backend mặc định kết nối SQL Server local ở cổng `1433`. Đặt `DB_URL` trước khi chạy nếu cần dùng máy chủ, cổng hoặc cấu hình JDBC khác. Flyway chạy migration khi backend khởi động.
 
-Spring Boot chạy Flyway và Hibernate validate khi khởi động. Mở `http://127.0.0.1:8080/api/v1/foundation/summary` để kiểm tra `branchCount` đọc từ database.
-
-### 2. Chạy Frontend
-
-Giữ Backend chạy. Mở PowerShell thứ hai tại thư mục repo và chạy các lệnh sau.
+Mở PowerShell thứ hai ở thư mục gốc:
 
 ```powershell
 cd frontend

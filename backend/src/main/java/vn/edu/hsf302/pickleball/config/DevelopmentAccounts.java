@@ -10,6 +10,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * Seeds the three working accounts (admin / staff / customer) in the dev profile only.
+ * The front-end login page maps the usernames admin, staff, customer to these phone identifiers.
+ */
 @Component
 @Profile("dev")
 class DevelopmentAccounts implements ApplicationRunner {

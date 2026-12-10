@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
@@ -41,6 +42,7 @@ class FoundationMvcTest {
     @Autowired PasswordEncoder passwords;
     @MockitoBean AccountRepository accounts;
     @MockitoBean VenueSummary branches;
+    @MockitoBean JdbcTemplate jdbc;
 
     @Test
     void guestCanReadPublishedRulesButCannotWrite() throws Exception {

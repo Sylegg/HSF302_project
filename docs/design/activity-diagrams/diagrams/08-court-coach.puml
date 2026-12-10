@@ -1,0 +1,47 @@
+@startuml
+' AD-08 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 14
+skinparam activity {
+  BackgroundColor #F4F8FC
+  BorderColor #25445E
+  DiamondBackgroundColor #FFF8E6
+  DiamondBorderColor #665219
+}
+title AD-08 · Đặt sân kèm HLV
+|Customer|
+start
+:Chọn HLV cụ thể và khoảng thuê\ncùng nhu cầu đặt sân hoặc Booking hiện có;
+|Hệ thống|
+:Kiểm HLV một chi nhánh, cùng chi nhánh Booking,\nkhoảng thuê trong khoảng sân, block 30 phút,\ntối thiểu 60 phút và có giá theo giờ;
+if (Điều kiện thuê hợp lệ?) then ([có])
+else ([không])
+  :Từ chối, không nhận yêu cầu thuê độc lập;
+  stop
+endif
+if (Đặt sân và HLV cùng lúc?) then ([có])
+  :Kiểm lịch sân suốt khoảng, gồm online hold,\nkiểm lịch HLV độc lập không chồng;
+  :Kiểm và giữ đủ cả sân và HLV trong cùng thao tác;
+  if (Cả hai tài nguyên giữ được?) then ([có])
+    :Ghi yêu cầu chung và khoản phí HLV trong Order,\nchuyển AD-04 nếu thanh toán online;
+  else ([không])
+    :Từ chối tổ hợp, không giữ một phần\nvà không tự bỏ HLV;
+    stop
+  endif
+else ([gắn Booking hiện có])
+  :Kiểm quyền, trạng thái Booking và lịch HLV;
+  if (Booking và HLV đều phù hợp?) then ([có])
+    :Ghi lượt thuê, xử lý khoản vào Order phù hợp\nvà giữ nguyên số tiền Order đã thu theo AD-07;
+  else ([không])
+    :Giữ Booking/lịch cũ và báo lựa chọn khác;
+    stop
+  endif
+endif
+:Chỉ xác nhận theo điều kiện thu hoặc tại sân đã duyệt;
+note right
+  OQ-009: chi tiết dời riêng lượt HLV trong Booking.
+  Không có vai trò đăng nhập riêng cho HLV.
+end note
+stop
+@enduml

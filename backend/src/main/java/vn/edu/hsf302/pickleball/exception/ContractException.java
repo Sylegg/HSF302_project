@@ -33,6 +33,15 @@ public final class ContractException extends RuntimeException {
         return new ContractException(HttpStatus.CONFLICT, "SCHEDULE_CONFLICT", "Không đủ sân trống trong khoảng yêu cầu.");
     }
 
+    /** 409 with a module-specific code (for example PAYMENT_REQUIRED, SERIES_CONFLICT). */
+    public static ContractException conflict(String code, String detail) {
+        return new ContractException(HttpStatus.CONFLICT, code, detail);
+    }
+
+    public static ContractException forbidden(String detail) {
+        return new ContractException(HttpStatus.FORBIDDEN, "FORBIDDEN", detail);
+    }
+
     public static ContractException notFound() {
         return new ContractException(HttpStatus.NOT_FOUND, "NOT_FOUND", "Không tìm thấy tài nguyên.");
     }

@@ -1,0 +1,51 @@
+@startuml
+' AD-01 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 14
+skinparam activity {
+  BackgroundColor #F4F8FC
+  BorderColor #25445E
+  DiamondBackgroundColor #FFF8E6
+  DiamondBorderColor #665219
+}
+title AD-01 · Đăng ký và xác minh email OTP
+|Guest|
+start
+:Nhập số điện thoại, mật khẩu và email;
+|Hệ thống|
+:Kiểm tra dữ liệu đăng ký theo quy tắc áp dụng;
+if (Dữ liệu được chấp nhận?) then ([có])
+  :Yêu cầu gửi OTP xác minh email;
+else ([không])
+  :Báo dữ liệu không hợp lệ;
+  stop
+endif
+|Dịch vụ email|
+:Gửi OTP đến địa chỉ đã cung cấp;
+if (Kết quả gửi thành công?) then ([có])
+  |Guest|
+  :Nhập OTP;
+else ([không])
+  |Hệ thống|
+  :Báo lỗi gửi và giữ email chưa xác minh;
+  stop
+endif
+|Hệ thống|
+if (OTP hợp lệ theo cấu hình được duyệt?) then ([có])
+  :Ghi email đã xác minh;
+  :Hoàn tất đăng ký Customer khi đủ điều kiện;
+else ([không])
+  :Từ chối xác minh và thông báo;
+  note right
+    OQ-001: giới hạn thử/gửi lại, hạn OTP và bảo mật
+    xác thực chờ cấu hình đã duyệt.
+  end note
+  stop
+endif
+note right
+  Email OTP xác minh email.
+  Quyền sở hữu số điện thoại cần căn cứ riêng.
+end note
+stop
+@enduml
