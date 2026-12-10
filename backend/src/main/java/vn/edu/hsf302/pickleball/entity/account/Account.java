@@ -2,14 +2,18 @@ package vn.edu.hsf302.pickleball.entity.account;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.LocalDateTime;
 import org.hibernate.annotations.Nationalized;
 
 @Entity
 @Table(schema = "dbo", name = "account")
 public class Account {
     @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Column(name = "account_id")
     private Long id;
 
@@ -33,12 +37,89 @@ public class Account {
     @Column(name = "account_status", nullable = false, length = 32)
     private String status;
 
+    @Column(name = "email_verified_at")
+    private LocalDateTime emailVerifiedAt;
+
     protected Account() {}
+
+    public static Account newPendingCustomer(String phone, String email, String passwordHash) {
+        Account a = new Account();
+        a.phone = phone;
+        a.email = email;
+        a.passwordHash = passwordHash;
+        a.role = "customer";
+        a.staffBranchId = null;
+        a.status = "pending_verification";
+        return a;
+    }
+
+    public static Account newStaff(String phone, String email, String passwordHash, Long branchId) {
+        Account a = new Account();
+        a.phone = phone;
+        a.email = email;
+        a.passwordHash = passwordHash;
+        a.role = "staff";
+        a.staffBranchId = branchId;
+        a.status = "active";
+        return a;
+    }
 
     public Long getId() { return id; }
     public String getPhone() { return phone; }
+    public String getEmail() { return email; }
     public String getPasswordHash() { return passwordHash; }
     public String getRole() { return role; }
     public Long getStaffBranchId() { return staffBranchId; }
+    public String getStatus() { return status; }
+    public LocalDateTime getEmailVerifiedAt() { return emailVerifiedAt; }
     public boolean isActive() { return "active".equals(status); }
+
+    public void markVerified(LocalDateTime now) {
+        this.emailVerifiedAt = now;
+        this.status = "active";
+    }
+
+    public void updatePasswordHash(String passwordHash) {
+        this.passwordHash = passwordHash;
+    }
+
+    public void lock() {
+        this.status = "locked";
+    }
+
+    public void unlock() {
+        this.status = "active";
+    }
+    public static Account pendingCustomer(String phone, String email, String passwordHash) {
+        Account account = new Account();
+        account.role = "customer";
+        account.staffBranchId = null;
+        account.phone = phone;
+        account.email = email;
+        account.passwordHash = passwordHash;
+        account.status = "pending_verification";
+        account.emailVerifiedAt = null;
+        return account;
+    }
+
+    public static Account staff(String phone, String email, String passwordHash, Long staffBranchId) {
+        Account account = new Account();
+        account.role = "staff";
+        account.staffBranchId = staffBranchId;
+        account.phone = phone;
+        account.email = email;
+        account.passwordHash = passwordHash;
+        account.status = "active";
+        account.emailVerifiedAt = null;
+        return account;
+    }
+
+    public void activate(LocalDateTime verifiedAt) {
+        this.status = "active";
+        this.emailVerifiedAt = verifiedAt;
+    }
+
+    public void changePassword(String newPasswordHash) {
+        this.passwordHash = newPasswordHash;
+    }
 }

@@ -83,7 +83,7 @@ public class SecurityConfiguration {
 
     @Bean
     SecurityFilterChain webSecurity(HttpSecurity http, AccountRepository accounts, ObjectMapper json,
-            SecurityContextRepository contexts, HttpSessionCsrfTokenRepository csrfTokens) throws Exception {
+                                    SecurityContextRepository contexts, HttpSessionCsrfTokenRepository csrfTokens) throws Exception {
         var routes = PathPatternRequestMatcher.withDefaults();
         return http
                 .securityContext(security -> security.securityContextRepository(contexts))
@@ -95,7 +95,10 @@ public class SecurityConfiguration {
                                 "/api/v1/rules", "/api/v1/branches", "/api/v1/branches/*/court-types",
                                 "/api/v1/branches/*/availability", "/api/v1/tournaments", "/api/v1/tournaments/*")
                         .permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/register").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/register",
+                                "/api/v1/auth/register/verify", "/api/v1/auth/otp/resend",
+                                "/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm")
+                        .permitAll()
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .requestMatchers(routes.matcher("/api/v1/ops/branches/{branchId}/**"))
                         .access((authentication, request) -> {

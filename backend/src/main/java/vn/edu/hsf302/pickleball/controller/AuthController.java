@@ -29,7 +29,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.hsf302.pickleball.config.AccountPrincipal;
-import vn.edu.hsf302.pickleball.exception.ContractException;
 
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -60,10 +59,7 @@ class AuthController {
 
     @PostMapping(path = "/login", consumes = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<AuthenticatedAccount> login(@Valid @RequestBody LoginRequest login, HttpServletRequest request,
-            HttpServletResponse response) {
-        if (!environment.acceptsProfiles(Profiles.of("dev"))) {
-            throw ContractException.foundationLoginUnavailable();
-        }
+                                               HttpServletResponse response) {
         var authentication = authenticationManager.authenticate(
                 UsernamePasswordAuthenticationToken.unauthenticated(login.identifier(), login.password()));
         sessionStrategy.onAuthentication(authentication, request, response);
@@ -115,6 +111,6 @@ class AuthController {
     record RegisterResponse(String email, String phone) {}
     record CsrfView(String headerName, String token) {}
     record AuthenticatedAccount(String accountId, String role,
-            @JsonInclude(JsonInclude.Include.NON_NULL)
-            String staffBranchId) {}
+                                @JsonInclude(JsonInclude.Include.NON_NULL)
+                                String staffBranchId) {}
 }
