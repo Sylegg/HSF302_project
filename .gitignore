@@ -1,7 +1,11 @@
 # Java build outputs
-/target/
-/build/
+/backend/target/
+/backend/build/
 *.class
+
+# Frontend dependencies and build output
+/frontend/node_modules/
+/frontend/dist/
 
 # Local IDE settings
 .idea/
@@ -18,3 +22,6 @@
 *.log
 Thumbs.db
 .DS_Store
+
+# Local module guides
+docs/guides/
