@@ -16,10 +16,10 @@ class PricingTest {
 
     @Test
     void roundsEveryBlockBeforeAddingAndPreservesTheRule() {
-        var quote = PricingServiceImpl.calculate(slot, 3, List.of(
-                new PricingServiceImpl.Rule(1, slot.start().toLocalTime(), slot.start().toLocalTime().plusMinutes(30),
+        var quote = vn.edu.hsf302.pickleball.service.PricingServiceImpl.calculate(slot, 3, List.of(
+                new vn.edu.hsf302.pickleball.service.PricingServiceImpl.Rule(1, slot.start().toLocalTime(), slot.start().toLocalTime().plusMinutes(30),
                         new BigDecimal("10.5")),
-                new PricingServiceImpl.Rule(2, slot.start().toLocalTime().plusMinutes(30), slot.end().toLocalTime(),
+                new vn.edu.hsf302.pickleball.service.PricingServiceImpl.Rule(2, slot.start().toLocalTime().plusMinutes(30), slot.end().toLocalTime(),
                         new BigDecimal("9.5"))));
         assertThat(quote.total()).isEqualByComparingTo("61");
         assertThat(quote.blocks()).extracting(Pricing.Block::ruleId).containsExactly(1L, 2L);
