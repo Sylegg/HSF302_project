@@ -1,0 +1,7 @@
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/devseed
+booking:
+  # Simulated online payment until the Payment module (TV4) is connected.
+  simulated-payment:
+    enabled: true
