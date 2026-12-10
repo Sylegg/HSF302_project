@@ -1,17 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   CheckCircle2,
   KeyRound,
-  Lock,
   Mail,
-  Phone,
   RefreshCw,
-  ShieldAlert,
   User,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { api, apiMessage } from '../api/tv2';
+import { useAccountSession } from '../context/foundationSessionContext';
+import { findLoginAccount, LOGIN_ACCOUNTS } from '../data/loginAccounts';
+import type { LoginAccount } from '../data/loginAccounts';
 import {
   Button,
   InlineBanner,
@@ -84,52 +85,97 @@ const AuthBrandColumn: React.FC<{ headline: string; subcopy: string }> = ({ head
    1. ĐĂNG NHẬP (/login)
 ========================================================= */
 export const LoginPage: React.FC = () => {
-  const { accounts, setRole, addToast } = useApp();
+  const { setRole, addToast } = useApp();
+  const accountSession = useAccountSession();
   const navigate = useNavigate();
+  const navigationState = useLocation().state as
+    | { fromTournament?: boolean; demoTournamentMode?: boolean; registrationTournamentId?: unknown }
+    | null;
 
-  const [phone, setPhone] = useState('0908 112 233');
-  const [password, setPassword] = useState('CourtLine@2026');
-  const [fieldErrors, setFieldErrors] = useState<{ phone?: string; password?: string }>({});
-  const [authBanner, setAuthBanner] = useState<'none' | 'wrong_cred' | 'locked'>('none');
-  const [submitting, setSubmitting] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
+  const [authError, setAuthError] = useState(false);
+  const [submitting, setSubmitting] = useState<string | null>(null);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const signIn = async (account: LoginAccount) => {
+    setSubmitting(account.email);
+    setAuthError(false);
+
+    // Best effort: open the backend session so API-backed pages share the same login.
+    let backendOk = false;
+    if (accountSession) {
+      try {
+        await accountSession.login(account.backendIdentifier, account.password);
+        backendOk = true;
+      } catch {
+        backendOk = false;
+      }
+    }
+
+    setRole(account.role);
+    addToast(`Chào mừng, ${account.label}`, 'success', backendOk || !accountSession ? undefined : 'Chưa kết nối được máy chủ — một số trang sẽ dùng dữ liệu mẫu.');
+    setSubmitting(null);
+
+    const tournamentId = navigationState?.registrationTournamentId;
+    if (account.role === 'Customer' && typeof tournamentId === 'string') {
+      navigate(`/tournaments/${encodeURIComponent(tournamentId)}`, { replace: true });
+    } else if (account.role === 'Admin' || account.role === 'Staff') {
+      navigate('/ops/dashboard', { replace: true });
+    } else {
+      navigate('/availability', { replace: true });
+    }
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    const errs: { phone?: string; password?: string } = {};
-    const normalizedPhone = phone.replace(/\s+/g, '');
-
-    if (!/^0\d{9}$/.test(normalizedPhone)) {
-      errs.phone = 'Vui lòng nhập số điện thoại hợp lệ gồm 10 chữ số (ví dụ: 0908 112 233).';
+    const errs: { email?: string; password?: string } = {};
+    if (!email.trim()) {
+      errs.email = 'Vui lòng nhập địa chỉ Gmail.';
+    } else if (!/^[^\s@]+@gmail\.com$/i.test(email.trim())) {
+      errs.email = 'Vui lòng nhập đúng định dạng Gmail (ví dụ: customer@gmail.com).';
     }
-    if (password.trim().length < 6) {
-      errs.password = 'Mật khẩu phải có tối thiểu 6 ký tự.';
-    }
+    if (!password) errs.password = 'Vui lòng nhập mật khẩu.';
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
-    setSubmitting(true);
-    window.setTimeout(() => {
-      setSubmitting(false);
-      // Locked account check (Hoàng Gia Huy 0977889900)
-      const matched = accounts.find((a) => a.phone.replace(/\s+/g, '') === normalizedPhone);
-      if (matched?.status === 'locked' || normalizedPhone === '0977889900') {
-        setAuthBanner('locked');
-        return;
-      }
-      if (password === 'wrongpass' || !matched) {
-        setAuthBanner('wrong_cred');
-        return;
-      }
+    const matched = findLoginAccount(email, password);
+    if (matched) {
+      void signIn(matched);
+      return;
+    }
 
-      setAuthBanner('none');
-      setRole(matched.role);
-      addToast(`Chào mừng quay lại, ${matched.name}`, 'success');
-      if (matched.role === 'Admin' || matched.role === 'Staff') {
-        navigate('/ops/dashboard');
+    if (!accountSession) {
+      setAuthError(true);
+      return;
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    setSubmitting(normalizedEmail);
+    setAuthError(false);
+    try {
+      const authenticated = await accountSession.login(normalizedEmail, password);
+      const mappedRole =
+        authenticated.role === 'admin' ? 'Admin' : authenticated.role === 'staff' ? 'Staff' : 'Customer';
+      setRole(mappedRole);
+      addToast('Đăng nhập thành công', 'success', normalizedEmail);
+      if (mappedRole === 'Admin' || mappedRole === 'Staff') {
+        navigate('/ops/dashboard', { replace: true });
       } else {
-        navigate('/availability');
+        navigate('/availability', { replace: true });
       }
-    }, 350);
+    } catch {
+      setAuthError(true);
+    } finally {
+      setSubmitting(null);
+    }
+  };
+
+  const quickLogin = (account: LoginAccount) => {
+    setEmail(account.email);
+    setPassword(account.password);
+    setFieldErrors({});
+    void signIn(account);
   };
 
   return (
@@ -150,91 +196,31 @@ export const LoginPage: React.FC = () => {
           <div>
             <h1 className="text-2xl sm:text-[28px] font-bold text-ink">Đăng nhập tài khoản</h1>
             <p className="text-sm text-ink-secondary mt-1">
-              Nhập số điện thoại đã đăng ký để đặt sân hoặc truy cập hệ thống vận hành.
+              Nhập Gmail và mật khẩu để đặt sân hoặc truy cập hệ thống vận hành.
             </p>
           </div>
 
-          {/* Demo Quick-fill Presets to inspect normal, locked, and wrong credentials */}
-          <div className="p-3 rounded-control bg-canvas border border-line space-y-2">
-            <p className="text-[11px] font-semibold text-ink-secondary">Điền nhanh kịch bản kiểm thử:</p>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setPhone('0908 112 233');
-                  setPassword('CourtLine@2026');
-                  setAuthBanner('none');
-                  setFieldErrors({});
-                }}
-                className="px-2.5 py-1 rounded text-xs font-medium bg-surface border border-line hover:border-brand text-ink cursor-pointer"
-              >
-                Customer hoạt động
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPhone('0977 889 900');
-                  setPassword('CourtLine@2026');
-                  setAuthBanner('locked');
-                }}
-                className="px-2.5 py-1 rounded text-xs font-medium bg-state-danger-bg border border-state-danger-border text-state-danger cursor-pointer"
-              >
-                Tài khoản bị khóa
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPhone('0908 112 233');
-                  setPassword('wrongpass');
-                  setAuthBanner('wrong_cred');
-                }}
-                className="px-2.5 py-1 rounded text-xs font-medium bg-state-warning-bg border border-state-warning-border text-state-warning cursor-pointer"
-              >
-                Sai mật khẩu
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPhone('0901 999 888');
-                  setPassword('CourtLine@2026');
-                  setAuthBanner('none');
-                }}
-                className="px-2.5 py-1 rounded text-xs font-medium bg-brand-soft border border-[#B8DFCE] text-brand cursor-pointer"
-              >
-                Admin toàn chuỗi
-              </button>
-            </div>
-          </div>
-
-          {authBanner === 'locked' && (
-            <InlineBanner
-              tone="danger"
-              title="Tài khoản đang bị tạm khóa"
-              description="Tài khoản 0977 889 900 đã bị khóa do vi phạm chính sách đặt giữ sân nhiều lần không thanh toán. Vui lòng liên hệ Quản trị viên qua support@courtline.example hoặc quầy lễ tân chi nhánh để mở khóa."
-            />
-          )}
-
-          {authBanner === 'wrong_cred' && (
+          {authError && (
             <InlineBanner
               tone="danger"
               title="Thông tin đăng nhập không chính xác"
-              description="Số điện thoại hoặc mật khẩu không khớp. Vui lòng kiểm tra lại hoặc dùng chức năng Quên mật khẩu."
+              description="Gmail hoặc mật khẩu không khớp. Vui lòng kiểm tra lại."
             />
           )}
 
           <form onSubmit={handleLogin} noValidate className="space-y-4">
             <TextInput
-              label="Số điện thoại"
-              type="tel"
-              name="phone"
-              autoComplete="tel"
+              label="Gmail"
+              name="email"
+              type="email"
+              autoComplete="email"
               spellCheck={false}
               required
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="09xx xxx xxx…"
-              leftIcon={<Phone className="w-4 h-4" />}
-              error={fieldErrors.phone}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="admin@gmail.com, staff@gmail.com hoặc customer@gmail.com"
+              leftIcon={<Mail className="w-4 h-4" />}
+              error={fieldErrors.email}
             />
 
             <PasswordInput
@@ -253,17 +239,42 @@ export const LoginPage: React.FC = () => {
               }
             />
 
-            <Button type="submit" variant="primary" size="lg" fullWidth loading={submitting}>
+            <Button type="submit" variant="primary" size="lg" fullWidth loading={submitting !== null}>
               Đăng nhập
             </Button>
           </form>
 
-          <p className="text-center text-sm text-ink-secondary pt-2">
+          <p className="text-center text-sm text-ink-secondary">
             Chưa có tài khoản hội viên?{' '}
             <Link to="/register" className="font-semibold text-brand hover:underline">
               Đăng ký miễn phí
             </Link>
           </p>
+
+          {/* Quick sign-in accounts */}
+          <div className="pt-4 border-t border-line space-y-2.5">
+            <p className="text-xs font-semibold text-ink-secondary">Tài khoản có sẵn — bấm để đăng nhập ngay:</p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {LOGIN_ACCOUNTS.map((a) => (
+                <button
+                  key={a.email}
+                  type="button"
+                  disabled={submitting !== null}
+                  onClick={() => quickLogin(a)}
+                  className="text-left p-3 rounded-control bg-canvas border border-line hover:border-brand hover:bg-brand-soft transition-colors duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  <span className="block text-sm font-bold text-ink">{a.label}</span>
+                  <span className="block text-[11px] text-ink-secondary leading-snug mt-0.5">{a.description}</span>
+                  <span className="block text-[11px] text-brand font-semibold mt-1.5 break-all">
+                    {a.email}
+                  </span>
+                  <span className="block text-[11px] text-ink-secondary num-tabular">
+                    MK: {a.password}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -284,6 +295,8 @@ export const RegisterPage: React.FC = () => {
   const [confirmPw, setConfirmPw] = useState('');
   const [agreed, setAgreed] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const pwStrength = useMemo(() => {
     if (!password) return { score: 0, label: 'Chưa nhập mật khẩu', color: 'bg-line' };
@@ -299,12 +312,15 @@ export const RegisterPage: React.FC = () => {
     return { score: 4, label: 'Rất mạnh — đạt chuẩn bảo mật', color: 'bg-state-success' };
   }, [password]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
     const nextErr: Record<string, string> = {};
+    const cleanPhone = phone.replace(/\s+/g, '');
+    const cleanEmail = email.trim().toLowerCase();
     if (name.trim().length < 3) nextErr.name = 'Vui lòng nhập đầy đủ họ và tên.';
-    if (!/^0\d{9}$/.test(phone.replace(/\s+/g, ''))) nextErr.phone = 'Số điện thoại phải gồm 10 chữ số bắt đầu bằng số 0.';
-    if (!/^\S+@\S+\.\S+$/.test(email)) nextErr.email = 'Địa chỉ email không hợp lệ.';
+    if (!/^0\d{9}$/.test(cleanPhone)) nextErr.phone = 'Số điện thoại phải gồm 10 chữ số bắt đầu bằng số 0.';
+    if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) nextErr.email = 'Địa chỉ email không hợp lệ.';
     if (password.length < 8) nextErr.password = 'Mật khẩu cần tối thiểu 8 ký tự.';
     if (confirmPw !== password) nextErr.confirmPw = 'Mật khẩu nhập lại không khớp.';
     if (!agreed) nextErr.agreed = 'Bạn cần đồng ý với điều khoản đặt sân và chính sách hủy.';
@@ -312,8 +328,20 @@ export const RegisterPage: React.FC = () => {
     setErrors(nextErr);
     if (Object.keys(nextErr).length > 0) return;
 
-    addToast('Đã gửi mã xác minh OTP gồm 6 chữ số', 'info', `Kiểm tra hộp thư ${email}`);
-    navigate(`/register/verify?email=${encodeURIComponent(email)}&phone=${encodeURIComponent(phone)}`);
+    setSubmitting(true);
+    try {
+      await api('/auth/register', 'POST', {
+        phone: cleanPhone,
+        email: cleanEmail,
+        password,
+      });
+      addToast('Đã tạo tài khoản và gửi mã xác minh OTP', 'info', `Kiểm tra hộp thư ${cleanEmail}`);
+      navigate(`/register/verify?email=${encodeURIComponent(cleanEmail)}&phone=${encodeURIComponent(cleanPhone)}`);
+    } catch (err) {
+      setSubmitError(apiMessage(err));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -331,6 +359,14 @@ export const RegisterPage: React.FC = () => {
               Điền thông tin cá nhân để nhận mã xác thực OTP qua email.
             </p>
           </div>
+
+          {submitError && (
+            <InlineBanner
+              tone="danger"
+              title="Không thể đăng ký tài khoản"
+              description={submitError}
+            />
+          )}
 
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <TextInput
@@ -426,7 +462,7 @@ export const RegisterPage: React.FC = () => {
               {errors.agreed && <p className="text-xs text-state-danger font-medium">{errors.agreed}</p>}
             </div>
 
-            <Button type="submit" variant="primary" size="lg" fullWidth>
+            <Button type="submit" variant="primary" size="lg" fullWidth loading={submitting}>
               Tiếp tục xác minh OTP
             </Button>
           </form>

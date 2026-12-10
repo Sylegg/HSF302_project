@@ -1,18 +1,23 @@
 import { useState } from 'react';
-import { ArrowRight, Calendar, Search } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { ArrowRight, Calendar, CalendarClock, Search } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, bookBranch, localDate, opsBranch, quotePath, vnd } from '../../api/tv2';
 import type { Account, Availability, Branch, BranchOption, Court, CourtType, Maintenance, Offering } from '../../api/tv2';
 import { Button, InlineBanner, SelectInput, TextInput } from '../../components/ui/Primitives';
+import { useOptionalFoundationSession } from '../../context/foundationSessionContext';
+import { addMinutesToTime, formatDateVN, getDayGroup, getVietnameseWeekday, timeToMinutes } from '../../utils/format';
 import { Access, BranchSelect, Cell, DataPanel, Heading, Notice, Table, submit, useJson, useList, useWrite } from './Shared';
 
 type QuoteInput = {courtTypeId:string; date:string; startTime:string; endTime:string; courtCount:string};
 const timeZone = 'Asia/Ho_Chi_Minh';
 const dateTime = new Intl.DateTimeFormat('vi-VN', {dateStyle:'short',timeStyle:'short',timeZone});
+const durationPresets = [60, 90, 120, 150, 180] as const;
 
-export function QuoteForm({branchId, initial}: {
-  branchId:string; initial?: Partial<QuoteInput>;
+export function QuoteForm({branchId, branchName, branchSlot, initial}: {
+  branchId:string; branchName?: string; branchSlot?: ReactNode; initial?: Partial<QuoteInput>;
 }) {
+  const navigate = useNavigate();
   const types = useList<CourtType>(bookBranch(branchId) + '/court-types');
   const [selection,setSelection] = useState<QuoteInput>({
     date:localDate(),startTime:'08:00',endTime:'09:00',courtCount:'1',courtTypeId:'',...initial,
@@ -22,48 +27,168 @@ export function QuoteForm({branchId, initial}: {
   const type = selection.courtTypeId
     ? types.data?.find(row => row.courtTypeId === selection.courtTypeId)
     : types.data?.[0];
+  const dayGroupLabel = getDayGroup(selection.date) === 'weekend' ? 'Cuối tuần' : 'Ngày thường';
+  const durationMinutes = timeToMinutes(selection.endTime) - timeToMinutes(selection.startTime);
+
   function change(update: Partial<QuoteInput>) {
     setSelection(value => ({...value,...update}));
     setPath(null);
   }
-  return <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-    <form className="card-surface p-6 space-y-4 lg:col-span-7" onSubmit={submit(() => {
+
+  function applyDuration(minutes: number) {
+    const startMin = timeToMinutes(selection.startTime);
+    if (startMin + minutes > 23 * 60 + 59) return;
+    change({ endTime: addMinutesToTime(selection.startTime, minutes) });
+  }
+
+  const bookingParams = new URLSearchParams({
+    branch: branchId,
+    ...(type ? { type: type.courtTypeId } : {}),
+    date: selection.date,
+    time: selection.startTime,
+    ...(durationMinutes > 0 ? { duration: String(durationMinutes) } : {}),
+    courts: selection.courtCount,
+  });
+
+  return <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <form className="card-surface p-5 sm:p-6 space-y-5 lg:col-span-8" onSubmit={submit(() => {
       if (!type) return;
       const next = quotePath(branchId, {...selection, courtTypeId:type.courtTypeId});
       if (next === path) quote.refresh(); else setPath(next);
     })}>
-      <h2 className="font-semibold text-ink">Chọn loại sân & khung giờ</h2>
+      <div className="border-b border-line pb-4">
+        <h2 className="text-lg font-semibold text-ink">Chọn loại sân & khung giờ</h2>
+        <p className="text-xs text-ink-secondary mt-0.5">
+          Hệ thống kiểm tra sân trống theo thời gian thực và tính báo giá theo từng khung 30 phút.
+        </p>
+      </div>
       <DataPanel {...types} empty={!types.data?.length}>
-        {!type && <p role="alert">Loại sân đã chọn không khả dụng. Vui lòng chọn lại.</p>}
-        <SelectInput label="Loại sân" options={[{value:'',label:'Chọn loại sân'},
-          ...(types.data?.map(item => ({value:item.courtTypeId,label:item.name})) ?? [])]}
-          value={type?.courtTypeId ?? ''} onChange={e => change({courtTypeId:e.target.value})}/>
-        <TextInput label="Ngày chơi" required type="date" value={selection.date} onChange={e => change({date:e.target.value})}/>
-        <div className="grid grid-cols-2 gap-3">
-          <TextInput label="Bắt đầu" type="time" required value={selection.startTime} onChange={e => change({startTime:e.target.value})}/>
-          <TextInput label="Kết thúc" type="time" required value={selection.endTime} onChange={e => change({endTime:e.target.value})}/>
+        {!type && <InlineBanner tone="warning" title="Loại sân đã chọn không khả dụng" description="Vui lòng chọn lại loại sân khác." />}
+        <div className={`grid grid-cols-1 ${branchSlot ? 'sm:grid-cols-2' : ''} gap-4`}>
+          {branchSlot}
+          <div>
+            <SelectInput label="Loại sân" options={[{value:'',label:'Chọn loại sân'},
+              ...(types.data?.map(item => ({value:item.courtTypeId,label:item.name})) ?? [])]}
+              value={type?.courtTypeId ?? ''} onChange={e => change({courtTypeId:e.target.value})}/>
+            {type?.description && <p className="text-xs text-ink-secondary mt-1.5">{type.description}</p>}
+          </div>
         </div>
-        <TextInput label="Số sân" type="number" min={1} required value={selection.courtCount} onChange={e => change({courtCount:e.target.value})}/>
-        <Button variant="primary" type="submit" disabled={!type} loading={quote.loading} leftIcon={<Search size={16}/>}>Tra cứu sân trống</Button>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <TextInput label="Ngày chơi" required type="date" value={selection.date} onChange={e => change({date:e.target.value})}/>
+          <TextInput label="Số sân" type="number" min={1} required value={selection.courtCount} onChange={e => change({courtCount:e.target.value})}/>
+        </div>
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-4">
+            <TextInput label="Bắt đầu" type="time" required value={selection.startTime} onChange={e => change({startTime:e.target.value})}/>
+            <TextInput label="Kết thúc" type="time" required value={selection.endTime} onChange={e => change({endTime:e.target.value})}/>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-ink-secondary">Thời lượng nhanh:</span>
+            {durationPresets.map(mins => {
+              const active = durationMinutes === mins;
+              return <button key={mins} type="button" onClick={() => applyDuration(mins)}
+                className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer num-tabular ${
+                  active
+                    ? 'bg-brand-soft border-brand text-brand font-semibold'
+                    : 'bg-surface border-line text-ink-secondary hover:text-ink hover:bg-surface-muted'
+                }`}>{mins} phút</button>;
+            })}
+          </div>
+        </div>
+        <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-line">
+          <span className="text-xs text-ink-secondary num-tabular">
+            Nhóm giá áp dụng: <strong className="text-ink">{dayGroupLabel}</strong>
+          </span>
+          <Button variant="primary" size="lg" type="submit" disabled={!type} loading={quote.loading} leftIcon={<Search size={16}/>}>
+            Tra cứu sân trống
+          </Button>
+        </div>
       </DataPanel>
     </form>
-    <div className="card-surface p-6 space-y-4 lg:col-span-5">
-      <h2 className="font-semibold text-ink">Kết quả & báo giá</h2>
-      {!path && <p className="text-sm text-ink-secondary">Chọn thời gian để xem khả dụng và giá từ máy chủ.</p>}
-      {quote.loading && <p role="status">Đang kiểm tra sân và biểu giá…</p>}
-      <Notice error={quote.error} retry={quote.refresh}/>
-      {quote.data && <>
-        <InlineBanner tone={quote.data.available ? 'success' : 'warning'}
-          title={quote.data.available ? 'Có sân theo yêu cầu' : 'Không đủ sân trống'}
-          description={`Số sân trống: ${quote.data.availableCourtCount}`} />
-        {quote.data.quote && <div className="text-brand font-bold text-xl">{vnd(quote.data.quote.total)}</div>}
-        <p className="text-xs text-ink-secondary">Kiểm tra lúc {dateTime.format(new Date(quote.data.checkedAt))} · Chưa giữ sân</p>
-        {quote.data.available &&
-          <Link className="inline-flex items-center gap-2 font-semibold text-brand" to="/bookings/new">
-            Mở wizard Booking mẫu <ArrowRight size={16}/>
-          </Link>}
-      </>}
-    </div>
+
+    <aside className="lg:col-span-4 lg:sticky lg:top-[88px]">
+      <div className="card-surface p-6 space-y-5">
+        <div className="flex items-start justify-between gap-2 border-b border-line pb-4">
+          <div>
+            <h2 className="text-lg font-semibold text-ink">Phiếu báo giá tạm tính</h2>
+            {branchName && <p className="text-xs text-ink-secondary mt-0.5">{branchName}</p>}
+          </div>
+          <span className="px-2.5 py-1 rounded-full bg-surface-muted text-xs font-semibold text-ink num-tabular shrink-0">
+            {selection.courtCount || 1} sân{durationMinutes > 0 ? ` · ${durationMinutes}p` : ''}
+          </span>
+        </div>
+
+        <div className="space-y-2 text-sm border-b border-line pb-4">
+          <div className="flex justify-between gap-2">
+            <span className="text-ink-secondary">Loại sân</span>
+            <span className="font-semibold text-ink text-right">{type?.name ?? '—'}</span>
+          </div>
+          <div className="flex justify-between gap-2 num-tabular">
+            <span className="text-ink-secondary">Ngày chơi</span>
+            <span className="font-semibold text-ink text-right">
+              {getVietnameseWeekday(selection.date)}, {formatDateVN(selection.date)}
+            </span>
+          </div>
+          <div className="flex justify-between gap-2 num-tabular">
+            <span className="text-ink-secondary">Khung giờ</span>
+            <span className="font-semibold text-ink">{selection.startTime} – {selection.endTime}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-ink-secondary">Nhóm giá</span>
+            <span className="font-semibold text-ink">{dayGroupLabel}</span>
+          </div>
+        </div>
+
+        {!path && !quote.loading && (
+          <div className="rounded-control border border-line bg-canvas p-4 flex items-start gap-3 text-xs text-ink-secondary">
+            <CalendarClock className="w-4 h-4 text-brand shrink-0 mt-0.5" aria-hidden="true" />
+            <span>Chọn loại sân, ngày chơi và khung giờ bên trái rồi nhấn <strong className="text-ink">Tra cứu sân trống</strong> để xem kết quả và báo giá từ máy chủ.</span>
+          </div>
+        )}
+
+        {quote.loading && <p role="status" className="text-sm text-ink-secondary">Đang kiểm tra sân và biểu giá…</p>}
+        <Notice error={quote.error} retry={quote.refresh}/>
+
+        {quote.data && (
+          <div className="space-y-4">
+            <InlineBanner
+              tone={quote.data.available ? 'success' : 'warning'}
+              title={quote.data.available ? 'Có sân theo yêu cầu' : 'Không đủ sân trống'}
+              description={`Số sân trống khả dụng: ${quote.data.availableCourtCount}`}
+            />
+
+            {quote.data.quote && (
+              <div className="pt-3 border-t border-line space-y-2">
+                <div className="flex justify-between text-xs text-ink-secondary num-tabular">
+                  <span>Phí thuê sân</span>
+                  <span className="font-medium text-ink">{vnd(quote.data.quote.courtFee)}</span>
+                </div>
+                <div className="flex items-baseline justify-between">
+                  <span className="text-sm font-medium text-ink-secondary">Tổng phí sân tạm tính</span>
+                  <span className="text-2xl font-bold text-brand num-tabular">{vnd(quote.data.quote.total)}</span>
+                </div>
+              </div>
+            )}
+
+            <p className="text-[11px] text-ink-secondary num-tabular">
+              Kiểm tra lúc {dateTime.format(new Date(quote.data.checkedAt))} · Chưa giữ sân
+            </p>
+
+            {quote.data.available && (
+              <Button
+                variant="primary"
+                size="lg"
+                fullWidth
+                rightIcon={<ArrowRight size={16} />}
+                onClick={() => navigate(`/bookings/new?${bookingParams.toString()}`)}
+              >
+                Đặt sân khung giờ này
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </aside>
   </div>;
 }
 
@@ -77,19 +202,56 @@ function AvailabilityView() {
     const value = params.get(key);
     if (value) initial[key] = value;
   }
+  const today = localDate();
+
   return <div className="space-y-6">
-    <Heading title="Tra cứu Sân trống & Báo giá" />
+    <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+      <div>
+        <h1 className="text-[28px] font-semibold text-ink">Tra cứu sân trống & Báo giá</h1>
+        <p className="text-sm text-ink-secondary mt-1">
+          Chọn chi nhánh, loại sân và khung giờ — hệ thống kiểm tra sân trống theo thời gian thực và báo giá tự động.
+        </p>
+      </div>
+      <div className="text-xs text-ink-secondary bg-surface px-3.5 py-2 rounded-control border border-line num-tabular shrink-0">
+        Hôm nay: {getVietnameseWeekday(today)}, {formatDateVN(today)} · Nhóm giá:{' '}
+        <strong className="text-ink">{getDayGroup(today) === 'weekend' ? 'Cuối tuần' : 'Ngày thường'}</strong>
+      </div>
+    </div>
+
     <DataPanel {...branches} empty={!branches.data?.length}>
-      {!branch && <p role="alert">Chi nhánh đã chọn không khả dụng. Vui lòng chọn lại.</p>}
-      <BranchSelect branches={branches.data ?? []} value={branch?.branchId ?? ''} onChange={setChosen} />
-      {branch && <QuoteForm key={branch.branchId} branchId={branch.branchId} initial={initial}/>}
+      {!branch && <InlineBanner tone="warning" title="Chi nhánh đã chọn không khả dụng" description="Vui lòng chọn lại chi nhánh khác." />}
+      {branch && (
+        <QuoteForm
+          key={branch.branchId}
+          branchId={branch.branchId}
+          branchName={branch.name}
+          branchSlot={
+            <SelectInput
+              label="Chi nhánh"
+              value={branch.branchId}
+              onChange={event => setChosen(event.target.value)}
+              options={(branches.data ?? []).map(b => ({ value: b.branchId, label: b.name }))}
+            />
+          }
+          initial={initial}
+        />
+      )}
     </DataPanel>
   </div>;
 }
-export const AvailabilityPage = () => <Access roles={['admin','staff','customer']}>{() =>
-  <AvailabilityView/>}</Access>;
 
-function OperatorBranch({account, children}: {account:Account;children:(id:string)=>React.ReactNode}) {
+export const AvailabilityPage = () => {
+  const session = useOptionalFoundationSession();
+  const role = session?.account?.role;
+  const isOpsShell = role === 'admin' || role === 'staff';
+  return (
+    <div className={isOpsShell ? 'space-y-6' : 'max-w-[1360px] mx-auto px-4 sm:px-6 py-8 space-y-6'}>
+      <AvailabilityView />
+    </div>
+  );
+};
+
+export function OperatorBranch({account, children}: {account:Account;children:(id:string)=>React.ReactNode}) {
   const branches = useList<Branch>(account.role === 'admin' ? '/admin/branches' : null);
   const [chosen,setChosen] = useState('');
   const id = account.role === 'staff' ? account.staffBranchId :

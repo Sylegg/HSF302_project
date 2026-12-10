@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useAccountSession } from './foundationSessionContext';
 import { repairTwoTeamBracket } from '../utils/tournamentBracket';
 import {
   Booking,
@@ -53,6 +54,7 @@ export interface ToastMessage {
 interface AppContextValue {
   role: UserRole;
   setRole: (r: UserRole) => void;
+  logout: () => void;
   currentUser: UserAccount | null;
   staffAssignedBranchId: string;
   adminBranchFilter: string; // 'all' or branchId
@@ -105,7 +107,8 @@ interface AppContextValue {
   redeemVoucherOffer: (offerId: string) => boolean;
 }
 
-const tournamentCatalogKey = 'pickleball:demo-tournament-catalog:v1';
+const roleStorageKey = 'pickleball:signed-in-role:v1';
+const tournamentCatalogKey ='pickleball:demo-tournament-catalog:v1';
 type TournamentCatalogEntry = Omit<Tournament, 'teams' | 'matches'> & Partial<Pick<Tournament, 'teams' | 'matches'>>;
 
 // Share demo tournament data between tabs.
@@ -133,14 +136,31 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [role, setRoleState] = useState<UserRole>(() => {
-    if (typeof window !== 'undefined') {
-      const qRole = new URLSearchParams(window.location.search).get('role');
-      if (qRole === 'Guest' || qRole === 'Customer' || qRole === 'Staff' || qRole === 'Admin') {
-        return qRole;
-      }
+    try {
+      const stored = window.localStorage.getItem(roleStorageKey);
+      if (stored === 'Customer' || stored === 'Staff' || stored === 'Admin') return stored;
+    } catch {
+      // Storage unavailable: start as guest.
     }
-    return 'Customer';
+    return 'Guest';
   });
+
+  // A live backend session is authoritative for the role.
+  const backendRole = useAccountSession()?.account?.role;
+  useEffect(() => {
+    if (!backendRole) return;
+    const next: UserRole = backendRole === 'admin' ? 'Admin' : backendRole === 'staff' ? 'Staff' : 'Customer';
+    setRoleState(next);
+  }, [backendRole]);
+
+  useEffect(() => {
+    try {
+      if (role === 'Guest') window.localStorage.removeItem(roleStorageKey);
+      else window.localStorage.setItem(roleStorageKey, role);
+    } catch {
+      // Keep the current tab usable when storage is unavailable.
+    }
+  }, [role]);
   const [adminBranchFilter, setAdminBranchFilter] = useState<string>('b-q1');
   const [simState, setSimState] = useState<SimPageState>('normal');
 
@@ -208,20 +228,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [removeToast]
   );
 
-  const setRole = useCallback(
-    (nextRole: UserRole) => {
-      setRoleState(nextRole);
-      setSimState('normal');
-      const labels: Record<UserRole, string> = {
-        Guest: 'Khách vãng lai (Guest)',
-        Customer: 'Khách hàng — Nguyễn Minh Quân',
-        Staff: 'Nhân viên — Phan Thanh Tùng (Chi nhánh Quận 1)',
-        Admin: 'Quản trị hệ thống — Trương Hải Đăng',
-      };
-      addToast(`Đã chuyển sang vai trò ${nextRole}`, 'info', labels[nextRole]);
-    },
-    [addToast]
-  );
+  const setRole = useCallback((nextRole: UserRole) => {
+    setRoleState(nextRole);
+    setSimState('normal');
+  }, []);
+
+  const logout = useCallback(() => {
+    setRoleState('Guest');
+    setSimState('normal');
+  }, []);
 
   const currentUser = useMemo(() => {
     if (role === 'Guest') return null;
@@ -358,6 +373,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const value: AppContextValue = {
     role,
     setRole,
+    logout,
     currentUser,
     staffAssignedBranchId,
     adminBranchFilter,

@@ -17,6 +17,10 @@ public class Account {
     @Column(name = "phone_normalized", length = 32)
     private String phone;
 
+    @Nationalized
+    @Column(name = "email_normalized", length = 254)
+    private String email;
+
     @Column(name = "password_hash", nullable = false, length = 255)
     private String passwordHash;
 
