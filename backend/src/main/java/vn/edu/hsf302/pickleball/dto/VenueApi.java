@@ -54,5 +54,6 @@ public final class VenueApi {
     public record AvailabilityView(String branchId, String courtTypeId, boolean available, int availableCourtCount,
                             QuoteView quote, Boolean coachAvailable, Instant checkedAt) {}
     public record ServiceView(String serviceId, String name, String kind, String unitLabel) {}
-    public record OfferingView(String offeringId, String branchId, String serviceId, String unitPrice, String availabilityStatus) {}
+    public record OfferingView(String offeringId, String branchId, String serviceId, String unitPrice,
+                               String availabilityStatus, String serviceName, String serviceKind, String unitLabel) {}
 }

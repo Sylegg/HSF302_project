@@ -134,25 +134,17 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const accountSession = useAccountSession();
-  const [role, setRoleState] = useState<UserRole>(() => {
-    if (typeof window !== 'undefined') {
-      const qRole = new URLSearchParams(window.location.search).get('role');
-      if (qRole === 'Guest' || qRole === 'Customer' || qRole === 'Staff' || qRole === 'Admin') {
-        return qRole;
-      }
-    }
-    return 'Guest';
-  });
+  const [role, setRoleState] = useState<UserRole>('Guest');
 
   useEffect(() => {
     if (!accountSession || accountSession.loading) return;
     const acct = accountSession.account;
     if (acct) {
       setRoleState(acct.role === 'admin' ? 'Admin' : acct.role === 'staff' ? 'Staff' : 'Customer');
-    } else if (!new URLSearchParams(window.location.search).get('role')) {
+    } else {
       setRoleState('Guest');
     }
-  }, [accountSession]);
+  }, [accountSession?.account, accountSession?.loading]);
   const [adminBranchFilter, setAdminBranchFilter] = useState<string>('b-q1');
   const [simState, setSimState] = useState<SimPageState>('normal');
 

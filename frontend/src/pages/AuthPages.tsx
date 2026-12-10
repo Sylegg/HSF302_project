@@ -284,6 +284,7 @@ export const RegisterPage: React.FC = () => {
     setSubmitError(null);
     try {
       const challenge = await api<OtpChallengeView>('/auth/register', 'POST', {
+        name: name.trim(),
         phone: normalizedPhone,
         email: normalizedEmail,
         password,

@@ -13,6 +13,7 @@ public final class AccountApi {
     private AccountApi() {}
 
     public record RegisterRequest(
+            @NotBlank @Size(max = 160) String name,
             @NotBlank @Size(max = 32) String phone,
             @NotBlank @Email @Size(max = 254) String email,
             @NotBlank @Size(min = 8, max = 128) String password
@@ -39,6 +40,7 @@ public final class AccountApi {
     ) {}
 
     public record CreateStaffRequest(
+            @NotBlank @Size(max = 160) String name,
             @NotBlank @Size(max = 32) String phone,
             @Email @Size(max = 254) String email,
             @NotBlank @Size(min = 8, max = 128) String password,
@@ -48,6 +50,7 @@ public final class AccountApi {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record AccountView(
             Long id,
+            String name,
             String role,
             Long staffBranchId,
             String phone,

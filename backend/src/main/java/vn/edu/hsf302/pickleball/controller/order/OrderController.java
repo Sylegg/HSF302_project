@@ -12,20 +12,55 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.hsf302.pickleball.config.AccountPrincipal;
+import vn.edu.hsf302.pickleball.dto.PageQuery;
+import vn.edu.hsf302.pickleball.dto.PageView;
+import vn.edu.hsf302.pickleball.dto.VenueApi.OfferingView;
+import vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateCustomerAdditionalOrderRequest;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateAdditionalOrderRequest;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateStandaloneOrderRequest;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.OrderView;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.RecordRentalReturnRequest;
 import vn.edu.hsf302.pickleball.service.order.OrderService;
+import vn.edu.hsf302.pickleball.service.VenueCatalogService;
 
 @RestController
 @RequestMapping("/api/v1")
 public class OrderController {
 
     private final OrderService orderService;
+    private final VenueCatalogService catalog;
 
-    public OrderController(OrderService orderService) {
+    public OrderController(OrderService orderService, VenueCatalogService catalog) {
         this.orderService = orderService;
+        this.catalog = catalog;
+    }
+
+    @GetMapping("/orders/me/{orderId}")
+    public ResponseEntity<OrderView> getMyOrder(
+            @PathVariable Long orderId,
+            @AuthenticationPrincipal AccountPrincipal principal
+    ) {
+        return ResponseEntity.ok(orderService.getMyOrder(principal.accountId(), orderId));
+    }
+
+    @GetMapping("/orders/me/{orderId}/service-offerings")
+    public ResponseEntity<PageView<OfferingView>> listMyOrderServiceOfferings(
+            @PathVariable Long orderId,
+            @AuthenticationPrincipal AccountPrincipal principal
+    ) {
+        OrderView order = orderService.getMyOrder(principal.accountId(), orderId);
+        return ResponseEntity.ok(catalog.offerings(order.branchId(), new PageQuery(0, 100)));
+    }
+
+    @PostMapping("/orders/me/{orderId}/additional")
+    public ResponseEntity<OrderView> requestAdditionalService(
+            @PathVariable Long orderId,
+            @AuthenticationPrincipal AccountPrincipal principal,
+            @Valid @RequestBody CreateCustomerAdditionalOrderRequest request
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(orderService.createCustomerAdditionalOrder(
+                principal.accountId(), orderId, request
+        ));
     }
 
     @GetMapping("/orders/me")

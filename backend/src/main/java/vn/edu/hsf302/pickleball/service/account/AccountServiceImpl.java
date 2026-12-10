@@ -10,8 +10,15 @@ import java.util.List;
 import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
+import org.springframework.mail.MailException;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,6 +54,8 @@ public class AccountServiceImpl implements AccountService {
     private final BranchRepository branchRepository;
     private final PasswordEncoder passwordEncoder;
     private final Environment environment;
+    private final JavaMailSender mailSender;
+    private final String mailFrom;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public AccountServiceImpl(
@@ -56,16 +65,52 @@ public class AccountServiceImpl implements AccountService {
             PasswordEncoder passwordEncoder,
             Environment environment
     ) {
+        this(accountRepository, verificationRepository, branchRepository, passwordEncoder, environment, (JavaMailSender) null, "");
+    }
+
+    @Autowired
+    public AccountServiceImpl(
+            AccountRepository accountRepository,
+            AccountVerificationRepository verificationRepository,
+            BranchRepository branchRepository,
+            PasswordEncoder passwordEncoder,
+            Environment environment,
+            ObjectProvider<JavaMailSender> mailSenderProvider,
+            @Value("${spring.mail.username:}") String mailFrom
+    ) {
+        this(
+                accountRepository,
+                verificationRepository,
+                branchRepository,
+                passwordEncoder,
+                environment,
+                mailSenderProvider == null ? null : mailSenderProvider.getIfAvailable(),
+                mailFrom
+        );
+    }
+
+    private AccountServiceImpl(
+            AccountRepository accountRepository,
+            AccountVerificationRepository verificationRepository,
+            BranchRepository branchRepository,
+            PasswordEncoder passwordEncoder,
+            Environment environment,
+            JavaMailSender mailSender,
+            String mailFrom
+    ) {
         this.accountRepository = accountRepository;
         this.verificationRepository = verificationRepository;
         this.branchRepository = branchRepository;
         this.passwordEncoder = passwordEncoder;
         this.environment = environment;
+        this.mailSender = mailSender;
+        this.mailFrom = mailFrom == null ? "" : mailFrom.trim();
     }
 
     @Override
     @Transactional
     public OtpChallengeView registerCustomer(RegisterRequest request) {
+        String name = request.name().trim();
         String phone = normalizePhone(request.phone());
         String email = normalizeEmail(request.email());
 
@@ -77,7 +122,7 @@ public class AccountServiceImpl implements AccountService {
         }
 
         String passwordHash = passwordEncoder.encode(request.password());
-        Account account = accountRepository.save(Account.pendingCustomer(phone, email, passwordHash));
+        Account account = accountRepository.save(Account.pendingCustomer(name, phone, email, passwordHash));
 
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime expiresAt = now.plus(OTP_TTL);
@@ -93,12 +138,13 @@ public class AccountServiceImpl implements AccountService {
         );
         verificationRepository.save(verification);
 
+        sendOtpEmail(email, PURPOSE_REGISTRATION, otp);
         log.info("Issued registration OTP for email={}", email);
         return toChallengeView(email, PURPOSE_REGISTRATION, expiresAt, otp);
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = ContractException.class)
     public AccountView verifyRegistration(VerifyRegistrationRequest request) {
         String email = normalizeEmail(request.email());
         LocalDateTime now = LocalDateTime.now();
@@ -151,6 +197,7 @@ public class AccountServiceImpl implements AccountService {
         verification.refreshOtp(hashOtp(otp), now, expiresAt);
         verificationRepository.save(verification);
 
+        sendOtpEmail(email, purpose, otp);
         log.info("Resent {} OTP for email={}", purpose, email);
         return toChallengeView(email, purpose, expiresAt, otp);
     }
@@ -180,12 +227,13 @@ public class AccountServiceImpl implements AccountService {
         );
         verificationRepository.save(verification);
 
+        sendOtpEmail(email, PURPOSE_PASSWORD_RESET, otp);
         log.info("Issued password reset OTP for email={}", email);
         return toChallengeView(email, PURPOSE_PASSWORD_RESET, expiresAt, otp);
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = ContractException.class)
     public void resetPassword(ResetPasswordRequest request) {
         String email = normalizeEmail(request.email());
         LocalDateTime now = LocalDateTime.now();
@@ -210,7 +258,7 @@ public class AccountServiceImpl implements AccountService {
     @Override
     @Transactional(readOnly = true)
     public List<AccountView> listManagedAccounts() {
-        return accountRepository.findByRoleNotOrderByIdDesc("admin").stream()
+        return accountRepository.findAll(Sort.by(Sort.Direction.DESC, "id")).stream()
                 .map(this::toView)
                 .toList();
     }
@@ -218,6 +266,7 @@ public class AccountServiceImpl implements AccountService {
     @Override
     @Transactional
     public AccountView createStaff(CreateStaffRequest request) {
+        String name = request.name().trim();
         String phone = normalizePhone(request.phone());
         String email = request.email() == null || request.email().isBlank()
                 ? null
@@ -234,6 +283,7 @@ public class AccountServiceImpl implements AccountService {
         }
 
         Account staff = Account.staff(
+                name,
                 phone,
                 email,
                 passwordEncoder.encode(request.password()),
@@ -251,6 +301,9 @@ public class AccountServiceImpl implements AccountService {
         if ("admin".equals(account.getRole())) {
             throw ContractException.stateConflict("Admin accounts cannot be locked.");
         }
+        if ("pending_verification".equals(account.getStatus())) {
+            throw ContractException.stateConflict("Unverified accounts cannot be locked.");
+        }
         account.lock();
         return toView(accountRepository.save(account));
     }
@@ -264,8 +317,39 @@ public class AccountServiceImpl implements AccountService {
         if ("admin".equals(account.getRole())) {
             throw ContractException.stateConflict("Admin accounts cannot be modified here.");
         }
+        if ("customer".equals(account.getRole()) && account.getEmailVerifiedAt() == null) {
+            throw ContractException.stateConflict("Customer must verify email before unlocking.");
+        }
         account.unlock();
         return toView(accountRepository.save(account));
+    }
+
+    private void sendOtpEmail(String recipientEmail, String purpose, String otp) {
+        if (mailSender == null || mailFrom.isEmpty()) {
+            log.info("SMTP not configured (MAIL_USERNAME empty); skipping email delivery for {}", recipientEmail);
+            return;
+        }
+        String subject = PURPOSE_REGISTRATION.equals(purpose)
+                ? "[CourtLine] Mã xác minh đăng ký tài khoản"
+                : "[CourtLine] Mã OTP đặt lại mật khẩu";
+        String body = "Xin chào,\n\n"
+                + "Mã OTP xác thực của bạn là: " + otp + "\n"
+                + "Mã có hiệu lực trong 10 phút. Vui lòng không chia sẻ mã này cho bất kỳ ai.\n\n"
+                + "CourtLine Pickleball";
+        try {
+            SimpleMailMessage message = new SimpleMailMessage();
+            message.setFrom(mailFrom);
+            message.setTo(recipientEmail);
+            message.setSubject(subject);
+            message.setText(body);
+            mailSender.send(message);
+            log.info("Sent {} OTP email via Google SMTP to {}", purpose, recipientEmail);
+        } catch (MailException ex) {
+            log.error("Failed to send {} OTP email to {}: {}", purpose, recipientEmail, ex.getMessage());
+            if (!environment.acceptsProfiles(Profiles.of("dev", "test"))) {
+                throw ContractException.validation("Không thể gửi email OTP lúc này. Vui lòng thử lại sau.");
+            }
+        }
     }
 
     private void validateAndConsumeOtp(AccountVerification verification, String rawOtp, LocalDateTime now) {
@@ -309,6 +393,7 @@ public class AccountServiceImpl implements AccountService {
     private AccountView toView(Account account) {
         return new AccountView(
                 account.getId(),
+                account.getDisplayName(),
                 account.getRole(),
                 account.getStaffBranchId(),
                 account.getPhone(),
