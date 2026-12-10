@@ -1,0 +1,63 @@
+@startuml
+' SD-02 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 48
+skinparam responseMessageBelowArrow true
+hide footbox
+title SD-02 · Đặt sân theo loại và phân sân
+
+actor "Customer / Staff / Admin" as U
+boundary "Browser / View" as V
+control Controller as C
+control "Spring Security\nkiểm tra vai trò" as A
+control Service as S
+participant Repository as R
+database "SQL Server" as D
+
+U -> V: Chọn chi nhánh, loại, số sân, ngày giờ và cách thu
+V -> C: Gửi nhu cầu đặt
+C -> A: Kiểm phiên và quyền truy cập
+A --> C: Kết quả xác thực
+alt Chưa xác thực hoặc sai quyền
+  C --> V: Từ chối
+else Vai trò hợp lệ
+  C -> S: Yêu cầu đặt và ngữ cảnh người thao tác
+  S -> S: Kiểm chi nhánh, cửa sổ đặt, giờ, block 30 phút, tối thiểu 60 phút
+  alt Dữ liệu hoặc quyền nghiệp vụ sai
+    S --> C: Từ chối và nêu lý do
+  else Yêu cầu hợp lệ
+    group GD-03 · Một thao tác được bảo vệ
+      S -> R: Kiểm yêu cầu lặp, cấu hình giá hiệu lực và lịch
+      R -> D: Đọc trạng thái hiện hành, gồm online hold còn hiệu lực
+      D --> R: Giá từng block và sân đủ điều kiện
+      R --> S: Dữ liệu đã kiểm lại
+      alt Cùng yêu cầu đã ghi
+        S -> R: Kết thúc chỉ đọc, trả kết quả cũ
+      else Đủ giá và đủ mọi sân cùng loại, chi nhánh, khoảng
+        S -> S: Cộng các block, chọn sân theo thứ tự định danh ổn định
+        S -> R: Ghi toàn bộ phân bổ, Booking và Order chính
+        R -> D: Ghi cùng giao dịch
+        alt Ghi thành công
+          D --> R: Commit toàn bộ
+          R --> S: Booking xác nhận tại sân hoặc giữ online
+        else Có xung đột mới hoặc lỗi ghi
+          D --> R: Rollback toàn bộ
+          R --> S: Không giữ lẻ sân, không tạo Order dở
+        end
+      else Thiếu sân hoặc thiếu/trùng giá
+        S -> R: Kết thúc không ghi
+      end
+    end
+    S --> C: Trạng thái Booking, giá và cách thu
+  end
+  C --> V: Hiện kết quả, chỉ hiện mã sân sau xác nhận
+end
+note over S,D
+  Tại sân có thể xác nhận trước thu.
+  Online bàn giao sang SD-04 sau GD-03, không khởi tạo
+  hoặc chờ nhà cung cấp khi giao dịch đang mở.
+  FIND-REQ-017: kiểm nhất quán phạm vi hold giữa các module.
+end note
+@enduml

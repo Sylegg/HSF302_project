@@ -1,0 +1,67 @@
+@startuml
+' AD-10 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 14
+skinparam activity {
+  BackgroundColor #F4F8FC
+  BorderColor #25445E
+  DiamondBackgroundColor #FFF8E6
+  DiamondBorderColor #665219
+}
+title AD-10 · Hoàn tiền và đối soát tiền đến muộn
+|Hệ thống|
+start
+:Tiếp nhận ngoại lệ thanh toán hoặc căn cứ xét hoàn;
+if (Kết quả online muộn hoặc chưa rõ?) then ([đối soát])
+  :Giữ lịch sử lần thử và trạng thái hết giữ nếu đã hết;
+  |Admin|
+  :Đối chiếu tham chiếu, thời điểm, bằng chứng\nvà tình trạng ghi nhận với nhà cung cấp;
+  |Nhà cung cấp thanh toán|
+  :Cung cấp bằng chứng hoặc trạng thái đối soát;
+  |Hệ thống|
+  :Ghi kết quả đối chiếu có căn cứ,\nkhông ghi thu thành công trùng;
+  :Booking hết giữ giữ nguyên,\nkhông tự áp lại voucher đã giải phóng;
+  :Chuyển trường hợp chưa có cách kết thúc\nđến Admin theo OQ-012 và FIND-REQ-015;
+  stop
+else ([xét hoàn])
+  |Admin|
+  :Chọn giao dịch thu gốc và kiểm lý do;
+  if (Cơ sở không cung cấp sân hoặc HLV đã cam kết?) then ([có])
+    :Xác định số tiền phần dịch vụ bị ảnh hưởng;
+  else ([không])
+    if (Khách hủy trước ít nhất 24 giờ?) then ([có])
+      :Xét hoàn đủ khoản đủ điều kiện;
+    else ([không])
+      :Không hoàn khi khách hủy dưới 24 giờ hoặc no-show,\nbáo thiếu căn cứ với lý do khác chưa duyệt;
+      stop
+    endif
+  endif
+  :Kiểm số đã hoàn và giới hạn phần đã thu đủ điều kiện;
+  if (Admin duyệt và số tiền hợp lệ?) then ([có])
+    :Ghi yêu cầu hoàn riêng liên kết lần thu gốc;
+  else ([không])
+    :Từ chối và giữ nguyên giao dịch thu gốc;
+    stop
+  endif
+  :Đối chiếu bằng chứng hoàn thành công;
+  |Hệ thống|
+  if (Đã xác minh hoàn thành công?) then ([có])
+    :Ghi hoàn riêng một lần, cập nhật thực thu,\nkhông ghi đè lần thu gốc;
+    :Tính lại điểm từ số thực trả đủ điều kiện còn lại,\nkhông tự ghi điểm âm khi số dư thiếu;
+    if (Hoàn đủ đủ điều kiện và voucher còn hạn?) then ([có])
+      :Khôi phục voucher đủ điều kiện,\nkhông tự trả điểm đã đổi;
+    else ([không])
+      :Giữ lịch sử và đánh dấu chi tiết còn mở nếu áp dụng;
+    endif
+  else ([không])
+    :Giữ chờ đối soát hoặc ghi lỗi có bằng chứng,\nkhông ghi trạng thái hoàn thành công;
+  endif
+endif
+note right
+  OQ-010/011: điểm đã tiêu, phân bổ giảm giá
+  và voucher khi hoàn một phần.
+  FIND-REQ-014: kết thúc Order phụ thuộc nghiệp vụ.
+end note
+stop
+@enduml

@@ -1,0 +1,47 @@
+@startuml
+' SD-08 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 48
+skinparam responseMessageBelowArrow true
+hide footbox
+title SD-08 · Đặt sân kèm HLV
+
+actor "Customer / Staff / Admin" as U
+boundary "Browser / View" as V
+control Controller as C
+control Service as S
+participant Repository as R
+database "SQL Server" as D
+
+U -> V: Chọn HLV, giờ thuê và Booking hoặc nhu cầu đặt cùng sân
+V -> C: Gửi yêu cầu
+C -> S: Kiểm xác thực, quyền Booking và chi nhánh
+S -> S: Kiểm HLV cùng chi nhánh, khoảng trong buổi, tối thiểu 60 phút
+alt Yêu cầu trái phạm vi hoặc không gắn Booking/nhu cầu đặt sân
+  S --> C: Từ chối
+else Yêu cầu hợp lệ
+  group GD-13 · Giữ tài nguyên theo yêu cầu
+    S -> R: Kiểm lại Booking, giá theo block và lịch sân/HLV
+    R -> D: Đọc hiện trạng, gồm hold hiệu lực và lịch HLV độc lập
+    alt Đặt chung và giữ đủ cả sân lẫn HLV
+      R -> D: Ghi cả hai phân bổ, Booking và phí HLV trên Order
+      D --> R: Commit cùng nhau hoặc rollback toàn bộ khi lỗi
+    else Gắn Booking hiện có và HLV còn khả dụng
+      R -> D: Ghi lượt HLV và khoản vào Order phù hợp
+      D --> R: Commit hoặc rollback, giữ Booking cũ khi thất bại
+    else Thiếu tài nguyên hoặc có xung đột
+      D --> R: Không giữ lẻ sân/HLV, không ghi xác nhận một phần
+      R --> S: Báo lựa chọn khác, không tự bỏ HLV
+    end
+  end
+  S --> C: Trạng thái giữ/xác nhận theo phương thức
+end
+C --> V: Hiện kết quả
+note over S,D
+  Khi online, kết thúc GD-13 trước khi chuyển SD-04.
+  Gắn Booking đã thu giữ nguyên số tiền cũ, xem SD-07.
+  OQ-009: ngoại lệ dời riêng lượt HLV vẫn mở.
+end note
+@enduml

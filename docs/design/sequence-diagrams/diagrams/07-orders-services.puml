@@ -1,0 +1,62 @@
+@startuml
+' SD-07 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 48
+skinparam responseMessageBelowArrow true
+hide footbox
+title SD-07 · Order chính, Order bổ sung và dịch vụ độc lập
+
+actor Customer as U
+actor "Staff / Admin" as A
+boundary "Browser / View" as V
+control Controller as C
+control Service as S
+participant Repository as R
+database "SQL Server" as D
+
+U -> V: Yêu cầu dịch vụ trước buổi hoặc tại sân
+V -> C: Chuyển yêu cầu và phạm vi liên quan
+C -> S: Kiểm phiên và quyền với yêu cầu
+A -> V: Xác nhận khả dụng thực tế tại sân
+V -> C: Gửi kết quả xác nhận dịch vụ
+C -> S: Kiểm quyền thao tác, phân công chi nhánh và trạng thái
+alt Không có quyền, chưa xác nhận khả dụng hoặc không có giá
+  S --> C: Không ghi khoản vào số phải thu
+else Dịch vụ và quyền hợp lệ
+  group GD-12 · Ghi Order và khoản mua
+    S -> R: Kiểm lại Order, giá, trạng thái thu và Booking nếu có
+    R -> D: Đọc trạng thái hiện hành
+    alt Bán dịch vụ độc lập tại sân
+      R -> D: Tạo Order độc lập, không bắt buộc Booking
+    else Order chính đã thu
+      R -> D: Giữ nguyên Order đã thu, tạo Order dịch vụ mới
+    else Order chính chưa thu và được sửa
+      R -> D: Ghi khoản dịch vụ đủ điều kiện vào Order
+    else Không còn điều kiện
+      R --> S: Từ chối sửa, không đổi Order
+    end
+    opt Có thay đổi hợp lệ cần ghi
+      R -> D: Ghi số lượng, đơn giá và thành tiền lịch sử
+      D --> R: Commit hoặc rollback nếu lỗi/cạnh tranh
+    end
+  end
+  S --> C: Kết quả Order hoặc lý do từ chối
+end
+C --> V: Hiện phí sân và khoản dịch vụ theo từng Order
+opt Có ghi giao, nhận trả hoặc hoàn tất phục vụ
+  A -> V: Ghi nhận phục vụ
+  V -> C: Gửi kết quả
+  C -> S: Kiểm quyền và trạng thái
+  S -> R: Ghi kết quả phục vụ, bảo toàn lịch sử
+  R -> D: Commit kết quả phục vụ hoặc báo lỗi
+  ref over S,D : SD-09 · Xét điểm khi đã thu và đã hoàn tất phục vụ
+end
+note over S,D
+  Ví dụ: Order sân đã thu 300.000 VND giữ nguyên.
+  Vợt 60.000 và nước 30.000 lập Order dịch vụ 90.000 VND.
+  OQ-008: khoản chưa xác nhận trước online. Thu qua SD-04 hoặc SD-05.
+  Không có nghiệp vụ kho hoặc quản lý mất/hỏng ở bản đầu.
+end note
+@enduml

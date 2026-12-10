@@ -1,0 +1,44 @@
+@startuml
+' DRAFT — FOR TEAM REVIEW
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 14
+skinparam nodesep 30
+skinparam ranksep 55
+skinparam usecase {
+  BackgroundColor #F4F8FC
+  BorderColor #25445E
+  FontColor #182B3A
+}
+skinparam rectangle {
+  BorderColor #526F86
+}
+title Thanh toán, hoàn tiền và ưu đãi
+actor "Customer" as C
+actor "Staff" as S
+actor "Admin" as A
+rectangle "Pickleball Court Management System" {
+  usecase "UC-025\nThanh toán online" as U025
+  usecase "UC-026\nGhi thanh toán tại sân" as U026
+  usecase "UC-027\nĐối soát kết quả thanh toán" as U027
+  usecase "UC-028\nXét và ghi nhận hoàn tiền" as U028
+  usecase "UC-029\nQuản lý ưu đãi đổi voucher" as U029
+  usecase "UC-030\nĐổi điểm lấy voucher" as U030
+  usecase "UC-031\nÁp voucher cho Order" as U031
+}
+actor "Nhà cung cấp thanh toán" as P <<hỗ trợ>>
+C -right- U025
+U025 -right- P
+U026 -right- S
+U026 -right- A
+U027 -right- A
+U027 -right- P
+U028 -right- A
+U029 -right- A
+C -right- U030
+C -right- U031
+U031 -right- S
+U031 -right- A
+@enduml

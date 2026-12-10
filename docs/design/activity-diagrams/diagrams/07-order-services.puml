@@ -1,0 +1,62 @@
+@startuml
+' AD-07 · DRAFT — FOR TEAM REVIEW
+skinparam shadowing false
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 14
+skinparam activity {
+  BackgroundColor #F4F8FC
+  BorderColor #25445E
+  DiamondBackgroundColor #FFF8E6
+  DiamondBorderColor #665219
+}
+title AD-07 · Order và dịch vụ bổ sung
+|Customer hoặc Staff/Admin|
+start
+:Gửi khoản dịch vụ trước buổi hoặc tại sân;
+|Hệ thống|
+:Kiểm quyền, chi nhánh và danh mục dịch vụ;
+|Staff|
+:Kiểm tra khả dụng thực tế trước khi tính thu;
+if (Dịch vụ khả dụng và giá hợp lệ?) then ([có])
+  :Xác nhận dịch vụ, số lượng và căn cứ giá;
+else ([không])
+  :Không thu khoản chưa xác nhận,\nthông báo kết quả cho khách;
+  note right
+    OQ-008: phối hợp khoản dịch vụ chưa xác nhận
+    với thanh toán online vẫn cần chốt.
+  end note
+  stop
+endif
+|Hệ thống|
+if (Bán dịch vụ độc lập tại sân?) then ([có])
+  :Lập Order dịch vụ độc lập, không gắn Booking;
+else ([không])
+  :Tra Order chính của Booking;
+  if (Order chính đã thu đủ?) then ([có])
+    :Giữ nguyên số tiền Order đã thu,\nlập Order dịch vụ mới;
+    note right
+      Ví dụ: sân đã thu 300.000 VND.
+      Vợt 60.000 + nước 30.000 tạo Order 90.000 VND.
+    end note
+  else ([chưa thu])
+    if (Có quyền sửa và điều kiện Order cho phép?) then ([có])
+      :Ghi khoản đủ điều kiện vào Order chưa thu;
+    else ([không])
+      :Không sửa Order, chuyển xử lý theo OQ-007;
+      stop
+    endif
+  endif
+endif
+:Ghi số lượng, đơn giá, thành tiền lịch sử,\nvợt tính theo lượng và buổi, nước theo lượng;
+:Trả Order để ghi thu theo AD-04;
+|Staff|
+:Ghi phục vụ, giao hoặc nhận trả vợt theo nghiệp vụ;
+|Hệ thống|
+:Khi Order đã thu và hoàn tất phục vụ,\nchuyển xét điểm AD-09 nếu đủ điều kiện;
+note right
+  Thu và ghi phục vụ là hai nghiệp vụ có trạng thái riêng.
+  UC-R-001: liên kết luồng điểm cho cả Order độc lập.
+  Không ghi nghiệp vụ kho chi nhánh hoặc tồn thời gian thực.
+end note
+stop
+@enduml
