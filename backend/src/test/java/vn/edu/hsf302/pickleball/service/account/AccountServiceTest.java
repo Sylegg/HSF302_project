@@ -1,6 +1,7 @@
 package vn.edu.hsf302.pickleball.service.account;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -8,9 +9,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import java.util.Optional;
-import java.util.List;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,8 +67,8 @@ class AccountServiceTest {
         AtomicReference<Account> savedAccount = new AtomicReference<>();
         AtomicReference<AccountVerification> savedVerification = new AtomicReference<>();
 
-        when(accountRepository.existsByPhone("0901234567")).thenReturn(false);
-        when(accountRepository.existsByEmail("tu@example.com")).thenReturn(false);
+        when(accountRepository.findByPhone("0901234567")).thenReturn(Optional.empty());
+        when(accountRepository.findByEmail("tu@example.com")).thenReturn(Optional.empty());
         when(accountRepository.save(any(Account.class))).thenAnswer(inv -> {
             Account a = inv.getArgument(0);
             if (a.getId() == null) {
@@ -107,8 +109,8 @@ class AccountServiceTest {
         ReflectionTestUtils.setField(account, "id", 11L);
         AtomicReference<AccountVerification> savedVerification = new AtomicReference<>();
 
-        when(accountRepository.existsByPhone("0909998888")).thenReturn(false);
-        when(accountRepository.existsByEmail("fail@example.com")).thenReturn(false);
+        when(accountRepository.findByPhone("0909998888")).thenReturn(Optional.empty());
+        when(accountRepository.findByEmail("fail@example.com")).thenReturn(Optional.empty());
         when(accountRepository.save(any(Account.class))).thenReturn(account);
         when(verificationRepository.save(any(AccountVerification.class))).thenAnswer(inv -> {
             AccountVerification v = inv.getArgument(0);
@@ -137,6 +139,60 @@ class AccountServiceTest {
                 service.verifyRegistration(new VerifyRegistrationRequest("fail@example.com", wrongOtp))
         ).status());
         assertEquals(5, savedVerification.get().getFailedAttempts());
+    }
+
+    @Test
+    void reregisteringPendingAccountWithSameEmailAndPhoneRotatesOtpAndPassword() {
+        assertPendingRegistrationCanBeReplaced(true, true);
+    }
+
+    @Test
+    void reregisteringPendingAccountWithOnlyEmailMatchUpdatesPhone() {
+        assertPendingRegistrationCanBeReplaced(false, true);
+    }
+
+    @Test
+    void reregisteringPendingAccountWithOnlyPhoneMatchUpdatesEmail() {
+        assertPendingRegistrationCanBeReplaced(true, false);
+    }
+
+    @Test
+    void registrationStillRejectsActivePhoneAndLockedEmail() {
+        Account active = Account.pendingCustomer("Active", "0901000001", "active@example.com", "hash");
+        ReflectionTestUtils.setField(active, "id", 41L);
+        active.activate(LocalDateTime.now());
+        when(accountRepository.findByPhone("0901000001")).thenReturn(Optional.of(active));
+        when(accountRepository.findByEmail("new@example.com")).thenReturn(Optional.empty());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ContractException.class, () ->
+                service.registerCustomer(new RegisterRequest("New User", "0901000001", "new@example.com", "NewPass123"))
+        ).status());
+
+        Account locked = Account.pendingCustomer("Locked", "0901000002", "locked@example.com", "hash");
+        ReflectionTestUtils.setField(locked, "id", 42L);
+        locked.lock();
+        when(accountRepository.findByPhone("0901000003")).thenReturn(Optional.empty());
+        when(accountRepository.findByEmail("locked@example.com")).thenReturn(Optional.of(locked));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ContractException.class, () ->
+                service.registerCustomer(new RegisterRequest("New User", "0901000003", "locked@example.com", "NewPass123"))
+        ).status());
+    }
+
+    @Test
+    void registrationRejectsPhoneAndEmailMatchingDifferentPendingAccounts() {
+        Account phoneAccount = Account.pendingCustomer("Phone Owner", "0901000001", "phone-owner@example.com", "hash");
+        Account emailAccount = Account.pendingCustomer("Email Owner", "0901000002", "email-owner@example.com", "hash");
+        ReflectionTestUtils.setField(phoneAccount, "id", 51L);
+        ReflectionTestUtils.setField(emailAccount, "id", 52L);
+        when(accountRepository.findByPhone("0901000001")).thenReturn(Optional.of(phoneAccount));
+        when(accountRepository.findByEmail("email-owner@example.com")).thenReturn(Optional.of(emailAccount));
+
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ContractException.class, () ->
+                service.registerCustomer(new RegisterRequest(
+                        "Conflicting User", "0901000001", "email-owner@example.com", "NewPass123"
+                ))
+        ).status());
+        assertEquals("phone-owner@example.com", phoneAccount.getEmail());
+        assertEquals("0901000002", emailAccount.getPhone());
     }
 
     @Test
@@ -252,5 +308,80 @@ class AccountServiceTest {
         );
         assertEquals(HttpStatus.CONFLICT, limitError.status());
         assertEquals(5, exhausted.getResendCount());
+    }
+
+    private void assertPendingRegistrationCanBeReplaced(boolean phoneMatches, boolean emailMatches) {
+        AccountRepository accounts = mock(AccountRepository.class);
+        AccountVerificationRepository verifications = mock(AccountVerificationRepository.class);
+        BranchRepository branches = mock(BranchRepository.class);
+        PasswordEncoder encoder = new BCryptPasswordEncoder();
+        MockEnvironment environment = new MockEnvironment();
+        environment.setActiveProfiles("dev");
+        AccountServiceImpl registrationService = new AccountServiceImpl(
+                accounts, verifications, branches, encoder, environment
+        );
+
+        String oldPhone = "0901234567";
+        String oldEmail = "old@example.test";
+        String newPhone = phoneMatches ? oldPhone : "0907654321";
+        String newEmail = emailMatches ? oldEmail : "new@example.test";
+        String oldPassword = "OldPassword123";
+        String newPassword = "NewPassword456";
+        AtomicReference<Account> savedAccount = new AtomicReference<>();
+        List<AccountVerification> savedVerifications = new ArrayList<>();
+
+        when(accounts.findByPhone(any(String.class))).thenAnswer(inv -> Optional.ofNullable(savedAccount.get())
+                .filter(account -> account.getPhone().equals(inv.getArgument(0))));
+        when(accounts.findByEmail(any(String.class))).thenAnswer(inv -> Optional.ofNullable(savedAccount.get())
+                .filter(account -> account.getEmail().equals(inv.getArgument(0))));
+        when(accounts.save(any(Account.class))).thenAnswer(inv -> {
+            Account account = inv.getArgument(0);
+            if (account.getId() == null) ReflectionTestUtils.setField(account, "id", 91L);
+            savedAccount.set(account);
+            return account;
+        });
+        when(verifications.save(any(AccountVerification.class))).thenAnswer(inv -> {
+            AccountVerification verification = inv.getArgument(0);
+            if (!savedVerifications.contains(verification)) savedVerifications.add(verification);
+            return verification;
+        });
+        when(verifications.findByAccountIdAndPurposeAndConsumedAtIsNull(91L, "registration"))
+                .thenAnswer(inv -> savedVerifications.stream()
+                        .filter(verification -> verification.getConsumedAt() == null)
+                        .toList());
+        when(verifications.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(any(String.class), any(String.class)))
+                .thenAnswer(inv -> savedVerifications.stream()
+                        .filter(verification -> verification.getTargetEmail().equals(inv.getArgument(0))
+                                && verification.getPurpose().equals(inv.getArgument(1)))
+                        .reduce((previous, latest) -> latest));
+
+        registrationService.registerCustomer(
+                new RegisterRequest("Original Name", oldPhone, oldEmail, oldPassword)
+        );
+        Account pending = savedAccount.get();
+        AccountVerification oldOtp = savedVerifications.get(0);
+        assertEquals("pending_verification", pending.getStatus());
+
+        OtpChallengeView replacement = registrationService.registerCustomer(
+                new RegisterRequest("Updated Name", newPhone, newEmail, newPassword)
+        );
+
+        assertEquals(91L, pending.getId());
+        assertEquals("Updated Name", pending.getDisplayName());
+        assertEquals(newPhone, pending.getPhone());
+        assertEquals(newEmail, pending.getEmail());
+        assertEquals("pending_verification", pending.getStatus());
+        assertTrue(encoder.matches(newPassword, pending.getPasswordHash()));
+        assertFalse(encoder.matches(oldPassword, pending.getPasswordHash()));
+        assertNotNull(oldOtp.getConsumedAt());
+        assertEquals(newEmail, replacement.email());
+        assertTrue(replacement.devOtp().matches("\\d{6}"));
+
+        AccountView verified = registrationService.verifyRegistration(
+                new VerifyRegistrationRequest(newEmail, replacement.devOtp())
+        );
+        assertEquals("active", verified.status());
+        assertTrue(encoder.matches(newPassword, pending.getPasswordHash()));
+        assertFalse(encoder.matches(oldPassword, pending.getPasswordHash()));
     }
 }

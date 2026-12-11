@@ -114,17 +114,32 @@ public class AccountServiceImpl implements AccountService {
         String phone = normalizePhone(request.phone());
         String email = normalizeEmail(request.email());
 
-        if (accountRepository.existsByPhone(phone)) {
+        Account phoneMatch = accountRepository.findByPhone(phone).orElse(null);
+        Account emailMatch = accountRepository.findByEmail(email).orElse(null);
+
+        if (phoneMatch != null && !isPendingRegistration(phoneMatch)) {
             throw ContractException.stateConflict("Phone number is already registered.");
         }
-        if (accountRepository.existsByEmail(email)) {
+        if (emailMatch != null && !isPendingRegistration(emailMatch)) {
             throw ContractException.stateConflict("Email is already registered.");
+        }
+        if (phoneMatch != null && emailMatch != null
+                && !phoneMatch.getId().equals(emailMatch.getId())) {
+            throw ContractException.stateConflict("Phone number and email belong to different accounts.");
         }
 
         String passwordHash = passwordEncoder.encode(request.password());
-        Account account = accountRepository.save(Account.pendingCustomer(name, phone, email, passwordHash));
-
         LocalDateTime now = LocalDateTime.now();
+        Account account;
+        if (phoneMatch != null || emailMatch != null) {
+            account = phoneMatch != null ? phoneMatch : emailMatch;
+            invalidatePendingRegistrationOtps(account.getId(), now);
+            account.replacePendingRegistration(name, phone, email, passwordHash);
+            accountRepository.save(account);
+        } else {
+            account = accountRepository.save(Account.pendingCustomer(name, phone, email, passwordHash));
+        }
+
         LocalDateTime expiresAt = now.plus(OTP_TTL);
         String otp = generateOtp();
 
@@ -141,6 +156,18 @@ public class AccountServiceImpl implements AccountService {
         sendOtpEmail(email, PURPOSE_REGISTRATION, otp);
         log.info("Issued registration OTP for email={}", email);
         return toChallengeView(email, PURPOSE_REGISTRATION, expiresAt, otp);
+    }
+
+    private boolean isPendingRegistration(Account account) {
+        return "customer".equals(account.getRole()) && "pending_verification".equals(account.getStatus());
+    }
+
+    private void invalidatePendingRegistrationOtps(Long accountId, LocalDateTime now) {
+        for (AccountVerification verification : verificationRepository
+                .findByAccountIdAndPurposeAndConsumedAtIsNull(accountId, PURPOSE_REGISTRATION)) {
+            verification.markConsumed(now);
+            verificationRepository.save(verification);
+        }
     }
 
     @Override
