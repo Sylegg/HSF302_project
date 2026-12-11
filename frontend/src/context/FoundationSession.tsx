@@ -37,6 +37,7 @@ const sessionPaths = new Set([
   '/availability', '/admin/branches', '/admin/courts', '/admin/court-types',
   '/admin/prices', '/admin/services', '/ops/maintenance', '/ops/service-offerings',
   '/admin/accounts', '/admin/tournaments', '/ops/tournaments', '/tournaments',
+  '/admin/reports', '/ops/reports', '/ops/dashboard',
   '/demo/admin/tournaments', '/demo/ops/tournaments',
   '/bookings', '/bookings/new', '/recurring/new', '/ops/bookings',
 ]);
