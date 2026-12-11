@@ -132,6 +132,10 @@ class VenueSqlServerTest {
         catalog.saveOffering(branch, new OfferingRequest(service.toString(), "21", "unavailable"));
         assertThat(catalog.findAvailableOffering(branch, offering)).isEmpty();
         assertThat(catalog.offerings(branch, page(0, 20)).items()).hasSize(1);
+        var offeringView = catalog.offerings(branch, page(0, 20)).items().getFirst();
+        assertThat(offeringView.serviceName()).isEqualTo("TV2 Water");
+        assertThat(offeringView.serviceKind()).isEqualTo("sale");
+        assertThat(offeringView.unitLabel()).isEqualTo("bottle");
     }
 
     @Test

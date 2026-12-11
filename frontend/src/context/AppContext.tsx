@@ -135,6 +135,7 @@ function restoreTournamentCatalog(raw: string | null, current: Tournament[]): To
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const accountSession = useAccountSession();
   const [role, setRoleState] = useState<UserRole>(() => {
     try {
       const stored = window.localStorage.getItem(roleStorageKey);
@@ -145,8 +146,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return 'Guest';
   });
 
-  // A live backend session is authoritative for the role.
-  const backendRole = useAccountSession()?.account?.role;
+  useEffect(() => {
+    if (!accountSession || accountSession.loading) return;
+    const acct = accountSession.account;
+    if (acct) {
+      setRoleState(acct.role === 'admin' ? 'Admin' : acct.role === 'staff' ? 'Staff' : 'Customer');
+    } else {
+      setRoleState('Guest');
+    }
+  }, [accountSession?.account, accountSession?.loading]);
+
+  const backendRole = accountSession?.account?.role;
   useEffect(() => {
     if (!backendRole) return;
     const next: UserRole = backendRole === 'admin' ? 'Admin' : backendRole === 'staff' ? 'Staff' : 'Customer';
