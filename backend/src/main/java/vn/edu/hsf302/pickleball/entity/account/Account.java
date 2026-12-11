@@ -88,6 +88,17 @@ public class Account {
         this.passwordHash = passwordHash;
     }
 
+    public void replacePendingRegistration(String displayName, String phone, String email, String passwordHash) {
+        if (!"pending_verification".equals(status)) {
+            throw new IllegalStateException("Only pending accounts can replace registration details.");
+        }
+        this.displayName = displayName;
+        this.phone = phone;
+        this.email = email;
+        this.passwordHash = passwordHash;
+        this.emailVerifiedAt = null;
+    }
+
     public void lock() {
         this.status = "locked";
     }
