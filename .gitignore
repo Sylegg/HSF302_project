@@ -1,6 +1,7 @@
 # Java build outputs
 /backend/target/
 /backend/build/
+/target/
 *.class
 
 # Frontend dependencies and build output

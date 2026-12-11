@@ -25,6 +25,10 @@ public final class OrderApi {
             @NotEmpty List<@Valid ServiceLineRequest> items
     ) {}
 
+    public record CreateCustomerAdditionalOrderRequest(
+            @NotEmpty List<@Valid ServiceLineRequest> items
+    ) {}
+
     public record CreateStandaloneOrderRequest(
             Long customerAccountId,
             @Size(max = 160) String guestName,

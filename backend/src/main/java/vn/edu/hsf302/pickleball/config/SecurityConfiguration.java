@@ -50,9 +50,9 @@ public class SecurityConfiguration {
     @Bean
     UserDetailsService accountUsers(AccountRepository accounts) {
         return identifier -> {
-            String normalized = identifier.strip();
+            var normalized = identifier.strip();
             return accounts.findByPhone(normalized)
-                    .or(() -> accounts.findByEmailIgnoreCase(normalized.toLowerCase(Locale.ROOT)))
+                    .or(() -> accounts.findByEmail(normalized.toLowerCase(Locale.ROOT)))
                     .map(AccountPrincipal::new)
                     .orElseThrow(() -> new UsernameNotFoundException("Invalid credentials"));
         };

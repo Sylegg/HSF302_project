@@ -7,6 +7,7 @@ import vn.edu.hsf302.pickleball.entity.account.Account;
 
 public interface AccountRepository extends JpaRepository<Account, Long> {
     Optional<Account> findByPhone(String phone);
+    Optional<Account> findByEmail(String email);
     Optional<Account> findByEmailIgnoreCase(String email);
     boolean existsByPhone(String phone);
     boolean existsByEmail(String email);

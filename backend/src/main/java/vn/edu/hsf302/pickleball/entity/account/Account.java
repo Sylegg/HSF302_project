@@ -18,6 +18,10 @@ public class Account {
     private Long id;
 
     @Nationalized
+    @Column(name = "display_name", length = 160)
+    private String displayName;
+
+    @Nationalized
     @Column(name = "phone_normalized", length = 32)
     private String phone;
 
@@ -65,6 +69,7 @@ public class Account {
     }
 
     public Long getId() { return id; }
+    public String getDisplayName() { return displayName; }
     public String getPhone() { return phone; }
     public String getEmail() { return email; }
     public String getPasswordHash() { return passwordHash; }
@@ -91,9 +96,14 @@ public class Account {
         this.status = "active";
     }
     public static Account pendingCustomer(String phone, String email, String passwordHash) {
+        return pendingCustomer(null, phone, email, passwordHash);
+    }
+
+    public static Account pendingCustomer(String displayName, String phone, String email, String passwordHash) {
         Account account = new Account();
         account.role = "customer";
         account.staffBranchId = null;
+        account.displayName = displayName;
         account.phone = phone;
         account.email = email;
         account.passwordHash = passwordHash;
@@ -103,9 +113,14 @@ public class Account {
     }
 
     public static Account staff(String phone, String email, String passwordHash, Long staffBranchId) {
+        return staff(null, phone, email, passwordHash, staffBranchId);
+    }
+
+    public static Account staff(String displayName, String phone, String email, String passwordHash, Long staffBranchId) {
         Account account = new Account();
         account.role = "staff";
         account.staffBranchId = staffBranchId;
+        account.displayName = displayName;
         account.phone = phone;
         account.email = email;
         account.passwordHash = passwordHash;

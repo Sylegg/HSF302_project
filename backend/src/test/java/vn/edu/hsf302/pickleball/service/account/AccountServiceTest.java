@@ -9,10 +9,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.util.Optional;
+import java.util.List;
+import java.time.LocalDateTime;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.data.domain.Sort;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -22,6 +25,7 @@ import vn.edu.hsf302.pickleball.dto.account.AccountApi.CreateStaffRequest;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.ForgotPasswordRequest;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.OtpChallengeView;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.RegisterRequest;
+import vn.edu.hsf302.pickleball.dto.account.AccountApi.ResendOtpRequest;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.ResetPasswordRequest;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.VerifyRegistrationRequest;
 import vn.edu.hsf302.pickleball.entity.account.Account;
@@ -78,7 +82,7 @@ class AccountServiceTest {
         });
 
         OtpChallengeView challenge = service.registerCustomer(
-                new RegisterRequest("0901234567", "Tu@Example.com", "Secret123")
+                new RegisterRequest("Nguyễn Minh Tú", "0901234567", "Tu@Example.com", "Secret123")
         );
         assertNotNull(challenge.devOtp());
         assertEquals("pending_verification", savedAccount.get().getStatus());
@@ -92,6 +96,7 @@ class AccountServiceTest {
         AccountView verified = service.verifyRegistration(
                 new VerifyRegistrationRequest("tu@example.com", challenge.devOtp())
         );
+        assertEquals("Nguyễn Minh Tú", verified.name());
         assertEquals("active", verified.status());
         assertNotNull(verified.emailVerifiedAt());
     }
@@ -112,7 +117,7 @@ class AccountServiceTest {
         });
 
         OtpChallengeView challenge = service.registerCustomer(
-                new RegisterRequest("0909998888", "fail@example.com", "Secret123")
+                new RegisterRequest("Nguyễn Minh Tú", "0909998888", "fail@example.com", "Secret123")
         );
         String wrongOtp = "000000".equals(challenge.devOtp()) ? "111111" : "000000";
 
@@ -120,11 +125,18 @@ class AccountServiceTest {
                 "fail@example.com", "registration"
         )).thenAnswer(inv -> Optional.ofNullable(savedVerification.get()));
 
-        ContractException ex = assertThrows(ContractException.class, () ->
-                service.verifyRegistration(new VerifyRegistrationRequest("fail@example.com", wrongOtp))
-        );
+        ContractException ex = null;
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            ex = assertThrows(ContractException.class, () ->
+                    service.verifyRegistration(new VerifyRegistrationRequest("fail@example.com", wrongOtp))
+            );
+            assertEquals(attempt, savedVerification.get().getFailedAttempts());
+        }
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.status());
-        assertEquals(1, savedVerification.get().getFailedAttempts());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ContractException.class, () ->
+                service.verifyRegistration(new VerifyRegistrationRequest("fail@example.com", wrongOtp))
+        ).status());
+        assertEquals(5, savedVerification.get().getFailedAttempts());
     }
 
     @Test
@@ -164,8 +176,9 @@ class AccountServiceTest {
         });
 
         AccountView staff = service.createStaff(
-                new CreateStaffRequest("0912345678", "staff@example.com", "StaffPass123", 1L)
+                new CreateStaffRequest("Nhân viên mới", "0912345678", "staff@example.com", "StaffPass123", 1L)
         );
+        assertEquals("Nhân viên mới", staff.name());
         assertEquals("staff", staff.role());
         assertEquals(1L, staff.staffBranchId());
         assertEquals("active", staff.status());
@@ -177,5 +190,67 @@ class AccountServiceTest {
 
         ContractException ex = assertThrows(ContractException.class, () -> service.lockAccount(1L));
         assertEquals(HttpStatus.CONFLICT, ex.status());
+    }
+
+    @Test
+    void adminAccountListIncludesAdminAccounts() {
+        Account admin = Account.pendingCustomer("Quản trị", "0900000001", "admin@example.com", "hash");
+        ReflectionTestUtils.setField(admin, "id", 1L);
+        ReflectionTestUtils.setField(admin, "role", "admin");
+        Account customer = Account.pendingCustomer("Khách", "0900000003", "customer@example.com", "hash");
+        ReflectionTestUtils.setField(customer, "id", 2L);
+        when(accountRepository.findAll(Sort.by(Sort.Direction.DESC, "id"))).thenReturn(List.of(customer, admin));
+
+        List<AccountView> accounts = service.listManagedAccounts();
+
+        assertEquals(2, accounts.size());
+        assertEquals("admin", accounts.get(1).role());
+    }
+
+    @Test
+    void unverifiedCustomerCannotBeLockedThenActivatedByUnlocking() {
+        Account pending = Account.pendingCustomer("Chưa xác minh", "0901234567", "pending@example.com", "hash");
+        ReflectionTestUtils.setField(pending, "id", 21L);
+        when(accountRepository.findById(21L)).thenReturn(Optional.of(pending));
+
+        assertEquals(HttpStatus.CONFLICT,
+                assertThrows(ContractException.class, () -> service.lockAccount(21L)).status());
+        assertEquals(HttpStatus.CONFLICT,
+                assertThrows(ContractException.class, () -> service.unlockAccount(21L)).status());
+        assertEquals("pending_verification", pending.getStatus());
+    }
+
+    @Test
+    void resendOtpEnforcesCooldownAndResendLimit() {
+        LocalDateTime now = LocalDateTime.now();
+        AccountVerification cooldown = AccountVerification.issue(
+                31L, "cooldown@example.com", "registration", new byte[32], now, now.plusMinutes(10)
+        );
+        when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(
+                "cooldown@example.com", "registration"
+        )).thenReturn(Optional.of(cooldown));
+
+        ContractException cooldownError = assertThrows(ContractException.class, () ->
+                service.resendOtp(new ResendOtpRequest("cooldown@example.com", "registration"))
+        );
+        assertEquals(HttpStatus.CONFLICT, cooldownError.status());
+
+        AccountVerification exhausted = AccountVerification.issue(
+                32L, "limit@example.com", "registration", new byte[32],
+                now.minusMinutes(20), now.minusMinutes(10)
+        );
+        for (int attempt = 0; attempt < 5; attempt++) {
+            LocalDateTime sentAt = LocalDateTime.now().minusSeconds(120);
+            exhausted.refreshOtp(new byte[32], sentAt, sentAt.plusMinutes(10));
+        }
+        when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(
+                "limit@example.com", "registration"
+        )).thenReturn(Optional.of(exhausted));
+
+        ContractException limitError = assertThrows(ContractException.class, () ->
+                service.resendOtp(new ResendOtpRequest("limit@example.com", "registration"))
+        );
+        assertEquals(HttpStatus.CONFLICT, limitError.status());
+        assertEquals(5, exhausted.getResendCount());
     }
 }

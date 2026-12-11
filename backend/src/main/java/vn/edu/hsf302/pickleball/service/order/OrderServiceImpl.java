@@ -5,9 +5,11 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateAdditionalOrderRequest;
+import vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateCustomerAdditionalOrderRequest;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateStandaloneOrderRequest;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.OrderItemView;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.OrderView;
@@ -138,11 +140,19 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
             CreateAdditionalOrderRequest request
     ) {
         ensureBranchExists(branchId);
+        Order principalOrder = orderRepository.findByBookingIdAndOrderKind(request.bookingId(), "principal")
+                .orElseThrow(ContractException::notFound);
+        if (!Objects.equals(principalOrder.getBranchId(), branchId)
+                || (request.customerAccountId() != null
+                && !Objects.equals(principalOrder.getCustomerAccountId(), request.customerAccountId()))) {
+            throw ContractException.notFound();
+        }
+        ensureOrderModifiable(principalOrder);
 
         Order order = orderRepository.save(Order.additionalForBooking(
                 branchId,
                 request.bookingId(),
-                request.customerAccountId(),
+                principalOrder.getCustomerAccountId(),
                 actorAccountId,
                 BigDecimal.ZERO,
                 DEFAULT_CURRENCY,
@@ -151,6 +161,28 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
 
         List<OrderItem> items = saveServiceItems(order, branchId, request.items());
         return toView(order, items);
+    }
+
+    @Override
+    @Transactional
+    public OrderView createCustomerAdditionalOrder(
+            Long customerAccountId,
+            Long parentOrderId,
+            CreateCustomerAdditionalOrderRequest request
+    ) {
+        Order parentOrder = orderRepository.findById(parentOrderId)
+                .filter(order -> Objects.equals(order.getCustomerAccountId(), customerAccountId))
+                .orElseThrow(ContractException::notFound);
+        if (parentOrder.getBookingId() == null) {
+            throw ContractException.validation("Service requests must be linked to a booking.");
+        }
+        ensureOrderModifiable(parentOrder);
+
+        return createAdditionalOrder(
+                parentOrder.getBranchId(),
+                customerAccountId,
+                new CreateAdditionalOrderRequest(parentOrder.getBookingId(), customerAccountId, request.items())
+        );
     }
 
     @Override
@@ -198,6 +230,15 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
 
     @Override
     @Transactional(readOnly = true)
+    public OrderView getMyOrder(Long customerAccountId, Long orderId) {
+        Order order = orderRepository.findById(orderId)
+                .filter(candidate -> Objects.equals(candidate.getCustomerAccountId(), customerAccountId))
+                .orElseThrow(ContractException::notFound);
+        return toView(order, orderItemRepository.findByOrderIdOrderByIdAsc(order.getId()));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<OrderView> listMyOrders(Long customerAccountId) {
         return orderRepository.findByCustomerAccountIdOrderByCreatedAtDesc(customerAccountId).stream()
                 .map(order -> toView(order, orderItemRepository.findByOrderIdOrderByIdAsc(order.getId())))
@@ -227,7 +268,10 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
         ensureOrderModifiable(order);
 
         OrderItem item = findOrderItem(order.getId(), itemId);
-        if ("fulfilled".equals(item.getFulfillmentStatus()) || "cancelled".equals(item.getFulfillmentStatus())) {
+        if ("fulfilled".equals(item.getFulfillmentStatus())
+                || "partially_returned".equals(item.getFulfillmentStatus())
+                || "returned".equals(item.getFulfillmentStatus())
+                || "cancelled".equals(item.getFulfillmentStatus())) {
             throw ContractException.stateConflict("Item cannot be fulfilled in its current status.");
         }
 
@@ -258,7 +302,8 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
         if (!"rental".equals(item.getItemKind())) {
             throw ContractException.validation("Only rental items can record returns.");
         }
-        if (!"fulfilled".equals(item.getFulfillmentStatus())) {
+        if (!"fulfilled".equals(item.getFulfillmentStatus())
+                && !"partially_returned".equals(item.getFulfillmentStatus())) {
             throw ContractException.stateConflict("Rental item must be fulfilled before returning.");
         }
 
@@ -364,7 +409,10 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
         orderRepository.save(order);
         List<OrderItem> items = orderItemRepository.findByOrderIdOrderByIdAsc(order.getId());
         for (OrderItem item : items) {
-            if (!"fulfilled".equals(item.getFulfillmentStatus()) && !"cancelled".equals(item.getFulfillmentStatus())) {
+            if (!"fulfilled".equals(item.getFulfillmentStatus())
+                    && !"partially_returned".equals(item.getFulfillmentStatus())
+                    && !"returned".equals(item.getFulfillmentStatus())
+                    && !"cancelled".equals(item.getFulfillmentStatus())) {
                 item.cancel();
             }
         }
@@ -378,14 +426,14 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
         boolean allDone = items.stream()
                 .filter(item -> !"cancelled".equals(item.getFulfillmentStatus()))
                 .allMatch(item -> {
-                    if (!"fulfilled".equals(item.getFulfillmentStatus())) {
-                        return false;
-                    }
                     if ("rental".equals(item.getItemKind())) {
-                        return item.getReturnedQuantity() != null
+                        return ("fulfilled".equals(item.getFulfillmentStatus())
+                                || "partially_returned".equals(item.getFulfillmentStatus())
+                                || "returned".equals(item.getFulfillmentStatus()))
+                                && item.getReturnedQuantity() != null
                                 && item.getReturnedQuantity().compareTo(item.getQuantity()) >= 0;
                     }
-                    return true;
+                    return "fulfilled".equals(item.getFulfillmentStatus());
                 });
         if (allDone) {
             order.markCompleted(now);

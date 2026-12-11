@@ -131,6 +131,7 @@ public class OrderItem {
     public void recordRentalReturn(BigDecimal cumulativeReturnedQuantity, LocalDateTime returnedAt) {
         this.returnedQuantity = cumulativeReturnedQuantity.setScale(3, RoundingMode.HALF_UP);
         this.returnedAt = returnedAt;
+        this.fulfillmentStatus = this.returnedQuantity.compareTo(quantity) >= 0 ? "returned" : "partially_returned";
     }
 
     public void cancel() {

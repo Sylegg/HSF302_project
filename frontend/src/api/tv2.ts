@@ -9,6 +9,9 @@ export class ApiError extends Error {
 
 export function apiMessage(error: unknown) {
   if (!(error instanceof ApiError)) return 'Không kết nối được máy chủ. Vui lòng thử lại.';
+  if (error.problem?.code === 'INVALID_CREDENTIALS') {
+    return 'Thông tin đăng nhập không hợp lệ. Nếu tài khoản chưa xác thực OTP, hãy xác minh email; tài khoản bị khóa cần Admin hỗ trợ.';
+  }
   const fields = error.problem?.fieldErrors?.map(({ field, message }) => `${field}: ${message}`).join(' ');
   if (fields) return fields;
   if (error.status === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
@@ -62,7 +65,8 @@ export type PriceRule = {courtTypeId: Id; dayGroup: 'weekday' | 'weekend'; start
 export type Price = {priceId: Id; branchId: Id; rule: PriceRule};
 export type Service = {serviceId: Id; name: string; kind: 'rental' | 'sale'; unitLabel: string};
 export type Offering = {offeringId: Id; branchId: Id; serviceId: Id; unitPrice: Money;
-  availabilityStatus: 'available' | 'unavailable'};
+  availabilityStatus: 'available' | 'unavailable'; serviceName?: string; serviceKind?: 'rental' | 'sale';
+  unitLabel?: string};
 export type Maintenance = {maintenanceId: Id; courtIds: Id[]; startsAt: string; endsAt: string; status: string};
 export type Availability = {branchId: Id; courtTypeId: Id; available: boolean; availableCourtCount: number;
   checkedAt: string; quote?: {courtFee: Money; total: Money; currency: string} | null};

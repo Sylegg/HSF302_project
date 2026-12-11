@@ -6,11 +6,14 @@ import {
   CheckCircle2,
   KeyRound,
   Mail,
+  Phone,
   RefreshCw,
   User,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { api, apiMessage, type Account } from '../api/tv2';
+import { LOGIN_ACCOUNTS } from '../data/loginAccounts';
+import type { LoginAccount } from '../data/loginAccounts';
 import {
   Button,
   InlineBanner,
@@ -107,7 +110,7 @@ export const LoginPage: React.FC = () => {
   const accountSession = useAccountSession();
   const navigate = useNavigate();
   const navigationState = useLocation().state as
-    | { fromTournament?: boolean; demoTournamentMode?: boolean; registrationTournamentId?: unknown }
+    | { registrationTournamentId?: unknown }
     | null;
 
   const [identifier, setIdentifier] = useState('');
@@ -116,44 +119,49 @@ export const LoginPage: React.FC = () => {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = identifier.trim();
-    const normalized = trimmed.includes('@') ? trimmed : trimmed.replace(/\s+/g, '');
-    const errs: { identifier?: string; password?: string } = {};
-
-    if (normalized.length < 3) {
-      errs.identifier = 'Vui lòng nhập số điện thoại hoặc email đã đăng ký.';
-    }
-    if (password.trim().length === 0) {
-      errs.password = 'Vui lòng nhập mật khẩu.';
-    }
-    if (!password) errs.password = 'Vui lòng nhập mật khẩu.';
-    setFieldErrors(errs);
-    if (Object.keys(errs).length > 0) return;
-
+  const performLogin = async (loginIdentifier: string, loginPassword: string) => {
     setSubmitting(true);
     setSubmitError(null);
     try {
       const account = accountSession
-          ? await accountSession.login(normalized, password)
-          : await api<Account>('/auth/login', 'POST', {
-            identifier: normalized,
-            password,
-          });
+        ? await accountSession.login(loginIdentifier, loginPassword)
+        : await api<Account>('/auth/login', 'POST', { identifier: loginIdentifier, password: loginPassword });
       const nextRole = toAppRole(account.role);
       setRole(nextRole);
       addToast('Đăng nhập thành công', 'success');
-      if (nextRole === 'Admin' || nextRole === 'Staff') {
-        navigate('/ops/dashboard');
+      const tournamentId = navigationState?.registrationTournamentId;
+      if (nextRole === 'Customer' && typeof tournamentId === 'string') {
+        navigate(`/tournaments/${encodeURIComponent(tournamentId)}`, { replace: true });
       } else {
-        navigate('/availability', { replace: true });
+        navigate(nextRole === 'Admin' || nextRole === 'Staff' ? '/ops/dashboard' : '/availability', {
+          replace: true,
+        });
       }
     } catch (error) {
       setSubmitError(apiMessage(error));
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = identifier.trim();
+    const normalized = trimmed.includes('@') ? trimmed.toLowerCase() : trimmed.replace(/\s+/g, '');
+    const errs: { identifier?: string; password?: string } = {};
+    if (normalized.length < 3) errs.identifier = 'Vui lòng nhập số điện thoại hoặc email đã đăng ký.';
+    if (password.trim().length === 0) errs.password = 'Vui lòng nhập mật khẩu.';
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    await performLogin(normalized, password);
+  };
+
+  const quickLogin = (account: LoginAccount) => {
+    setIdentifier(account.backendIdentifier);
+    setPassword(account.password);
+    setFieldErrors({});
+    void performLogin(account.backendIdentifier, account.password);
   };
 
   return (
@@ -178,13 +186,7 @@ export const LoginPage: React.FC = () => {
               </p>
             </div>
 
-            {submitError && (
-                <InlineBanner
-                    tone="danger"
-                    title="Không thể đăng nhập"
-                    description={submitError}
-                />
-            )}
+            {submitError && <InlineBanner tone="danger" title="Không thể đăng nhập" description={submitError} />}
 
             <form onSubmit={handleLogin} noValidate className="space-y-4">
               <TextInput
@@ -228,6 +230,28 @@ export const LoginPage: React.FC = () => {
                 Đăng ký miễn phí
               </Link>
             </p>
+            {import.meta.env.DEV && (
+              <div className="pt-4 border-t border-line space-y-2.5">
+                <p className="text-xs font-semibold text-ink-secondary">Tài khoản demo:</p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {LOGIN_ACCOUNTS.map((account) => (
+                    <button
+                      key={account.email}
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => quickLogin(account)}
+                      className="text-left p-3 rounded-control bg-canvas border border-line hover:border-brand hover:bg-brand-soft transition-colors duration-150 cursor-pointer disabled:opacity-60"
+                    >
+                      <span className="block text-sm font-bold text-ink">{account.label}</span>
+                      <span className="block text-[11px] text-ink-secondary">{account.description}</span>
+                      <span className="block text-[11px] text-brand font-semibold mt-1.5 break-all">
+                        {account.backendIdentifier}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -267,6 +291,7 @@ export const RegisterPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
     const normalizedPhone = phone.replace(/\s+/g, '');
     const normalizedEmail = email.trim().toLowerCase();
     const nextErr: Record<string, string> = {};
@@ -284,9 +309,9 @@ export const RegisterPage: React.FC = () => {
     if (Object.keys(nextErr).length > 0) return;
 
     setSubmitting(true);
-    setSubmitError(null);
     try {
       const challenge = await api<OtpChallengeView>('/auth/register', 'POST', {
+        name: name.trim(),
         phone: normalizedPhone,
         email: normalizedEmail,
         password,

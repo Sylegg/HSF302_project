@@ -1,4 +1,4 @@
-import { useOptionalFoundationSession } from '../../context/foundationSessionContext';
+import { tv2DemoLoginPath, useOptionalFoundationSession } from '../../context/foundationSessionContext';
 import { ProfileMenu } from './ProfileMenu';
 import React, { useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
@@ -89,11 +89,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     pathname === '/register' ||
     pathname === '/register/verify' ||
     pathname === '/forgot-password' ||
-    false;
-
+    (import.meta.env.DEV && pathname === tv2DemoLoginPath);
 
   const isOpsOrAdminRole = role === 'Staff' || role === 'Admin';
-  const assignedBranch = branches.find((b) => b.id === staffAssignedBranchId);
+  const actualStaffBranchId = account?.staffBranchId || staffAssignedBranchId;
+  const assignedBranch = branches.find((b) => b.id === actualStaffBranchId);
+  const assignedBranchLabel = assignedBranch?.name
+    || (account?.staffBranchId ? `Chi nhánh #${account.staffBranchId}` : 'Chi nhánh Quận 1');
 
   const publicNavItems = [
     { to: '/availability', label: 'Đặt sân lẻ' },
@@ -109,7 +111,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { to: '/ops/dashboard', label: 'Bảng điều khiển', icon: LayoutDashboard, roles: ['Staff', 'Admin'] },
         { to: '/ops/schedule', label: 'Lưới lịch sân 30p', icon: Calendar, roles: ['Staff', 'Admin'] },
         { to: '/ops/bookings', label: 'Booking & Walk-in', icon: ClipboardList, roles: ['Staff', 'Admin'] },
-        { to: '/ops/orders', label: 'Order & Dịch vụ sân', icon: CreditCard, roles: ['Staff', 'Admin'] },
+        { to: '/ops/orders', label: 'Mượn/Trả vợt & Order', icon: CreditCard, roles: ['Staff', 'Admin'] },
         { to: '/ops/service-offerings', label: 'Dịch vụ chi nhánh', icon: Sparkles, roles: ['Staff', 'Admin'] },
         { to: '/ops/maintenance', label: 'Lịch bảo trì sân', icon: Wrench, roles: ['Staff', 'Admin'] },
         { to: '/ops/tournaments', label: 'Vận hành giải đấu', icon: Trophy, roles: ['Staff', 'Admin'] },
@@ -122,7 +124,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { to: '/admin/courts', label: 'Loại sân & Mã sân', icon: Layers, roles: ['Admin'] },
         { to: '/admin/prices', label: 'Ma trận Bảng giá', icon: SlidersHorizontal, roles: ['Admin'] },
         { to: '/admin/services', label: 'Danh mục Dịch vụ', icon: Sparkles, roles: ['Admin'] },
-        { to: '/admin/coaches', label: 'HLV & Lịch rảnh', icon: UserCheck, roles: ['Admin', 'Staff'] },
+        { to: '/admin/coaches', label: 'HLV & Lịch rảnh', icon: UserCheck, roles: ['Admin'] },
+        { to: '/ops/coaches', label: 'HLV & Lịch rảnh', icon: UserCheck, roles: ['Staff'] },
         { to: '/admin/tournaments', label: 'Quản trị Giải đấu', icon: Award, roles: ['Admin'] },
       ],
     },
@@ -133,7 +136,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { to: '/admin/reconciliation', label: 'Đối soát thanh toán', icon: FileCheck2, roles: ['Admin'] },
         { to: '/admin/refunds', label: 'Quản lý Hoàn tiền', icon: RefreshCcw, roles: ['Admin'] },
         { to: '/admin/voucher-offers', label: 'Ưu đãi Đổi điểm', icon: Ticket, roles: ['Admin'] },
-        { to: '/admin/reports', label: 'Báo cáo Thực thu', icon: BarChart3, roles: ['Staff', 'Admin'] },
+        { to: '/ops/reports', label: 'Báo cáo Thực thu', icon: BarChart3, roles: ['Staff', 'Admin'] },
       ],
     },
     {
@@ -230,7 +233,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     <div className="min-w-0">
                       <span className="block text-[11px] text-ink-secondary">Chi nhánh phân công</span>
                       <span className="block text-xs font-bold text-brand truncate">
-                        {assignedBranch?.name || 'Chi nhánh Quận 1'}
+                        {assignedBranchLabel}
                       </span>
                     </div>
                     <Lock className="w-3.5 h-3.5 text-brand shrink-0" aria-hidden="true" />

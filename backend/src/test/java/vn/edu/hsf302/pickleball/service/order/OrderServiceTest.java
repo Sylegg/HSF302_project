@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateStandaloneOrderRequest;
+import vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateCustomerAdditionalOrderRequest;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.OrderView;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.RecordRentalReturnRequest;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.ServiceLineRequest;
@@ -109,12 +111,14 @@ class OrderServiceTest {
                 1L, 500L, 600L, new RecordRentalReturnRequest(new BigDecimal("1"))
         );
         assertEquals("collected", partialReturn.orderStatus());
+        assertEquals("partially_returned", partialReturn.items().get(0).fulfillmentStatus());
         assertEquals(0, new BigDecimal("1.000").compareTo(savedItem.get().getReturnedQuantity()));
 
         OrderView fullReturn = service.recordRentalReturn(
                 1L, 500L, 600L, new RecordRentalReturnRequest(new BigDecimal("1"))
         );
         assertEquals("completed", fullReturn.orderStatus());
+        assertEquals("returned", fullReturn.items().get(0).fulfillmentStatus());
         assertNotNull(fullReturn.serviceCompletedAt());
     }
 
@@ -156,5 +160,137 @@ class OrderServiceTest {
 
         ContractException ex = assertThrows(ContractException.class, () -> service.createPrincipalOrder(cmd));
         assertEquals(HttpStatus.CONFLICT, ex.status());
+    }
+
+    @Test
+    void createPrincipalOrderReturnsBookingOrderSummary() {
+        when(branchRepository.existsById(1L)).thenReturn(true);
+        when(orderRepository.findByBookingIdAndOrderKind(99L, "principal")).thenReturn(Optional.empty());
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> {
+            Order order = inv.getArgument(0);
+            if (order.getId() == null) ReflectionTestUtils.setField(order, "id", 502L);
+            return order;
+        });
+        when(orderItemRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+
+        var result = service.createPrincipalOrder(new PrincipalOrderCommand(
+                1L, 99L, 7L, 8L, "VND",
+                List.of(new PrincipalOrderLine("court_fee", null, null, BigDecimal.ONE, new BigDecimal("200000")))
+        ));
+
+        assertEquals(502L, result.orderId());
+        assertEquals(99L, result.bookingId());
+        assertEquals("awaiting_collection", result.orderStatus());
+        assertEquals(0, new BigDecimal("200000.0000").compareTo(result.amountDue()));
+    }
+
+    @Test
+    void customerCanRequestAdditionalServicesOnlyForTheirOwnBookingOrder() {
+        AtomicReference<OrderItem> savedItem = new AtomicReference<>();
+        Order principal = Order.principalForBooking(
+                1L, 99L, 7L, 7L, BigDecimal.ZERO, "VND", java.time.LocalDateTime.now()
+        );
+        ReflectionTestUtils.setField(principal, "id", 499L);
+        when(orderRepository.findById(499L)).thenReturn(Optional.of(principal));
+        when(orderRepository.findByBookingIdAndOrderKind(99L, "principal")).thenReturn(Optional.of(principal));
+        when(branchRepository.existsById(1L)).thenReturn(true);
+        when(serviceCatalog.findAvailableOffering(1L, 100L)).thenReturn(Optional.of(
+                new ServiceCatalog.Offering(100L, 10L, "Vợt", "rental", "cây", new BigDecimal("50000"))
+        ));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> {
+            Order order = inv.getArgument(0);
+            if (order.getId() == null) ReflectionTestUtils.setField(order, "id", 500L);
+            return order;
+        });
+        when(orderItemRepository.saveAll(anyList())).thenAnswer(inv -> {
+            List<OrderItem> items = inv.getArgument(0);
+            if (items.get(0).getId() == null) ReflectionTestUtils.setField(items.get(0), "id", 600L);
+            savedItem.set(items.get(0));
+            return items;
+        });
+        when(orderItemRepository.findByOrderIdOrderByIdAsc(500L))
+                .thenAnswer(inv -> List.of(savedItem.get()));
+
+        OrderView created = service.createCustomerAdditionalOrder(
+                7L, 499L,
+                new CreateCustomerAdditionalOrderRequest(List.of(new ServiceLineRequest(100L, BigDecimal.ONE)))
+        );
+
+        assertEquals(99L, created.bookingId());
+        assertEquals(7L, created.customerAccountId());
+        assertEquals("additional", created.orderKind());
+    }
+
+    @Test
+    void customerCannotRequestServicesForAnotherCustomersOrder() {
+        Order principal = Order.principalForBooking(
+                1L, 99L, 7L, 7L, BigDecimal.ZERO, "VND", java.time.LocalDateTime.now()
+        );
+        ReflectionTestUtils.setField(principal, "id", 499L);
+        when(orderRepository.findById(499L)).thenReturn(Optional.of(principal));
+
+        ContractException ex = assertThrows(ContractException.class, () -> service.createCustomerAdditionalOrder(
+                8L, 499L,
+                new CreateCustomerAdditionalOrderRequest(List.of(new ServiceLineRequest(100L, BigDecimal.ONE)))
+        ));
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.status());
+        verify(orderRepository, org.mockito.Mockito.never()).save(any(Order.class));
+    }
+
+    @Test
+    void staffCannotCreateAdditionalOrderForBookingAtAnotherBranch() {
+        Order principal = Order.principalForBooking(
+                1L, 99L, 7L, 7L, BigDecimal.ZERO, "VND", java.time.LocalDateTime.now()
+        );
+        when(branchRepository.existsById(2L)).thenReturn(true);
+        when(orderRepository.findByBookingIdAndOrderKind(99L, "principal")).thenReturn(Optional.of(principal));
+
+        ContractException ex = assertThrows(ContractException.class, () -> service.createAdditionalOrder(
+                2L, 3L,
+                new vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateAdditionalOrderRequest(
+                        99L, 7L, List.of(new ServiceLineRequest(100L, BigDecimal.ONE))
+                )
+        ));
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.status());
+        verify(orderRepository, org.mockito.Mockito.never()).save(any(Order.class));
+    }
+
+    @Test
+    void staffCanCreateAdditionalOrderForBookingAtTheirBranch() {
+        AtomicReference<OrderItem> savedItem = new AtomicReference<>();
+        Order principal = Order.principalForBooking(
+                1L, 99L, 7L, 7L, BigDecimal.ZERO, "VND", java.time.LocalDateTime.now()
+        );
+        ReflectionTestUtils.setField(principal, "id", 499L);
+        when(branchRepository.existsById(1L)).thenReturn(true);
+        when(orderRepository.findByBookingIdAndOrderKind(99L, "principal")).thenReturn(Optional.of(principal));
+        when(serviceCatalog.findAvailableOffering(1L, 100L)).thenReturn(Optional.of(
+                new ServiceCatalog.Offering(100L, 10L, "Vợt", "rental", "cây", new BigDecimal("50000"))
+        ));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> {
+            Order order = inv.getArgument(0);
+            if (order.getId() == null) ReflectionTestUtils.setField(order, "id", 500L);
+            return order;
+        });
+        when(orderItemRepository.saveAll(anyList())).thenAnswer(inv -> {
+            List<OrderItem> items = inv.getArgument(0);
+            if (items.get(0).getId() == null) ReflectionTestUtils.setField(items.get(0), "id", 600L);
+            savedItem.set(items.get(0));
+            return items;
+        });
+        when(orderItemRepository.findByOrderIdOrderByIdAsc(500L))
+                .thenAnswer(inv -> List.of(savedItem.get()));
+
+        OrderView created = service.createAdditionalOrder(1L, 8L,
+                new vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateAdditionalOrderRequest(
+                        99L, 7L, List.of(new ServiceLineRequest(100L, BigDecimal.ONE))
+                ));
+
+        assertEquals("additional", created.orderKind());
+        assertEquals(99L, created.bookingId());
+        assertEquals(7L, created.customerAccountId());
+        assertEquals(8L, created.createdByAccountId());
     }
 }

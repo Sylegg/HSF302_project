@@ -146,6 +146,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return 'Guest';
   });
 
+  // A live backend session is authoritative for the role.
+  const backendRole = useAccountSession()?.account?.role;
   useEffect(() => {
     if (!accountSession || accountSession.loading) return;
     const acct = accountSession.account;
