@@ -28,13 +28,11 @@ type OtpChallengeView = {
   purpose: string;
   expiresAt: string;
   resendCooldownSeconds: number;
-  devOtp?: string;
 };
 
 type VerifyNavState = {
   email?: string;
   purpose?: string;
-  devOtp?: string;
   resendCooldownSeconds?: number;
 };
 
@@ -321,7 +319,6 @@ export const RegisterPage: React.FC = () => {
         state: {
           email: challenge.email,
           purpose: challenge.purpose,
-          devOtp: challenge.devOtp,
           resendCooldownSeconds: challenge.resendCooldownSeconds,
         } satisfies VerifyNavState,
       });
@@ -478,7 +475,6 @@ export const VerifyOtpPage: React.FC = () => {
   const navState = (location.state ?? {}) as VerifyNavState;
   const [email, setEmail] = useState(navState.email ?? searchParams.get('email') ?? '');
   const [purpose, setPurpose] = useState(navState.purpose ?? 'REGISTRATION');
-  const [devOtpHint, setDevOtpHint] = useState<string | undefined>(navState.devOtp);
   const [otp, setOtp] = useState('');
   const [countdown, setCountdown] = useState(navState.resendCooldownSeconds ?? 60);
   const [otpError, setOtpError] = useState<string | undefined>();
@@ -535,7 +531,6 @@ export const VerifyOtpPage: React.FC = () => {
         purpose,
       });
       setPurpose(challenge.purpose);
-      setDevOtpHint(challenge.devOtp);
       setCountdown(challenge.resendCooldownSeconds || 60);
       addToast('Đã gửi mã OTP mới vào email của bạn', 'info');
     } catch (error) {
@@ -579,14 +574,6 @@ export const VerifyOtpPage: React.FC = () => {
                       <span className="font-medium text-ink">{email || 'của bạn'}</span>.
                     </p>
                   </div>
-
-                  {devOtpHint && (
-                      <InlineBanner
-                          tone="info"
-                          title={`Mã OTP môi trường dev: ${devOtpHint}`}
-                          description="Hiển thị tự động khi backend chạy ở chế độ dev để thuận tiện kiểm thử."
-                      />
-                  )}
 
                   <form onSubmit={handleVerify} className="space-y-5">
                     {!navState.email && !searchParams.get('email') && (
@@ -639,7 +626,6 @@ export const ForgotPasswordPage: React.FC = () => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [email, setEmail] = useState('');
   const [purpose, setPurpose] = useState('PASSWORD_RESET');
-  const [devOtpHint, setDevOtpHint] = useState<string | undefined>();
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [countdown, setCountdown] = useState(0);
@@ -669,7 +655,6 @@ export const ForgotPasswordPage: React.FC = () => {
       });
       setEmail(challenge.email);
       setPurpose(challenge.purpose);
-      setDevOtpHint(challenge.devOtp);
       setCountdown(challenge.resendCooldownSeconds || 60);
       setStep(2);
       addToast('Đã gửi mã khôi phục gồm 6 chữ số', 'info');
@@ -717,7 +702,6 @@ export const ForgotPasswordPage: React.FC = () => {
         purpose,
       });
       setPurpose(challenge.purpose);
-      setDevOtpHint(challenge.devOtp);
       setCountdown(challenge.resendCooldownSeconds || 60);
       addToast('Đã gửi lại mã OTP khôi phục', 'info');
     } catch (error) {
@@ -769,14 +753,6 @@ export const ForgotPasswordPage: React.FC = () => {
 
             {step === 2 && (
                 <form onSubmit={handleStep2} className="space-y-4 pt-2">
-                  {devOtpHint && (
-                      <InlineBanner
-                          tone="info"
-                          title={`Mã OTP môi trường dev: ${devOtpHint}`}
-                          description="Hiển thị tự động khi backend chạy ở chế độ dev để thuận tiện kiểm thử."
-                      />
-                  )}
-
                   <div className="space-y-1.5">
                     <span className="block text-sm font-medium text-ink">Mã xác thực OTP 6 chữ số</span>
                     <OtpInput6 value={otp} onChange={setOtp} />
