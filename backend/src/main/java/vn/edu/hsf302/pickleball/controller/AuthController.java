@@ -58,16 +58,20 @@ class AuthController {
 
     @GetMapping("/me")
     ResponseEntity<AuthenticatedAccount> me(Authentication authentication) {
-        var account = ((AccountPrincipal) authentication.getPrincipal()).actor();
-        var branchId = account.staffBranchId();
+        var principal = (AccountPrincipal) authentication.getPrincipal();
+        var branchId = principal.staffBranchId();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new AuthenticatedAccount(Long.toString(account.accountId()), account.role(),
+                .body(new AuthenticatedAccount(Long.toString(principal.accountId()), principal.displayName(),
+                        principal.email(), principal.phone(), principal.actor().role(),
+                        branchId == null ? null : branchId.toString(),
                         branchId == null ? null : branchId.toString()));
     }
 
     record LoginRequest(@NotBlank @Size(max = 254) String identifier, @NotBlank @Size(max = 255) String password) {}
     record CsrfView(String headerName, String token) {}
-    record AuthenticatedAccount(String accountId, String role,
+    record AuthenticatedAccount(String accountId, String displayName, String email, String phone, String role,
+                                @JsonInclude(JsonInclude.Include.NON_NULL)
+                                String branchId,
                                 @JsonInclude(JsonInclude.Include.NON_NULL)
                                 String staffBranchId) {}
 }

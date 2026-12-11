@@ -92,10 +92,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     (import.meta.env.DEV && pathname === tv2DemoLoginPath);
 
   const isOpsOrAdminRole = role === 'Staff' || role === 'Admin';
-  const actualStaffBranchId = account?.staffBranchId || staffAssignedBranchId;
+  const actualStaffBranchId = account?.branchId || account?.staffBranchId || currentUser?.branchId || staffAssignedBranchId;
   const assignedBranch = branches.find((b) => b.id === actualStaffBranchId);
   const assignedBranchLabel = assignedBranch?.name
-    || (account?.staffBranchId ? `Chi nhánh #${account.staffBranchId}` : 'Chi nhánh Quận 1');
+    || (actualStaffBranchId ? `Chi nhánh #${actualStaffBranchId}` : 'Chi nhánh Quận 1');
 
   const publicNavItems = [
     { to: '/availability', label: 'Đặt sân lẻ' },

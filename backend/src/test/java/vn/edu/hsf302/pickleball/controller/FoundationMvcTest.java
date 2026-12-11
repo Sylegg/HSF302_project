@@ -2,6 +2,7 @@ package vn.edu.hsf302.pickleball.controller;
 
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -83,6 +84,8 @@ class FoundationMvcTest {
         var account = mock(Account.class);
         when(account.getId()).thenReturn(17L);
         when(account.getPhone()).thenReturn("+12025550101");
+        when(account.getDisplayName()).thenReturn("Staff Demo");
+        when(account.getEmail()).thenReturn("staff@example.test");
         when(account.getRole()).thenReturn("staff");
         when(account.getStaffBranchId()).thenReturn(5L);
         when(account.getPasswordHash()).thenReturn("unused");
@@ -94,6 +97,15 @@ class FoundationMvcTest {
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         mvc.perform(get(API + "/ops/branches/5/dashboard").with(user(staff)))
                 .andExpect(status().isNotFound());
+        mvc.perform(get(API + "/auth/me").with(user(staff)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accountId").value("17"))
+                .andExpect(jsonPath("$.displayName").value("Staff Demo"))
+                .andExpect(jsonPath("$.email").value("staff@example.test"))
+                .andExpect(jsonPath("$.phone").value("+12025550101"))
+                .andExpect(jsonPath("$.role").value("staff"))
+                .andExpect(jsonPath("$.branchId").value("5"))
+                .andExpect(jsonPath("$.staffBranchId").value("5"));
         when(accounts.findById(17L)).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("offline"));
         mvc.perform(get(API + "/ops/branches/5/dashboard").with(user(staff)))
                 .andExpect(status().isServiceUnavailable())
@@ -110,7 +122,10 @@ class FoundationMvcTest {
         var account = mock(Account.class);
         when(account.getId()).thenReturn(42L);
         when(account.getPhone()).thenReturn("+12025550102");
+        when(account.getDisplayName()).thenReturn("Customer Demo");
+        when(account.getEmail()).thenReturn("customer@example.test");
         when(account.getRole()).thenReturn("customer");
+        when(account.getStaffBranchId()).thenReturn(null);
         when(account.getPasswordHash()).thenReturn(passwords.encode("demo-password"));
         when(account.isActive()).thenReturn(true);
         when(accounts.findByPhone("+12025550102")).thenReturn(Optional.of(account));
@@ -130,9 +145,19 @@ class FoundationMvcTest {
         mvc.perform(post(API + "/auth/login").session(session).header("X-CSRF-TOKEN", token)
                         .contentType("application/json").content(LOGIN))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.accountId").value("42"))
-                .andExpect(jsonPath("$.role").value("customer")).andExpect(jsonPath("$.password").doesNotExist());
+                .andExpect(jsonPath("$.displayName").value("Customer Demo"))
+                .andExpect(jsonPath("$.email").value("customer@example.test"))
+                .andExpect(jsonPath("$.phone").value("+12025550102"))
+                .andExpect(jsonPath("$.role").value("customer"))
+                .andExpect(jsonPath("$.branchId").doesNotExist())
+                .andExpect(jsonPath("$.password").doesNotExist());
         org.junit.jupiter.api.Assertions.assertNotEquals(initialSessionId, session.getId());
-        mvc.perform(get(API + "/auth/me").session(session)).andExpect(status().isOk());
+        mvc.perform(get(API + "/auth/me").session(session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.accountId").value("42"))
+                .andExpect(jsonPath("$.displayName").value("Customer Demo"))
+                .andExpect(jsonPath("$.email").value("customer@example.test"))
+                .andExpect(jsonPath("$.phone").value("+12025550102"))
+                .andExpect(jsonPath("$.role").value("customer"));
         mvc.perform(post(API + "/auth/logout").session(session).header("X-CSRF-TOKEN", token))
                 .andExpect(status().isForbidden());
 
@@ -142,5 +167,26 @@ class FoundationMvcTest {
                 .andExpect(status().isNoContent());
         org.junit.jupiter.api.Assertions.assertTrue(session.isInvalid());
         mvc.perform(get(API + "/auth/me")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void blankDisplayNameFallsBackToEmailOrPhone() {
+        var withEmail = mock(Account.class);
+        when(withEmail.getId()).thenReturn(1L);
+        when(withEmail.getPhone()).thenReturn("0900000003");
+        when(withEmail.getPasswordHash()).thenReturn("unused");
+        when(withEmail.getRole()).thenReturn("customer");
+        when(withEmail.getDisplayName()).thenReturn("  ");
+        when(withEmail.getEmail()).thenReturn("customer@example.test");
+        assertEquals("customer@example.test", new AccountPrincipal(withEmail).displayName());
+
+        var withoutEmail = mock(Account.class);
+        when(withoutEmail.getId()).thenReturn(2L);
+        when(withoutEmail.getPhone()).thenReturn("0900000003");
+        when(withoutEmail.getPasswordHash()).thenReturn("unused");
+        when(withoutEmail.getRole()).thenReturn("customer");
+        when(withoutEmail.getDisplayName()).thenReturn(null);
+        when(withoutEmail.getEmail()).thenReturn(" ");
+        assertEquals("0900000003", new AccountPrincipal(withoutEmail).displayName());
     }
 }
