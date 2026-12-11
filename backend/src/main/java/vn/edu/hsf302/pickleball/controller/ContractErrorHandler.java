@@ -31,7 +31,7 @@ class ContractErrorHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler({BadCredentialsException.class, AccountStatusException.class})
     ProblemDetail invalidCredentials() {
         return ProblemResponses.problem(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS",
-                "Thông tin đăng nhập không hợp lệ.");
+                "Thông tin đăng nhập không hợp lệ. Nếu tài khoản chưa xác thực OTP, hãy xác minh email; tài khoản bị khóa cần Admin hỗ trợ.");
     }
 
     @ExceptionHandler(AccessDeniedException.class)

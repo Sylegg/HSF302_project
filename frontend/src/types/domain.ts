@@ -26,7 +26,8 @@ export type ServiceFulfillmentStatus =
   | 'confirmed_available'
   | 'delivered'
   | 'partially_returned'
-  | 'returned';
+  | 'returned'
+  | 'cancelled';
 
 export interface TimeRange {
   open: string;

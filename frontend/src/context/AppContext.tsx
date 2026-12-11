@@ -55,7 +55,7 @@ interface AppContextValue {
   role: UserRole;
   setRole: (r: UserRole) => void;
   logout: () => void;
-  currentUser: UserAccount | null;
+  currentUser: (UserAccount & { source: 'backend' | 'mock' }) | null;
   staffAssignedBranchId: string;
   adminBranchFilter: string; // 'all' or branchId
   setAdminBranchFilter: (b: string) => void;
@@ -135,6 +135,7 @@ function restoreTournamentCatalog(raw: string | null, current: Tournament[]): To
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const accountSession = useAccountSession();
   const [role, setRoleState] = useState<UserRole>(() => {
     try {
       const stored = window.localStorage.getItem(roleStorageKey);
@@ -145,8 +146,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return 'Guest';
   });
 
-  // A live backend session is authoritative for the role.
-  const backendRole = useAccountSession()?.account?.role;
+  useEffect(() => {
+    if (!accountSession || accountSession.loading) return;
+    const acct = accountSession.account;
+    if (acct) {
+      setRoleState(acct.role === 'admin' ? 'Admin' : acct.role === 'staff' ? 'Staff' : 'Customer');
+    } else {
+      setRoleState('Guest');
+    }
+  }, [accountSession?.account, accountSession?.loading]);
+
+  const backendRole = accountSession?.account?.role;
   useEffect(() => {
     if (!backendRole) return;
     const next: UserRole = backendRole === 'admin' ? 'Admin' : backendRole === 'staff' ? 'Staff' : 'Customer';
@@ -239,11 +249,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const currentUser = useMemo(() => {
+    if (accountSession?.loading) return null;
+    const account = accountSession?.account;
+    if (account) {
+      const backendRole: Exclude<UserRole, 'Guest'> = account.role === 'admin' ? 'Admin'
+        : account.role === 'staff' ? 'Staff' : 'Customer';
+      const name = account.displayName?.trim() || account.email?.trim() || account.phone?.trim() || '';
+      return {
+        id: account.accountId,
+        name,
+        phone: account.phone,
+        email: account.email,
+        role: backendRole,
+        branchId: account.branchId ?? account.staffBranchId,
+        status: 'active' as const,
+        createdAt: '',
+        loyaltyPoints: 0,
+        totalBookings: 0,
+        recentLogins: [],
+        source: 'backend' as const,
+      };
+    }
     if (role === 'Guest') return null;
-    if (role === 'Customer') return accounts.find((a) => a.id === 'u-cust-1') || null;
-    if (role === 'Staff') return accounts.find((a) => a.id === 'u-staff-q1') || null;
-    return accounts.find((a) => a.id === 'u-admin') || null;
-  }, [role, accounts]);
+    const mockUser = role === 'Customer'
+      ? accounts.find((a) => a.id === 'u-cust-1')
+      : role === 'Staff'
+        ? accounts.find((a) => a.id === 'u-staff-q1')
+        : accounts.find((a) => a.id === 'u-admin');
+    return mockUser ? { ...mockUser, source: 'mock' as const } : null;
+  }, [accountSession?.account, accountSession?.loading, role, accounts]);
 
   const effectiveBranchId = useMemo(() => {
     if (role === 'Staff') return staffAssignedBranchId;

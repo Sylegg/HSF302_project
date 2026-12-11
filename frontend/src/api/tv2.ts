@@ -9,6 +9,9 @@ export class ApiError extends Error {
 
 export function apiMessage(error: unknown) {
   if (!(error instanceof ApiError)) return 'Không kết nối được máy chủ. Vui lòng thử lại.';
+  if (error.problem?.code === 'INVALID_CREDENTIALS') {
+    return 'Thông tin đăng nhập không hợp lệ. Nếu tài khoản chưa xác thực OTP, hãy xác minh email; tài khoản bị khóa cần Admin hỗ trợ.';
+  }
   const fields = error.problem?.fieldErrors?.map(({ field, message }) => `${field}: ${message}`).join(' ');
   if (fields) return fields;
   if (error.status === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
@@ -50,7 +53,15 @@ export async function api<T>(path: string, method: Method = 'GET', data?: unknow
 export type Id = string;
 export type Money = string;
 export type Page<T> = {items: T[]; page: number; size: number; totalItems: number};
-export type Account = {accountId: Id; role: 'admin' | 'staff' | 'customer'; staffBranchId?: Id};
+export type Account = {
+  accountId: Id;
+  displayName: string;
+  email: string;
+  phone: string;
+  role: 'admin' | 'staff' | 'customer';
+  branchId?: Id;
+  staffBranchId?: Id;
+};
 export type BranchOption = {branchId: Id; name: string};
 export type Active = 'active' | 'inactive';
 export type Hour = {isoWeekday: number; openTime: string; closeTime: string};
@@ -62,7 +73,8 @@ export type PriceRule = {courtTypeId: Id; dayGroup: 'weekday' | 'weekend'; start
 export type Price = {priceId: Id; branchId: Id; rule: PriceRule};
 export type Service = {serviceId: Id; name: string; kind: 'rental' | 'sale'; unitLabel: string};
 export type Offering = {offeringId: Id; branchId: Id; serviceId: Id; unitPrice: Money;
-  availabilityStatus: 'available' | 'unavailable'};
+  availabilityStatus: 'available' | 'unavailable'; serviceName?: string; serviceKind?: 'rental' | 'sale';
+  unitLabel?: string};
 export type Maintenance = {maintenanceId: Id; courtIds: Id[]; startsAt: string; endsAt: string; status: string};
 export type Availability = {branchId: Id; courtTypeId: Id; available: boolean; availableCourtCount: number;
   checkedAt: string; quote?: {courtFee: Money; total: Money; currency: string} | null};

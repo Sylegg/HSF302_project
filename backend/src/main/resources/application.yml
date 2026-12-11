@@ -1,4 +1,6 @@
 spring:
+  profiles:
+    default: dev
   application:
     name: pickleball
   datasource:
@@ -25,6 +27,18 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+            required: true
 server:
   servlet:
     session:

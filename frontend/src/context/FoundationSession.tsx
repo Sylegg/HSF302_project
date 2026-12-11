@@ -36,14 +36,19 @@ function rememberDemoIdentity(identity: DemoIdentity | null) {
 const sessionPaths = new Set([
   '/availability', '/admin/branches', '/admin/courts', '/admin/court-types',
   '/admin/prices', '/admin/services', '/ops/maintenance', '/ops/service-offerings',
-  '/admin/tournaments', '/ops/tournaments', '/tournaments', '/demo/admin/tournaments', '/demo/ops/tournaments',
+  '/admin/accounts', '/admin/tournaments', '/ops/tournaments', '/tournaments',
+  '/demo/admin/tournaments', '/demo/ops/tournaments',
   '/bookings', '/bookings/new', '/recurring/new', '/ops/bookings',
 ]);
 
 export function FoundationSession({ children }: {children: ReactNode}) {
   const pathname = useLocation().pathname.toLowerCase().replace(/\/+$/, '') || '/';
-  const active = sessionPaths.has(pathname) || /^\/(tournaments|bookings|recurring)\/[^/]+$/.test(pathname) || (import.meta.env.DEV && pathname === tv2DemoLoginPath);
-  const observeSession = active || import.meta.env.DEV;
+  const active = sessionPaths.has(pathname)
+    || /^\/(?:ops\/)?orders(?:\/|$)/.test(pathname)
+    || /^\/(?:bookings|recurring)(?:\/|$)/.test(pathname)
+    || /^\/tournaments\/[^/]+$/.test(pathname)
+    || (import.meta.env.DEV && pathname === tv2DemoLoginPath);
+  const observeSession = true;
   const [account, setAccount] = useState<Account | null>(null);
   const [demoIdentity, setDemoIdentity] = useState(readDemoIdentity);
   const [loading, setLoading] = useState(true);
