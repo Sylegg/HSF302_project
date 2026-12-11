@@ -52,8 +52,8 @@ export default {
         },
       },
       borderRadius: {
-        card: '16px',
-        control: '10px',
+        card: '6px',
+        control: '4px',
       },
       boxShadow: {
         card: '0 1px 2px rgba(15, 31, 26, 0.06)',
