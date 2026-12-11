@@ -25,7 +25,9 @@ export const ProfilePage: React.FC = () => {
   if (role === 'Guest' || !currentUser) return <Navigate to="/login" replace />;
 
   const isOps = role === 'Admin' || role === 'Staff';
-  const branchName = branches.find((b) => b.id === staffAssignedBranchId)?.name;
+  const assignedBranchId = currentUser.source === 'backend' ? currentUser.branchId : staffAssignedBranchId;
+  const branchName = branches.find((b) => b.id === assignedBranchId)?.name
+    || (assignedBranchId ? `Chi nhánh #${assignedBranchId}` : undefined);
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">
@@ -43,13 +45,15 @@ export const ProfilePage: React.FC = () => {
         </div>
 
         <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-x-8">
-          <InfoRow icon={<Mail className="w-4 h-4" />} label="Email" value={currentUser.email} />
-          <InfoRow icon={<Phone className="w-4 h-4" />} label="Số điện thoại" value={currentUser.phone} />
-          <InfoRow icon={<ShieldCheck className="w-4 h-4" />} label="Ngày tạo tài khoản" value={currentUser.createdAt} />
-          {role === 'Staff' && (
-            <InfoRow icon={<MapPin className="w-4 h-4" />} label="Chi nhánh phân công" value={branchName ?? 'Chi nhánh Quận 1'} />
+          <InfoRow icon={<Mail className="w-4 h-4" />} label="Email" value={currentUser.email || '—'} />
+          <InfoRow icon={<Phone className="w-4 h-4" />} label="Số điện thoại" value={currentUser.phone || '—'} />
+          {currentUser.source === 'mock' && (
+            <InfoRow icon={<ShieldCheck className="w-4 h-4" />} label="Ngày tạo tài khoản" value={currentUser.createdAt} />
           )}
-          {role === 'Customer' && (
+          {role === 'Staff' && (
+            <InfoRow icon={<MapPin className="w-4 h-4" />} label="Chi nhánh phân công" value={branchName ?? '—'} />
+          )}
+          {role === 'Customer' && currentUser.source === 'mock' && (
             <>
               <InfoRow icon={<Ticket className="w-4 h-4" />} label="Điểm thưởng" value={`${formatNumber(currentUser.loyaltyPoints)} điểm`} />
               <InfoRow icon={<CalendarCheck className="w-4 h-4" />} label="Tổng lượt đặt sân" value={`${currentUser.totalBookings} lượt`} />

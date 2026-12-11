@@ -53,7 +53,15 @@ export async function api<T>(path: string, method: Method = 'GET', data?: unknow
 export type Id = string;
 export type Money = string;
 export type Page<T> = {items: T[]; page: number; size: number; totalItems: number};
-export type Account = {accountId: Id; role: 'admin' | 'staff' | 'customer'; staffBranchId?: Id};
+export type Account = {
+  accountId: Id;
+  displayName: string;
+  email: string;
+  phone: string;
+  role: 'admin' | 'staff' | 'customer';
+  branchId?: Id;
+  staffBranchId?: Id;
+};
 export type BranchOption = {branchId: Id; name: string};
 export type Active = 'active' | 'inactive';
 export type Hour = {isoWeekday: number; openTime: string; closeTime: string};

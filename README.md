@@ -15,7 +15,6 @@ Mở PowerShell 7.2 trở lên từ thư mục gốc:
 cd backend
 $env:DB_USER = Read-Host 'Tài khoản SQL Server'
 $env:DB_PASSWORD = Read-Host 'Mật khẩu SQL Server' -MaskInput
-$env:SPRING_PROFILES_ACTIVE = 'dev'
 $env:SERVER_ADDRESS = '127.0.0.1'
 $env:SERVER_PORT = '8080'
 $env:SESSION_COOKIE_SECURE = 'false'
@@ -23,6 +22,7 @@ $env:SESSION_COOKIE_SECURE = 'false'
 ```
 
 Backend mặc định kết nối SQL Server local ở cổng `1433`. Đặt `DB_URL` trước khi chạy nếu cần dùng máy chủ, cổng hoặc cấu hình JDBC khác. Flyway chạy migration khi backend khởi động.
+`application.yml` đặt `spring.profiles.default: dev`, nên chạy local không cần chọn profile. `SPRING_PROFILES_ACTIVE=test` hoặc `SPRING_PROFILES_ACTIVE=prod` sẽ ghi đè profile mặc định.
 
 Mở PowerShell thứ hai ở thư mục gốc:
 
@@ -36,7 +36,7 @@ Mở `http://127.0.0.1:5173`. Vite chuyển tiếp `/api` đến Backend tại `
 
 ### 3. Đăng nhập bằng tài khoản demo
 
-Profile `dev` tạo dữ liệu mẫu tại **Chi nhánh Demo**. `DEV_SAMPLE_PASSWORD` là mật khẩu chung cho tài khoản mẫu, tối thiểu 12 ký tự và tối đa 72 byte UTF-8; nếu không đặt biến này, giá trị mặc định là `CourtLine@2026`. Khi ứng dụng khởi động, các tài khoản mẫu bên dưới được đồng bộ lại mật khẩu này. Đăng nhập bằng số điện thoại tại `/login`; route `/tv2/demo-login` chỉ dành cho dữ liệu demo TV2.
+Profile `dev` (mặc định khi không chỉ định profile khác) tạo dữ liệu mẫu tại **Chi nhánh Demo**. `DEV_SAMPLE_PASSWORD` là mật khẩu chung cho tài khoản mẫu, tối thiểu 12 ký tự và tối đa 72 byte UTF-8; nếu không đặt biến này, giá trị mặc định là `CourtLine@2026`. Khi ứng dụng khởi động, các tài khoản mẫu bên dưới được đồng bộ lại mật khẩu này. Đăng nhập bằng số điện thoại tại `/login`; route `/tv2/demo-login` chỉ dành cho dữ liệu demo TV2.
 
 | Vai trò | Số điện thoại | Màn hình để kiểm tra |
 | --- | --- | --- |
