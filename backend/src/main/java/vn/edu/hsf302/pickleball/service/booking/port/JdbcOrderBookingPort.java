@@ -35,11 +35,15 @@ class JdbcOrderBookingPort implements OrderBookingPort {
         return orderId;
     }
 
+    /** Đổi giá sân của Order chính và giữ các khoản HLV đã ghi. */
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void updateAmount(long bookingId, BigDecimal amount) {
         var order = find(bookingId).orElseThrow();
-        sql.update("UPDATE dbo.orders SET amount_due = ? WHERE order_id = ?", amount, order.orderId());
+        sql.update("""
+                UPDATE dbo.orders SET amount_due = ? + (SELECT COALESCE(SUM(line_amount), 0)
+                    FROM dbo.order_item WHERE order_id = ? AND item_kind <> 'court_fee') WHERE order_id = ?
+                """, amount, order.orderId(), order.orderId());
         sql.update("""
                 UPDATE dbo.order_item SET unit_price = ?, line_amount = ?
                 WHERE order_id = ? AND item_kind = 'court_fee'

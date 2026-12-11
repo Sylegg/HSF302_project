@@ -125,7 +125,7 @@ const ManageTournamentsPage = lazy(() =>
     import('./pages/TournamentCoachReportPages').then((m) => ({ default: m.ManageTournamentsPage }))
 );
 const AdminCoachesPage = lazy(() =>
-    import('./pages/TournamentCoachReportPages').then((m) => ({ default: m.AdminCoachesPage }))
+    import('./pages/LiveCoachesPage').then((m) => ({ default: m.LiveCoachesPage }))
 );
 const OpsDashboardPage = lazy(() =>
     import('./pages/LiveReportsPage').then((m) => ({ default: m.OpsDashboardPage }))
