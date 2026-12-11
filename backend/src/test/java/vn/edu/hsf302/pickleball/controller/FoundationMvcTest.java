@@ -3,6 +3,7 @@ package vn.edu.hsf302.pickleball.controller;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -12,7 +13,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.LocalDateTime;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -25,12 +28,16 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import vn.edu.hsf302.pickleball.config.AccountPrincipal;
 import vn.edu.hsf302.pickleball.config.SecurityConfiguration;
+import vn.edu.hsf302.pickleball.controller.account.AccountController;
+import vn.edu.hsf302.pickleball.dto.account.AccountApi.OtpChallengeView;
+import vn.edu.hsf302.pickleball.dto.account.AccountApi.RegisterRequest;
 import vn.edu.hsf302.pickleball.entity.account.Account;
 import vn.edu.hsf302.pickleball.repository.account.AccountRepository;
+import vn.edu.hsf302.pickleball.service.account.AccountService;
 import vn.edu.hsf302.pickleball.service.VenueSummary;
 
 @ActiveProfiles("dev")
-@WebMvcTest({AuthController.class, HomeController.class, RulesController.class})
+@WebMvcTest({AccountController.class, AuthController.class, HomeController.class, RulesController.class})
 @Import(SecurityConfiguration.class)
 class FoundationMvcTest {
     private static final String API = "/api/v1";
@@ -42,6 +49,7 @@ class FoundationMvcTest {
     @Autowired ObjectMapper json;
     @Autowired PasswordEncoder passwords;
     @MockitoBean AccountRepository accounts;
+    @MockitoBean AccountService accountService;
     @MockitoBean VenueSummary branches;
     @MockitoBean JdbcTemplate jdbc;
 
@@ -77,6 +85,61 @@ class FoundationMvcTest {
                 .andExpect(status().isForbidden());
         mvc.perform(get(API + "/missing").with(user("demo").roles("CUSTOMER")))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void registrationEndpointReturnsChallengeForVerificationPage() throws Exception {
+        when(accountService.registerCustomer(any(RegisterRequest.class))).thenReturn(
+                new OtpChallengeView("renewed@example.com", "registration", LocalDateTime.now().plusMinutes(10), 60, null)
+        );
+
+        mvc.perform(post(API + "/auth/register").with(csrf())
+                        .contentType("application/json")
+                        .content(json.writeValueAsString(new RegisterRequest(
+                                "Updated Customer", "0901234567", "renewed@example.com", "NewPassword456"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.email").value("renewed@example.com"))
+                .andExpect(jsonPath("$.purpose").value("registration"))
+                .andExpect(jsonPath("$.resendCooldownSeconds").value(60));
+    }
+
+    @Test
+    void pendingCustomerCannotLoginUntilVerifiedAndOnlyUpdatedPasswordWorks() throws Exception {
+        var account = mock(Account.class);
+        AtomicReference<Boolean> active = new AtomicReference<>(false);
+        String oldPassword = "OldPassword123";
+        String newPassword = "NewPassword456";
+        AtomicReference<String> passwordHash = new AtomicReference<>(passwords.encode(oldPassword));
+        when(account.getId()).thenReturn(43L);
+        when(account.getPhone()).thenReturn("0901234567");
+        when(account.getDisplayName()).thenReturn("Pending Customer");
+        when(account.getEmail()).thenReturn("pending@example.test");
+        when(account.getRole()).thenReturn("customer");
+        when(account.getStaffBranchId()).thenReturn(null);
+        when(account.getPasswordHash()).thenAnswer(invocation -> passwordHash.get());
+        when(account.isActive()).thenAnswer(invocation -> active.get());
+        when(accounts.findByPhone("0901234567")).thenReturn(Optional.of(account));
+
+        String newPasswordRequest = json.writeValueAsString(
+                java.util.Map.of("identifier", "0901234567", "password", newPassword)
+        );
+        mvc.perform(post(API + "/auth/login").with(csrf())
+                        .contentType("application/json").content(newPasswordRequest))
+                .andExpect(status().isUnauthorized());
+
+        active.set(true);
+        passwordHash.set(passwords.encode(newPassword));
+        String oldPasswordRequest = json.writeValueAsString(
+                java.util.Map.of("identifier", "0901234567", "password", oldPassword)
+        );
+        mvc.perform(post(API + "/auth/login").with(csrf())
+                        .contentType("application/json").content(oldPasswordRequest))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(API + "/auth/login").with(csrf())
+                        .contentType("application/json").content(newPasswordRequest))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.displayName").value("Pending Customer"));
     }
 
     @Test
