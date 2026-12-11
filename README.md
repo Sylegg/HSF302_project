@@ -9,7 +9,9 @@ Dự án môn học HSF302 về quản lý và vận hành sân pickleball.
 
 Cài JDK 21, Node.js 22 trở lên và SQL Server 2019 trở lên. Tạo database `HSF302_Foundation_Dev` với compatibility level từ 150. Tài khoản SQL Server cần quyền chạy migration và thao tác dữ liệu.
 
-Mở PowerShell 7.2 trở lên từ thư mục gốc:
+Khi đã có `backend/.env`, chạy `mvn spring-boot:run` từ thư mục gốc hoặc `backend/`. Spring Boot đọc file này theo cú pháp Java Properties. Maven chuẩn bị thư viện xác thực SQL Server trên Windows x64. File `.env` dùng cho máy local và được Git bỏ qua.
+
+Nếu dùng SQL Authentication và cấu hình bằng biến môi trường, mở PowerShell 7.2 trở lên từ thư mục gốc:
 
 ```powershell
 cd backend
@@ -32,7 +34,7 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Mở `http://127.0.0.1:5173`. Vite chuyển tiếp `/api` đến Backend tại `127.0.0.1:8080` để UI dùng session cookie và CSRF cùng origin. Trang `/rules` mở được ngay với vai trò khách.
+Mở `http://localhost:5173`. Vite chuyển tiếp `/api` đến backend để UI dùng session cookie và CSRF cùng origin. Trang `/rules` mở được ngay với vai trò khách.
 
 ### 3. Đăng nhập bằng tài khoản demo
 
