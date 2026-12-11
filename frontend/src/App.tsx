@@ -125,13 +125,13 @@ const ManageTournamentsPage = lazy(() =>
     import('./pages/TournamentCoachReportPages').then((m) => ({ default: m.ManageTournamentsPage }))
 );
 const AdminCoachesPage = lazy(() =>
-    import('./pages/TournamentCoachReportPages').then((m) => ({ default: m.AdminCoachesPage }))
+    import('./pages/LiveCoachesPage').then((m) => ({ default: m.LiveCoachesPage }))
 );
 const OpsDashboardPage = lazy(() =>
-    import('./pages/TournamentCoachReportPages').then((m) => ({ default: m.OpsDashboardPage }))
+    import('./pages/LiveReportsPage').then((m) => ({ default: m.OpsDashboardPage }))
 );
 const ReportsPage = lazy(() =>
-    import('./pages/TournamentCoachReportPages').then((m) => ({ default: m.ReportsPage }))
+    import('./pages/LiveReportsPage').then((m) => ({ default: m.ReportsPage }))
 );
 
 const RequireRole: React.FC<{ allow: UserRole[]; children: React.ReactElement }> = ({ allow, children }) => {
