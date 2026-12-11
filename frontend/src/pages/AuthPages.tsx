@@ -148,7 +148,7 @@ export const LoginPage: React.FC = () => {
     const normalized = trimmed.includes('@') ? trimmed.toLowerCase() : trimmed.replace(/\s+/g, '');
     const errs: { identifier?: string; password?: string } = {};
     if (normalized.length < 3) errs.identifier = 'Vui lòng nhập số điện thoại hoặc email đã đăng ký.';
-    if (!password) errs.password = 'Vui lòng nhập mật khẩu.';
+    if (password.trim().length === 0) errs.password = 'Vui lòng nhập mật khẩu.';
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
