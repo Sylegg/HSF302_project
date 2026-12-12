@@ -38,7 +38,6 @@ import {
   TextInput,
 } from '../components/ui/Primitives';
 import {
-  Drawer,
   ErrorStateScreen,
   Modal,
   PageStateBoundary,
@@ -384,7 +383,7 @@ export const AdminBranchesPage: React.FC = () => {
           </div>
         )}
 
-        <Drawer
+        <Modal
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
           title={editingBranch ? `Sửa ${editingBranch.name}` : 'Thêm chi nhánh mới'}
@@ -408,7 +407,7 @@ export const AdminBranchesPage: React.FC = () => {
             label="Đang hoạt động đón khách"
             description="Tắt nếu chi nhánh đang tạm ngừng sửa chữa lớn."
           />
-        </Drawer>
+        </Modal>
       </div>
     </PageStateBoundary>
   );
@@ -603,8 +602,8 @@ export const AdminCourtsPage: React.FC = () => {
           </div>
         )}
 
-        {/* Drawer: Thêm / Sửa Sân (Hiện cảnh báo số Booking sắp tới khi đổi trạng thái!) */}
-        <Drawer
+        {/* Modal: Thêm / Sửa Sân (Hiện cảnh báo số Booking sắp tới khi đổi trạng thái!) */}
+        <Modal
           open={courtDrawerOpen}
           onClose={() => setCourtDrawerOpen(false)}
           title={editCourt ? `Chỉnh sửa sân ${editCourt.code}` : 'Thêm sân mới'}
@@ -677,7 +676,7 @@ export const AdminCourtsPage: React.FC = () => {
             onChange={(e) => setCNote(e.target.value)}
             placeholder="Ví dụ: Bảo dưỡng đèn LED…"
           />
-        </Drawer>
+        </Modal>
 
         {/* Modal: Thêm / Sửa Loại sân */}
         <Modal
@@ -1002,12 +1001,12 @@ export const AdminPricesPage: React.FC = () => {
           </div>
         </section>
 
-        {/* Drawer: Thêm / Sửa Quy tắc giá (Có kiểm tra chồng khung giờ báo lỗi đỏ dưới ô!) */}
-        <Drawer
+        {/* Modal: Thêm / Sửa Quy tắc giá (Có kiểm tra chồng khung giờ báo lỗi đỏ dưới ô!) */}
+        <Modal
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
           title={editingRule ? 'Chỉnh sửa Quy tắc giá' : 'Thêm Quy tắc giá mới'}
-          subtitle="Hệ thống kiểm tra tự động không cho phép 2 quy tắc chồng khung giờ."
+          description="Hệ thống kiểm tra tự động không cho phép 2 quy tắc chồng khung giờ."
           footer={
             <>
               <Button variant="secondary" onClick={() => setDrawerOpen(false)}>
@@ -1067,7 +1066,7 @@ export const AdminPricesPage: React.FC = () => {
               className="w-full h-10 rounded-control border border-line px-3 text-sm num-tabular bg-surface"
             />
           </div>
-        </Drawer>
+        </Modal>
       </div>
     </PageStateBoundary>
   );

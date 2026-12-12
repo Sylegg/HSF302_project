@@ -2,16 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Wrench } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { localDate, opsBranch, vnd } from '../../api/tv2';
-import type { Account, BranchOption, CourtSchedule, ScheduleAllocation } from '../../api/tv2';
+import type { Account, CourtSchedule, ScheduleAllocation } from '../../api/tv2';
 import { STATUS_LABEL, type Booking } from '../../api/tv3';
 import { CourtScheduleMatrix } from '../../components/domain/CourtScheduleGrid';
-import { Drawer, Modal } from '../../components/ui/Overlays';
+import { Modal } from '../../components/ui/Overlays';
 import { Button } from '../../components/ui/Primitives';
 import { useAccountSession } from '../../context/foundationSessionContext';
+import { useBranchScope } from '../../context/BranchScope';
 import { formatDateVN, minutesToTime, timeToMinutes } from '../../utils/format';
-import { BranchSelect, VenueDataPanel as DataPanel, VenueNotice, useJson, useList } from './Shared';
+import { BranchSelect, VenueDataPanel as DataPanel, VenueNotice, useJson } from './Shared';
 import { VenueDateInput } from './Fields';
-import { backendTime, holdRefreshRemaining, reconcileScheduleSelection, scheduleCellIsOpen } from './scheduleState';
+import { backendTime, holdRefreshRemaining, reconcileScheduleSelection, scheduleCellIsOpen, scheduleRangeIsFree } from './scheduleState';
 import type { RequestTiming, ScheduleCell } from './scheduleState';
 
 const minute = 60_000;
@@ -26,13 +27,9 @@ export function OpsSchedulePage() {
 function ScheduleView({account}: {account: Account}) {
   const navigate = useNavigate();
   const admin = account.role === 'admin';
-  const branches = useList<BranchOption>(admin ? '/admin/branches' : null);
-  const [chosenBranch, chooseBranch] = useState('');
+  const { catalog: branches, branchId: branch, chooseBranch } = useBranchScope();
   const [date, chooseDate] = useState(localDate);
   const [selection, setSelection] = useState(0);
-  const branch = admin
-    ? (branches.data?.find(item => item.branchId === chosenBranch) ?? branches.data?.[0])?.branchId
-    : account.staffBranchId;
   const path = branch && date ? opsBranch(branch) + '/court-schedule?' + new URLSearchParams({date}) : null;
   const schedule = useJson<CourtSchedule>(path, selection, true);
 
@@ -154,12 +151,30 @@ function ScheduleDay({schedule, branchId, date, navigate, refresh, timing, refre
   const currentMinutes = (now - origin) / minute;
   const currentSlot = currentMinutes >= 0 && currentMinutes < 1440
     ? minutesToTime(Math.floor(currentMinutes / 30) * 30) : undefined;
+  function walkInRestriction(cell: ScheduleCell, elapsedMinutes: number) {
+    const startMinute = timeToMinutes(cell.time);
+    if (startMinute <= elapsedMinutes) return 'Khung giờ đã bắt đầu. Chọn một khung giờ sau.';
+    if (!scheduleRangeIsFree(schedule, cell.court, startMinute, 60)) {
+      return 'Walk-in cần ít nhất 60 phút sân trống liên tục trong giờ mở cửa.';
+    }
+    return null;
+  }
+  const walkInError = selected && !selected.allocation ? walkInRestriction(selected, currentMinutes) : null;
+
   function openOperation(path: string, cell: ScheduleCell) {
     const allocation = cell.allocation;
+    if (!allocation && path === '/ops/bookings') {
+      const clickTime = backendTime(schedule.checkedAt, timing, performance.now());
+      if (walkInRestriction(cell, (clickTime - origin) / minute)) {
+        setNow(performance.now());
+        return;
+      }
+    }
     const startTime = allocation ? timeFormat.format(new Date(allocation.startsAt)) : cell.time;
     const endTime = allocation ? timeFormat.format(new Date(allocation.endsAt)) : minutesToTime(timeToMinutes(cell.time) + 30);
     const context = new URLSearchParams({branchId, date, courtId: cell.court.courtId, startTime, endTime});
-    if (allocation?.bookingId) context.set('bookingId', allocation.bookingId);
+    if (allocation?.bookingId) context.set('detailBookingId', allocation.bookingId);
+    else if (path === '/ops/bookings') context.set('walkIn', '1');
     navigate(path + '?' + context);
   }
 
@@ -183,10 +198,10 @@ function ScheduleDay({schedule, branchId, date, navigate, refresh, timing, refre
             const open = scheduleCellIsOpen(schedule, court, minutes);
             if (minutes + 30 <= currentMinutes) return [{kind: 'past', title: 'Đã qua khung giờ'}];
             if (!open) return [{kind: 'closed', title: 'Sân hoặc chi nhánh đóng cửa'}];
-            return [{kind: 'empty', title: 'Còn trống — Bấm để đặt walk-in hoặc lập bảo trì', select: () => select({court, time})}];
+            return [{kind: 'empty', title: 'Còn trống — Bấm để xem thao tác', select: () => select({court, time})}];
           },
         }))} />}
-    {selected?.allocation?.bookingId ? <BookingDrawer cell={selected} bookingId={selected.allocation.bookingId}
+    {selected?.allocation?.bookingId ? <BookingModal cell={selected} bookingId={selected.allocation.bookingId}
       onClose={() => select(null)} onOpen={() => openOperation('/ops/bookings', selected)} />
       : selected && <Modal open onClose={() => select(null)} size="sm"
         title={`${selected.allocation ? 'Sân' : 'Khung trống: Sân'} ${selected.court.courtCode} — ${selected.time}`}
@@ -198,25 +213,27 @@ function ScheduleDay({schedule, branchId, date, navigate, refresh, timing, refre
             ? `Giải #${selected.allocation.tournamentId} · Trận ${selected.allocation.matchNo}`
             : selected.allocation.maintenanceReason}
         </p> : <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Button onClick={() => openOperation('/ops/bookings', selected)}>Đặt khách Walk-in</Button>
+          <Button disabled={Boolean(walkInError)} onClick={() => openOperation('/ops/bookings', selected)}>Đặt khách Walk-in</Button>
           <Button variant="secondary" leftIcon={<Wrench className="w-4 h-4" />}
             onClick={() => openOperation('/ops/maintenance', selected)}>Lập lịch bảo trì</Button>
+          {walkInError && <p className="text-sm text-ink-secondary sm:col-span-2">{walkInError}</p>}
         </div>}
       </Modal>}
   </>;
 }
 
-function BookingDrawer({cell, bookingId, onClose, onOpen}: {cell: ScheduleCell; bookingId: string; onClose: () => void; onOpen: () => void}) {
+function BookingModal({cell, bookingId, onClose, onOpen}: {cell: ScheduleCell; bookingId: string; onClose: () => void; onOpen: () => void}) {
   const allocation = cell.allocation;
   const booking = useJson<Booking>('/bookings/' + encodeURIComponent(bookingId), allocation?.status);
-  return <Drawer open onClose={onClose} title={`Booking #${bookingId}`}
-    subtitle={allocation && `Sân ${cell.court.courtCode} · ${timeFormat.format(new Date(allocation.startsAt))}–${timeFormat.format(new Date(allocation.endsAt))}`}
+  return <Modal open onClose={onClose} title={`Booking #${bookingId}`}
+    description={allocation && `Sân ${cell.court.courtCode} · ${timeFormat.format(new Date(allocation.startsAt))}–${timeFormat.format(new Date(allocation.endsAt))}`}
     footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button>
       <Button onClick={onOpen}>Xử lý Check-in / Check-out</Button></>}>
     <DataPanel {...booking}>
       {booking.data && <div className="space-y-3 text-sm">
         <div className="flex justify-between"><span className="text-ink-secondary">Trạng thái</span>
-          <span>{STATUS_LABEL[booking.data.status]}</span></div>
+          <span>{booking.data.status === 'checked_in' && allocation?.status !== 'in_use'
+            ? 'Đã check-in' : STATUS_LABEL[booking.data.status]}</span></div>
         {booking.data.walkInName && <div className="flex justify-between"><span className="text-ink-secondary">Khách hàng</span>
           <span className="font-semibold">{booking.data.walkInName}</span></div>}
         {booking.data.walkInPhone && <div className="flex justify-between"><span className="text-ink-secondary">Số điện thoại</span>
@@ -225,5 +242,5 @@ function BookingDrawer({cell, bookingId, onClose, onOpen}: {cell: ScheduleCell; 
           <span className="font-bold text-brand">{vnd(booking.data.total)}</span></div>}
       </div>}
     </DataPanel>
-  </Drawer>;
+  </Modal>;
 }

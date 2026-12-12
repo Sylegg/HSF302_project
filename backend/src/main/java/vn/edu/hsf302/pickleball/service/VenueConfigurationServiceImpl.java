@@ -11,7 +11,9 @@ import java.math.BigInteger;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -31,6 +33,7 @@ import vn.edu.hsf302.pickleball.repository.venue.VenueStore;
 @Transactional
 class VenueConfigurationServiceImpl implements VenueConfigurationService {
     private static final Pattern GENERATED_CODE = Pattern.compile("[Ss][0-9]+");
+    private static final DateTimeFormatter LOCAL_DATE_TIME = DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm");
     private final VenueStore store;
 
     VenueConfigurationServiceImpl(VenueStore store) { this.store = store; }
@@ -126,21 +129,30 @@ class VenueConfigurationServiceImpl implements VenueConfigurationService {
         var now = store.now();
         for (long id : ids) {
             var intervals = store.sql().query("""
-                    SELECT starts_at,ends_at FROM dbo.court_allocation
-                    WHERE court_id=? AND ends_at>? AND maintenance_id IS NULL AND
-                    """ + VenueStore.EFFECTIVE, (r,i) -> List.of(VenueSlot.local(VenueStore.dateTime(r, 1)),
-                    VenueSlot.local(VenueStore.dateTime(r, 2))), id, now, now);
+                    SELECT a.starts_at,a.ends_at,c.court_code,a.booking_id,a.match_tournament_id,a.match_no
+                    FROM dbo.court_allocation a JOIN dbo.court c ON c.court_id=a.court_id
+                    WHERE a.court_id=? AND a.ends_at>? AND a.maintenance_id IS NULL AND
+                    """ + VenueStore.EFFECTIVE + " ORDER BY a.starts_at,a.allocation_id",
+                    (r,i) -> new ProtectedAllocation(VenueSlot.local(VenueStore.dateTime(r, 1)),
+                            VenueSlot.local(VenueStore.dateTime(r, 2)), r.getString(3), r.getString(4),
+                            r.getString(5), r.getString(6)), id, now, now);
             for (var interval : intervals) {
-                if (newHours == null || !interval.getFirst().toLocalDate().equals(interval.getLast().toLocalDate())
-                        || !VenueStore.covers(newHours, new VenueSlot(interval.getFirst(), interval.getLast()))) {
-                    throw newHours == null
-                            ? ContractException.scheduleConflict()
-                            : ContractException.conflict("SCHEDULE_CONFLICT",
-                                    "Không thể lưu giờ hoạt động vì thay đổi này ảnh hưởng đến lịch sử dụng sân hiện có.");
+                if (newHours == null) throw ContractException.scheduleConflict();
+                if (!interval.start().toLocalDate().equals(interval.end().toLocalDate())
+                        || !VenueStore.covers(newHours, new VenueSlot(interval.start(), interval.end()))) {
+                    var activity = interval.bookingId() != null ? "Booking #" + interval.bookingId()
+                            : "Trận " + interval.matchNo() + " của giải #" + interval.tournamentId();
+                    throw ContractException.conflict("SCHEDULE_CONFLICT",
+                            "Không thể lưu giờ hoạt động. %s ở sân %s từ %s đến %s bị ảnh hưởng."
+                                    .formatted(activity, interval.courtCode(),
+                                            LOCAL_DATE_TIME.format(interval.start()), LOCAL_DATE_TIME.format(interval.end())));
                 }
             }
         }
     }
+
+    private record ProtectedAllocation(LocalDateTime start, LocalDateTime end, String courtCode,
+                                       String bookingId, String tournamentId, String matchNo) {}
 
     @Override
     public PageView<CourtTypeView> courtTypes(Long branchId, PageQuery page) {

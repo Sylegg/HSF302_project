@@ -11,13 +11,7 @@ export function reconcileScheduleSelection(selected: ScheduleCell | null,
   if (selected.allocation && !allocation) return null;
   const court = schedule.courts.find(row => row.courtId === (allocation?.courtId ?? selected.court.courtId));
   if (!court) return null;
-  if (!allocation) {
-    const cellMinute = minutes(selected.time);
-    const startsAt = Date.parse(schedule.dayStartsAt) + cellMinute * 60_000;
-    const occupied = schedule.allocations.some(row => row.courtId === court.courtId
-      && Date.parse(row.startsAt) < startsAt + 30 * 60_000 && Date.parse(row.endsAt) > startsAt);
-    if (occupied || !scheduleCellIsOpen(schedule, court, cellMinute)) return null;
-  }
+  if (!allocation && !scheduleRangeIsFree(schedule, court, minutes(selected.time), 30)) return null;
   return {...selected, court, allocation};
 }
 
@@ -26,15 +20,23 @@ function minutes(value: string) {
   return hour * 60 + minute;
 }
 
-export function scheduleCellIsOpen(schedule: CourtSchedule, court: ScheduleCourt, start: number) {
+export function scheduleCellIsOpen(schedule: CourtSchedule, court: ScheduleCourt, start: number, duration = 30) {
   if (court.courtStatus !== 'active' || schedule.operatingStatus !== 'active') return false;
   let covered = start;
   for (const hours of schedule.hours) {
     const end = minutes(hours.closeTime);
     if (minutes(hours.openTime) <= covered && end > covered) covered = end;
-    if (covered >= start + 30) return true;
+    if (covered >= start + duration) return true;
   }
   return false;
+}
+
+export function scheduleRangeIsFree(schedule: CourtSchedule, court: ScheduleCourt, start: number, duration: number) {
+  if (!scheduleCellIsOpen(schedule, court, start, duration)) return false;
+  const startsAt = Date.parse(schedule.dayStartsAt) + start * 60_000;
+  const endsAt = startsAt + duration * 60_000;
+  return !schedule.allocations.some(row => row.courtId === court.courtId
+    && Date.parse(row.startsAt) < endsAt && Date.parse(row.endsAt) > startsAt);
 }
 
 export function backendTime(checkedAt: string, timing: RequestTiming, monotonicNow: number) {

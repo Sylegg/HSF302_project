@@ -9,7 +9,6 @@ import {
   ShieldCheck,
   Sparkles,
   Trophy,
-  Users,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { VenueDataPanel as DataPanel, VenueNotice as Notice, useJson, useList } from './tv2/Shared';
@@ -27,10 +26,11 @@ import {
   getVietnameseWeekday,
   timeToMinutes,
 } from '../utils/format';
-import { Button, InlineBanner, SelectInput, StatusBadge } from '../components/ui/Primitives';
+import { Button, InlineBanner, SelectInput } from '../components/ui/Primitives';
 import { PageStateBoundary } from '../components/ui/Overlays';
 import { PickleballCourtSvg } from '../components/domain/PickleballCourtSvg';
 import type { CourtZoneKey } from '../components/domain/PickleballCourtSvg';
+import { PublishedTournamentHighlights } from './TournamentLifecyclePages';
 
 /* =========================================================
    1. TRANG CHỦ CÔNG KHAI (/) — Mode: Persuade
@@ -41,7 +41,6 @@ const branchPhotos = new Map([
 ]);
 
 export const HomePage: React.FC = () => {
-  const { branches: tournamentBranches, tournaments } = useApp();
   const navigate = useNavigate();
   const branchList = useList<BranchOption>('/branches');
   const branches = branchList.data ?? [];
@@ -74,8 +73,6 @@ export const HomePage: React.FC = () => {
     });
     navigate(`/availability?${params.toString()}`);
   };
-
-  const openTournaments = tournaments.filter((t) => t.status !== 'draft');
 
   return (
       <div className="space-y-16">
@@ -209,7 +206,7 @@ export const HomePage: React.FC = () => {
               <div key={loop} className="flex items-center gap-8 shrink-0 pr-8">
                 {[
                   'Đặt sân theo khung 30 phút',
-                  branches.map(branch => branch.name).join(' · ') || 'Tra cứu giờ hoạt động theo chi nhánh',
+                  branches.map(branch => branch.name).join(' · ') || 'Tra cứu sân trống theo chi nhánh',
                   'Giữ sân online 15 phút',
                   'Đặt sân cố định hàng tuần tự kiểm xung đột',
                   'Thuê vợt Carbon T700 & HLV chuẩn quốc tế',
@@ -237,7 +234,7 @@ export const HomePage: React.FC = () => {
                 Hệ thống cụm sân tại CourtLine
               </h2>
               <p className="text-sm text-ink-secondary max-w-2xl">
-                Chọn chi nhánh để xem loại sân, giờ hoạt động và báo giá theo khung giờ.
+                Chọn chi nhánh để xem loại sân, khung giờ còn trống và báo giá.
               </p>
             </div>
             <Link
@@ -273,7 +270,7 @@ export const HomePage: React.FC = () => {
                   <div className="p-5 flex-1 flex flex-col justify-between space-y-4 bg-surface">
                     <p className="flex items-center gap-2 text-sm text-ink-secondary">
                       <Clock className="w-4 h-4 text-brand shrink-0" aria-hidden="true" />
-                      Xem giờ hoạt động và báo giá theo khung giờ.
+                      Tra cứu sân trống và báo giá theo khung giờ.
                     </p>
                     <div className="pt-3.5 border-t border-line flex justify-end">
                       <Button
@@ -329,7 +326,7 @@ export const HomePage: React.FC = () => {
                   step: 'Bước 3',
                   icon: ShieldCheck,
                   title: 'Nhận mã sân tự động & QR Check-in',
-                  desc: 'Thanh toán online nhận ngay mã sân cố định (như Q1-04) và mã QR check-in tại quầy, hoặc chọn thanh toán tại sân.',
+                  desc: 'Thanh toán online hoặc tại sân. Xem thông tin sân và mã đặt chỗ trong chi tiết booking.',
                 },
               ].map((item) => {
                 const Icon = item.icon;
@@ -385,68 +382,7 @@ export const HomePage: React.FC = () => {
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {openTournaments.map((trn) => {
-              const branch = tournamentBranches.find((b) => b.id === trn.branchId);
-              const approvedOrPending = trn.teams.filter((t) => t.status !== 'rejected').length;
-              return (
-                <article
-                  key={trn.id}
-                  className="card-surface overflow-hidden flex flex-col justify-between interactive-lift hover:shadow-elevated transition-shadow duration-200"
-                >
-                  <div className="bg-[#073B2A] px-6 py-4 text-white space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <StatusBadge status={trn.status} />
-                      <span className="text-xs font-medium text-white/85 inline-flex items-center gap-1.5 num-tabular">
-                        <Calendar className="w-3.5 h-3.5 text-lime-ball shrink-0" aria-hidden="true" />
-                        {formatDateVN(trn.tournamentDate)} · {branch?.name}
-                      </span>
-                    </div>
-                    <h3 className="text-lg font-bold text-white leading-snug">{trn.name}</h3>
-                  </div>
-
-                  <div className="p-6 flex-1 flex flex-col justify-between gap-5 bg-surface">
-                    <p className="text-xs text-ink-secondary line-clamp-2 leading-relaxed">
-                      {trn.formatDescription}
-                    </p>
-
-                    <div className="p-3.5 rounded-control bg-surface-muted/70 border border-line/80 space-y-2">
-                      <div className="flex items-center justify-between text-xs num-tabular">
-                        <span className="text-ink-secondary font-medium inline-flex items-center gap-1.5">
-                          <Users className="w-3.5 h-3.5 text-brand shrink-0" aria-hidden="true" />
-                          Số đội đăng ký
-                        </span>
-                        <span className="font-bold text-ink">
-                          {approvedOrPending}/{trn.maxTeams} đội · Miễn phí tham gia
-                        </span>
-                      </div>
-                      <div className="w-full h-2 rounded-control bg-line overflow-hidden">
-                        <div
-                          className="h-full bg-brand rounded-control"
-                          style={{ width: `${Math.min(100, (approvedOrPending / trn.maxTeams) * 100)}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="pt-3.5 border-t border-line flex items-center justify-between gap-3">
-                      <span className="text-xs text-ink-secondary num-tabular">
-                        Hạn đăng ký: <strong className="text-ink">{formatDateVN(trn.registrationDeadline)}</strong>
-                      </span>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
-                        className="whitespace-nowrap shrink-0"
-                        onClick={() => navigate(`/tournaments/${trn.id}`)}
-                      >
-                        Chi tiết & Đăng ký
-                      </Button>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+          <PublishedTournamentHighlights branches={branches} />
         </section>
       </div>
   );

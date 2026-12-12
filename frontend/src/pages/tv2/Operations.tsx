@@ -3,17 +3,20 @@ import type { ReactNode } from 'react';
 import { ArrowRight, Calendar, CalendarClock, Search } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, bookBranch, localDate, opsBranch, quotePath, vnd } from '../../api/tv2';
-import type { Account, Availability, Branch, BranchOption, Court, CourtType, Maintenance, Offering } from '../../api/tv2';
-import { HALF_HOURS } from '../../api/tv3';
+import type { Account, Availability, BranchOption, Court, CourtType, DayAvailability, DayStartOption, Maintenance, Offering } from '../../api/tv2';
 import { Button, InlineBanner, SelectInput, TextInput } from '../../components/ui/Primitives';
 import { useOptionalFoundationSession } from '../../context/foundationSessionContext';
+import { useBranchScope } from '../../context/BranchScope';
 import { addMinutesToTime, formatDateVN, getDayGroup, getVietnameseWeekday, timeToMinutes } from '../../utils/format';
+import { bookingSelectionSearch } from '../../utils/bookingSelection';
 import { Access, BranchSelect, Cell, VenueDataPanel as DataPanel, Heading, VenueNotice as Notice, Table,
   submit, useJson, useList, useWrite } from './Shared';
 import { isVenueDate, onHalfHour, VenueDateInput, venueDate, VenueTimeInput } from './Fields';
 import { bookingThrough, latestCapacity, selectCourtQuantity } from './availabilityState';
 
 type QuoteInput = {courtTypeId:string; date:string; startTime:string; endTime:string; courtCount:string};
+type QuoteWindow = Pick<QuoteInput, 'date' | 'startTime' | 'endTime'>;
+const windowFields = ['date', 'startTime', 'endTime'] as const;
 const timeZone = 'Asia/Ho_Chi_Minh';
 const dateTime = new Intl.DateTimeFormat('vi-VN', {
   day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit', hourCycle:'h23', timeZone,
@@ -21,15 +24,16 @@ const dateTime = new Intl.DateTimeFormat('vi-VN', {
 const venueClock = new Intl.DateTimeFormat('sv-SE', {
   timeZone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
 });
-// Same options as the Customer form in TV3 Bookings.tsx.
 const bookingDurations = [60, 90, 120, 150, 180, 240];
+const startStatus = { past: 'Đã qua', busy: 'Hết sân', unpriced: 'Chưa có giá' } as const;
 
 function slotStarted(date: string, startTime: string, now: number) {
   return `${date} ${startTime}` <= venueClock.format(now);
 }
 
 export function QuoteForm({branchId, branchName, branchSlot, initial, preview = false}: {
-  branchId:string; branchName?: string; branchSlot?: ReactNode; initial?: Partial<QuoteInput>; preview?: boolean;
+  branchId:string; branchName?: string; branchSlot?: (value: QuoteWindow) => ReactNode;
+  initial?: Partial<QuoteInput>; preview?: boolean;
 }) {
   const navigate = useNavigate();
   const session = useOptionalFoundationSession();
@@ -40,6 +44,7 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
   const [selection,setSelection] = useState<QuoteInput>({
     date:localDate(),startTime:'08:00',endTime:'09:00',courtCount:'1',courtTypeId:'',...initial,
   });
+  const branchControl = branchSlot?.(selection);
   const [quoteRequested, setQuoteRequested] = useState(false);
   const [capacitySelection, setCapacitySelection] = useState(0);
   const [quoteSample, setQuoteSample] = useState<{selection: number; data: Availability}>();
@@ -54,7 +59,6 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
   const dayGroupLabel = selection.date ? (getDayGroup(selection.date) === 'weekend' ? 'Cuối tuần' : 'Ngày thường') : '—';
   const durationMinutes = timeToMinutes(selection.endTime) - timeToMinutes(selection.startTime);
   const through = bookingThrough(venueClock.format(now).slice(0, 10));
-  const handoffSupported = bookingDurations.includes(durationMinutes) && HALF_HOURS.includes(selection.startTime);
   const slotError = !isVenueDate(selection.date) ? 'Nhập ngày chơi hợp lệ theo dạng dd/MM/yyyy.'
     : !onHalfHour.test(selection.startTime) || !onHalfHour.test(selection.endTime)
     || durationMinutes < 60 ? 'Chọn khung cùng ngày, ít nhất 60 phút và theo mốc 00 hoặc 30.'
@@ -74,6 +78,14 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
   const latest = latestCapacity(capacitySample, quote.data);
   const {maxCount, count} = selectCourtQuantity(latest, selection.courtCount);
   const canQuote = slot && !capacity.loading && capacity.data && count > 0;
+  const gridDuration = Number.isInteger(durationMinutes) && durationMinutes >= 60 && durationMinutes % 30 === 0
+    ? durationMinutes : 60;
+  const showGrid = !preview && type && isVenueDate(selection.date)
+    && selection.date >= localDate() && selection.date <= through;
+  const gridPath = showGrid ? bookBranch(branchId) + '/availability?' + new URLSearchParams({
+    view:'day', courtTypeId:type.courtTypeId, date:selection.date, durationMinutes:String(gridDuration),
+  }) : null;
+  const grid = useJson<DayAvailability>(gridPath);
   useEffect(() => {
     const data = quote.data;
     if (!data) return;
@@ -83,7 +95,9 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
 
   function change(update: Partial<QuoteInput>) {
     setNow(Date.now());
-    if (update.courtCount === undefined) setCapacitySelection(value => value + 1);
+    if (update.courtTypeId !== undefined || windowFields.some(field => update[field] !== undefined)) {
+      setCapacitySelection(value => value + 1);
+    }
     setSelection(value => ({...value, courtCount: '1', ...update}));
     if (update.date === undefined || preview) setQuoteRequested(false);
   }
@@ -94,14 +108,28 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
     change({ endTime: addMinutesToTime(selection.startTime, minutes) });
   }
 
-  const bookingParams = new URLSearchParams({
+  function pickStart(option: DayStartOption) {
+    if (slotStarted(selection.date, option.startTime, Date.now())) {
+      setNow(Date.now());
+      grid.refresh();
+      return;
+    }
+    change({startTime:option.startTime, endTime:option.endTime, courtCount:String(count || 1)});
+    setQuoteRequested(true);
+  }
+
+  const bookingParams = bookingSelectionSearch({
     branch: branchId,
-    ...(type ? { type: type.courtTypeId } : {}),
+    courtTypeId: type?.courtTypeId ?? '',
     date: selection.date,
-    time: selection.startTime,
-    ...(durationMinutes > 0 ? { duration: String(durationMinutes) } : {}),
-    courts: String(count),
+    startTime: selection.startTime,
+    endTime: selection.endTime,
+    courtCount: String(count),
   });
+  const goToBooking = (path: string) => {
+    if (slotStarted(selection.date, selection.startTime, Date.now())) setNow(Date.now());
+    else navigate(`${path}?${bookingParams}`);
+  };
 
   return <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
     <form className="card-surface p-5 sm:p-6 space-y-5 lg:col-span-8" onSubmit={submit(() => {
@@ -119,11 +147,11 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
           Hệ thống kiểm tra sân trống theo thời gian thực và tính báo giá theo từng khung 30 phút.
         </p>
       </div>
-      {types.loading || types.error || typesEmpty ? branchSlot : null}
+      {types.loading || types.error || typesEmpty ? branchControl : null}
       <DataPanel {...types} empty={typesEmpty}>
         {!type && <InlineBanner tone="warning" title="Loại sân đã chọn không khả dụng" description="Vui lòng chọn lại loại sân khác." />}
-        <div className={`grid grid-cols-1 ${branchSlot ? 'sm:grid-cols-2' : ''} gap-4`}>
-          {branchSlot}
+        <div className={`grid grid-cols-1 ${branchControl ? 'sm:grid-cols-2' : ''} gap-4`}>
+          {branchControl}
           <div>
             <SelectInput label="Loại sân" options={[{value:'',label:'Chọn loại sân'},
               ...(types.data?.map(item => ({value:item.courtTypeId,label:item.name})) ?? [])]}
@@ -157,6 +185,48 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
             })}
           </div>
         </div>
+        {showGrid && (
+          <section aria-label="Khung giờ sân trong ngày" className="space-y-3 border-t border-line pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-semibold text-ink">Khung giờ sân trong ngày</h3>
+                <p className="text-xs text-ink-secondary">{type.name} · {gridDuration} phút · Giá cho 1 sân</p>
+              </div>
+              <Button type="button" variant="secondary" size="sm" disabled={grid.loading} onClick={grid.refresh}>
+                Cập nhật bảng giờ
+              </Button>
+            </div>
+            <DataPanel {...grid} role={role}>
+              {grid.data && <>
+                {grid.data.hours.length > 0 && <p className="text-xs text-ink-secondary num-tabular">
+                  Giờ mở cửa {grid.data.hours.map(hour => `${hour.openTime}–${hour.closeTime}`).join(' · ')}
+                </p>}
+                {grid.data.starts.length === 0 ? <p className="text-sm text-ink-secondary">
+                  {grid.data.hours.length === 0 ? 'Chi nhánh đóng cửa ngày này.' : 'Không có khung giờ phù hợp với thời lượng đã chọn.'}
+                </p> : <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+                  {grid.data.starts.map(option => {
+                    const past = slotStarted(selection.date, option.startTime, now);
+                    const disabled = past || option.status !== 'available' || option.availableCourtCount < (count || 1);
+                    const selected = option.startTime === selection.startTime && option.endTime === selection.endTime;
+                    const status = past ? 'Đã qua' : option.status === 'available'
+                      ? `Còn ${option.availableCourtCount} sân` : startStatus[option.status];
+                    return <button key={option.startTime} type="button" aria-pressed={selected}
+                      disabled={disabled} onClick={() => pickStart(option)}
+                      className={`rounded-control border p-2.5 text-left num-tabular transition-colors focus-visible:outline-brand ${selected
+                        ? 'border-brand bg-brand-soft' : 'border-line bg-surface'} ${disabled
+                          ? 'text-ink-secondary' : 'cursor-pointer hover:border-brand hover:bg-brand-soft/50'}`}>
+                      <span className="block text-sm font-semibold">{option.startTime}–{option.endTime}</span>
+                      <span className="mt-1 block text-xs">{status}</span>
+                      {!past && option.pricePerCourt && <span className="block text-xs font-medium text-brand">
+                        {vnd(option.pricePerCourt)}
+                      </span>}
+                    </button>;
+                  })}
+                </div>}
+              </>}
+            </DataPanel>
+          </section>
+        )}
         {slotError && <p role="alert" className="text-sm text-state-warning">{slotError}</p>}
         <Notice error={capacity.error} retry={capacity.refresh} role={role}/>
         {slot && <div className="flex flex-wrap gap-2 items-center">
@@ -255,23 +325,21 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
               Kiểm tra lúc {dateTime.format(new Date(quote.data.checkedAt))} · Chưa giữ sân
             </p>
 
-            {canBook && quote.data.available && quote.data.quote && !handoffSupported &&
-              <p className="text-sm text-state-warning">
-                Chọn giờ bắt đầu từ 05:00 và thời lượng 60, 90, 120, 150, 180 hoặc 240 phút để chuyển sang đặt sân.
-              </p>}
-            {canBook && handoffSupported && quote.data.available && quote.data.quote && (
+            {canBook && quote.data.available && quote.data.quote && (
+              <>
               <Button
                 variant="primary"
                 size="lg"
                 fullWidth
                 rightIcon={<ArrowRight size={16} />}
-                onClick={() => {
-                  if (slotStarted(selection.date, selection.startTime, Date.now())) setNow(Date.now());
-                  else navigate(`/bookings/new?${bookingParams.toString()}`);
-                }}
+                onClick={() => goToBooking('/bookings/new')}
               >
                 Đặt sân khung giờ này
               </Button>
+              <Button variant="secondary" fullWidth onClick={() => goToBooking('/recurring/new')}>
+                Đặt lặp theo tuần
+              </Button>
+              </>
             )}
           </div>
         )}
@@ -281,16 +349,23 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
 }
 
 function AvailabilityView() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const branches = useList<BranchOption>('/branches');
   const linkedBranch = params.get('branch') ?? params.get('branchId') ?? '';
-  const [chosen, setChosen] = useState(linkedBranch);
-  const branch = chosen ? branches.data?.find(row => row.branchId === chosen) : branches.data?.[0];
-  const branchSelect = (
+  const branch = linkedBranch ? branches.data?.find(row => row.branchId === linkedBranch) : branches.data?.[0];
+  const branchSelect = (draft?: QuoteWindow) => (
     <SelectInput
       label="Chi nhánh"
       value={branch?.branchId ?? ''}
-      onChange={event => setChosen(event.target.value)}
+      onChange={event => {
+        const next = new URLSearchParams(params);
+        next.set('branch', event.target.value);
+        for (const key of ['branchId', 'courtTypeId', 'courtCount']) next.delete(key);
+        if (draft) {
+          for (const field of windowFields) next.set(field, draft[field]);
+        }
+        setParams(next, { replace: true });
+      }}
       options={[
         ...(!branch ? [{ value: '', label: 'Chọn chi nhánh' }] : []),
         ...(branches.data ?? []).map(b => ({ value: b.branchId, label: b.name })),
@@ -298,10 +373,9 @@ function AvailabilityView() {
     />
   );
   const initial: Partial<QuoteInput> = {};
-  for (const key of ['courtTypeId','date','startTime','endTime','courtCount'] as const) {
-    if ((key === 'courtTypeId' || key === 'courtCount') && linkedBranch !== chosen) continue;
+  for (const key of [...windowFields, 'courtTypeId', 'courtCount'] as const) {
     const value = params.get(key);
-    if (value) initial[key] = value;
+    if (value !== null) initial[key] = value;
   }
   return <div className="space-y-6">
     <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
@@ -316,7 +390,7 @@ function AvailabilityView() {
     <DataPanel {...branches} empty={!branches.data?.length}>
       {branch ? (
         <QuoteForm
-          key={branch.branchId}
+          key={branch.branchId + ':' + params.toString()}
           branchId={branch.branchId}
           branchName={branch.name}
           branchSlot={branchSelect}
@@ -325,7 +399,7 @@ function AvailabilityView() {
       ) : (
         <div className="card-surface p-5 sm:p-6 space-y-5">
           <InlineBanner tone="warning" title="Chi nhánh đã chọn không khả dụng" description="Vui lòng chọn lại chi nhánh khác." />
-          {branchSelect}
+          {branchSelect()}
         </div>
       )}
     </DataPanel>
@@ -343,23 +417,23 @@ export const AvailabilityPage = () => {
   );
 };
 
-export function OperatorBranch({account, children, activeOnly = false, initialBranchId}: {
+export function OperatorBranch({account, children, activeOnly = false}: {
   account: Account;
   children: (id: string) => React.ReactNode;
   activeOnly?: boolean;
-  initialBranchId?: string;
 }) {
-  const branches = useList<Branch>(account.role === 'admin' ? '/admin/branches' : null);
-  const [chosen,setChosen] = useState<string>();
+  const { catalog, branchId, chooseBranch } = useBranchScope();
   const needsActiveBranch = activeOnly && account.role === 'admin';
-  const allBranches = branches.data ?? [];
+  const allBranches = catalog.data ?? [];
   const choices = needsActiveBranch ? allBranches.filter(branch => branch.operatingStatus === 'active') : allBranches;
-  const id = account.role === 'staff' ? account.staffBranchId :
-    (choices.find(row => row.branchId === (chosen ?? initialBranchId)) ?? choices[0])?.branchId;
-  return <DataPanel {...branches} empty={!id && !needsActiveBranch}>
-    {account.role === 'admin' && id && <BranchSelect branches={choices} value={id} onChange={setChosen}/>}
-    {needsActiveBranch && !id && (
-      <p className="card-surface p-5 text-sm text-ink-secondary">Không có chi nhánh đang hoạt động.</p>
+  const id = needsActiveBranch && !choices.some(row => row.branchId === branchId) ? '' : branchId;
+  return <DataPanel {...catalog}>
+    {account.role === 'admin' && choices.length > 0 && <BranchSelect branches={choices} value={id} onChange={chooseBranch}/>}
+    {!id && (
+      <p className="card-surface p-5 text-sm text-ink-secondary">{account.role === 'staff'
+        ? 'Tài khoản chưa được phân công chi nhánh.'
+        : choices.length ? 'Chọn chi nhánh khả dụng để tiếp tục.'
+        : needsActiveBranch ? 'Không có chi nhánh đang hoạt động.' : 'Chưa có chi nhánh.'}</p>
     )}
     {id && children(id)}
   </DataPanel>;
@@ -382,7 +456,7 @@ export function OpsMaintenancePage() {
   return <Access roles={['admin','staff']} venue>{account =>
     <div className="space-y-6">
       <Heading title="Lịch Bảo trì Sân"/>
-      <OperatorBranch key={requestedBranch} account={account} initialBranchId={requestedBranch}>{branchId => {
+      <OperatorBranch account={account}>{branchId => {
         const initial = valid && branchId === requestedBranch ? context : undefined;
         return <MaintenancePanel key={initial ? branchId + ':' + params.toString() : branchId} branchId={branchId} initial={initial}/>;
       }}</OperatorBranch>

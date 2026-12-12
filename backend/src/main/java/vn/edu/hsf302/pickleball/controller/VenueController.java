@@ -145,7 +145,7 @@ class VenueController {
         return config.courtTypes(branch, page(page, size));
     }
 
-    @GetMapping("/branches/{branchId}/availability")
+    @GetMapping(value = "/branches/{branchId}/availability", params = "view!=day")
     AvailabilityView availability(@AuthenticationPrincipal AccountPrincipal principal,
                                   @PathVariable String branchId, @RequestParam String courtTypeId,
                                   @RequestParam LocalDate date, @RequestParam String startTime,
@@ -161,6 +161,13 @@ class VenueController {
         if (capacityOnly) return operations.courtCapacity(actor, branch, type, requestedSlot, courtCount);
         return operations.availability(actor, branch, type, requestedSlot,
                 courtCount, coachId, coachStartTime, coachEndTime);
+    }
+
+    @GetMapping(value = "/branches/{branchId}/availability", params = "view=day")
+    DayAvailability dayAvailability(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
+                                    @RequestParam String courtTypeId, @RequestParam LocalDate date,
+                                    @RequestParam int durationMinutes) {
+        return operations.dayAvailability(guestOrActor(principal), id(branchId), id(courtTypeId), date, durationMinutes);
     }
 
     @GetMapping(OPS + "/maintenance")

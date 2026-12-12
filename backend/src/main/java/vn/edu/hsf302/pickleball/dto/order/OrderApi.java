@@ -44,7 +44,7 @@ public final class OrderApi {
 
     public record RecordRentalReturnRequest(
             @NotNull(message = "Số lượng trả là bắt buộc.")
-            @DecimalMin(value = "1", message = "Số lượng trả mỗi lần phải ít nhất là 1.")
+            @DecimalMin(value = "1", message = "Tổng số lượng đã trả phải ít nhất là 1.")
             @Digits(integer = 3, fraction = 0, message = "Số lượng trả phải là số nguyên từ 1 đến 999.")
             BigDecimal returnedQuantity
     ) {}
@@ -81,6 +81,17 @@ public final class OrderApi {
             String currency,
             LocalDateTime serviceCompletedAt,
             LocalDateTime createdAt,
-            List<OrderItemView> items
+            List<OrderItemView> items,
+            OrderCollectionView collection
+    ) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record OrderCollectionView(
+            String financialTransactionId,
+            BigDecimal collectedAmount,
+            String currency,
+            LocalDateTime recordedAt,
+            String channel,
+            BigDecimal refundedAmount
     ) {}
 }

@@ -13,6 +13,8 @@ public interface VenueOperationsService {
 
     AvailabilityView courtCapacity(Actor actor, long branchId, long typeId, VenueSlot slot, int count);
 
+    DayAvailability dayAvailability(Actor actor, long branchId, long typeId, LocalDate date, int durationMinutes);
+
     PageView<MaintenanceView> maintenance(Actor actor, long branchId, PageQuery page);
 
     CourtScheduleView courtSchedule(Actor actor, long branchId, LocalDate date);

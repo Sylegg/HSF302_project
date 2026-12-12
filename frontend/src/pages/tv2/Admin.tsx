@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { api, adminBranch, localDate, vnd } from '../../api/tv2';
 import type { Active, Branch, Court, CourtType, Hour, Offering, Price, PriceRule, PricingReadiness, Service } from '../../api/tv2';
+import { useBranchScope } from '../../context/BranchScope';
 import { Button, InlineBanner, SelectInput, Tabs, TextInput } from '../../components/ui/Primitives';
-import { Drawer, Modal } from '../../components/ui/Overlays';
+import { Modal } from '../../components/ui/Overlays';
 import { Access, activeOptions, BranchSelect, Cell, VenueDataPanel as DataPanel, Heading, VenueNotice as Notice, Table,
   submit, useJson, useList, useWrite } from './Shared';
 import { QuoteForm } from './Operations';
@@ -28,11 +29,10 @@ export const AdminPricesPage = () => <Access roles={[...admin]} venue>{() => <Pr
 export const AdminServicesPage = () => <Access roles={[...admin]} venue>{() => <Services />}</Access>;
 
 function Branches() {
-  const query = useList<Branch>(branchesPath);
+  const { catalog: query, branchId, chooseBranch } = useBranchScope();
   const branches = query.data ?? [];
   const [tab, setTab] = useState('list');
-  const [selected, setSelected] = useState('');
-  const branch = branches.find(row => row.branchId === selected) ?? branches[0];
+  const branch = branches.find(row => row.branchId === branchId);
   const [editor, setEditor] = useState<{id?: string; name: string; operatingStatus: Active} | null>(null);
   const save = useWrite();
 
@@ -47,18 +47,21 @@ function Branches() {
       {tab === 'list' ? <Table headings={['Chi nhánh', 'Trạng thái', 'Thao tác']}>
         {branches.map(row => <tr key={row.branchId}>
           <Cell>{row.name}</Cell><Cell>{stateLabel(row.operatingStatus)}</Cell>
-          <Cell><Button variant="secondary" onClick={() => {
+          <Cell><div className="flex flex-wrap gap-2"><Button variant="secondary" onClick={() => {
             save.reset(); setEditor({ id: row.branchId, name: row.name, operatingStatus: row.operatingStatus });
-          }}>Chỉnh sửa</Button></Cell>
+          }}>Chỉnh sửa</Button><Button variant="ghost" onClick={() => {
+            chooseBranch(row.branchId); setTab('hours');
+          }}>Giờ hoạt động</Button></div></Cell>
         </tr>)}
-      </Table> : branch && <div className="space-y-4">
-        <BranchSelect branches={branches} value={branch.branchId} onChange={setSelected} />
-        <Hours key={branch.branchId} branch={branch} onSaved={query.refresh} />
+      </Table> : <div className="space-y-4">
+        <BranchSelect branches={branches} value={branchId} onChange={chooseBranch} />
+        {branch && <Hours key={branch.branchId} branch={branch} onSaved={query.refresh} />}
       </div>}
     </DataPanel>
-    <Drawer open={!!editor} title={editor?.id ? 'Chỉnh sửa chi nhánh' : 'Thêm chi nhánh mới'}
+    <Modal open={!!editor} title={editor?.id ? 'Chỉnh sửa chi nhánh' : 'Thêm chi nhánh mới'}
       onClose={() => { if (!save.pending) setEditor(null); }}
-      footer={<Button variant="primary" form="branch-editor" type="submit" loading={save.pending}>Lưu chi nhánh</Button>}>
+      footer={<><Button variant="secondary" disabled={save.pending} onClick={() => setEditor(null)}>Hủy</Button>
+        <Button variant="primary" form="branch-editor" type="submit" loading={save.pending}>Lưu chi nhánh</Button></>}>
       {editor && <form id="branch-editor" className="space-y-4" onSubmit={submit(() => {
         const {id, ...payload} = editor;
         void save.write(() => api(id ? adminBranch(id) : branchesPath, id ? 'PUT' : 'POST', payload),
@@ -70,7 +73,7 @@ function Branches() {
           onChange={event => setEditor({...editor, operatingStatus: event.target.value as Active})}/>
         <Notice error={save.error}/>
       </form>}
-    </Drawer>
+    </Modal>
   </div>;
 }
 
@@ -113,11 +116,10 @@ function Hours({branch, onSaved}: {branch: Branch; onSaved: () => void}) {
 }
 
 function Courts() {
-  const branches = useList<Branch>(branchesPath);
+  const { catalog: branches, branchId, chooseBranch } = useBranchScope();
   const types = useList<CourtType>(typesPath);
   const [tab, setTab] = useState('courts');
-  const [chosen, setChosen] = useState('');
-  const branch = branches.data?.find(row => row.branchId === chosen) ?? branches.data?.[0];
+  const branch = branches.data?.find(row => row.branchId === branchId);
   const path = branch ? adminBranch(branch.branchId) + '/courts' : null;
   const courts = useList<Court>(path);
   const [court, setCourt] = useState<Partial<Court> | null>(null);
@@ -134,9 +136,9 @@ function Courts() {
     </Heading>
     <Tabs tabs={[{id:'courts',label:'Danh sách sân'}, {id:'types',label:'Loại sân'}]} activeId={tab} onChange={setTab}/>
     <Notice error={types.error} retry={types.refresh}/>
-    {tab === 'courts' ? <DataPanel {...branches} empty={!branch}>
-      {branch && <BranchSelect branches={branches.data ?? []} value={branch.branchId} onChange={setChosen}/>}
-      <DataPanel {...courts} empty={!courts.data?.length}>
+    {tab === 'courts' ? <DataPanel {...branches} empty={!branches.data?.length}>
+      <BranchSelect branches={branches.data ?? []} value={branchId} onChange={chooseBranch}/>
+      {branch && <DataPanel {...courts} empty={!courts.data?.length}>
         <Table headings={['Mã sân','Loại sân','Trạng thái','Thao tác']}>
           {courts.data?.map(row => <tr key={row.courtId}>
             <Cell>{row.courtCode}</Cell><Cell>{options.find(t => t.value === row.courtTypeId)?.label ?? row.courtTypeId}</Cell>
@@ -144,7 +146,7 @@ function Courts() {
             <Cell><Button variant="secondary" onClick={() => {save.reset(); setCourt(row);}}>Chỉnh sửa</Button></Cell>
           </tr>)}
         </Table>
-      </DataPanel>
+      </DataPanel>}
     </DataPanel> : <DataPanel {...types} empty={!types.data?.length}>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">{types.data?.map(row =>
         <div className="card-surface p-5 space-y-3" key={row.courtTypeId}>
@@ -152,9 +154,10 @@ function Courts() {
           <Button variant="secondary" onClick={() => {save.reset(); setType(row);}}>Chỉnh sửa Loại sân</Button>
         </div>)}</div>
     </DataPanel>}
-    <Drawer open={!!court} title={court?.courtId ? 'Chỉnh sửa sân' : 'Thêm sân mới'}
+    <Modal open={!!court} title={court?.courtId ? 'Chỉnh sửa sân' : 'Thêm sân mới'}
       onClose={() => {if (!save.pending) setCourt(null);}}
-      footer={<Button variant="primary" type="submit" form="court-editor" loading={save.pending}>Lưu thông tin sân</Button>}>
+      footer={<><Button variant="secondary" disabled={save.pending} onClick={() => setCourt(null)}>Hủy</Button>
+        <Button variant="primary" type="submit" form="court-editor" loading={save.pending}>Lưu thông tin sân</Button></>}>
       {court && path && <form id="court-editor" className="space-y-4" onSubmit={submit(() => {
         const {courtId, courtTypeId, courtCode, courtStatus} = court;
         void save.write(() => api(path + (courtId ? '/' + courtId : ''), courtId ? 'PUT' : 'POST',
@@ -168,7 +171,7 @@ function Courts() {
           onChange={e => setCourt({...court, courtStatus:e.target.value as Active})}/>}
         <Notice error={save.error}/>
       </form>}
-    </Drawer>
+    </Modal>
     <Modal open={!!type} title={type?.courtTypeId ? 'Chỉnh sửa Loại sân' : 'Thêm Loại sân mới'} size="sm"
       onClose={() => {if (!save.pending) setType(null);}}
       footer={<Button variant="primary" type="submit" form="type-editor" loading={save.pending}>Lưu loại sân</Button>}>
@@ -189,10 +192,9 @@ function Courts() {
 }
 
 function Prices() {
-  const branches = useList<Branch>(branchesPath);
+  const { catalog: branches, branchId, chooseBranch } = useBranchScope();
   const types = useList<CourtType>(typesPath);
-  const [chosen, setChosen] = useState('');
-  const branch = branches.data?.find(row => row.branchId === chosen) ?? branches.data?.[0];
+  const branch = branches.data?.find(row => row.branchId === branchId);
   const path = branch ? adminBranch(branch.branchId) + '/prices' : null;
   const prices = useList<Price>(path);
   const readiness = useJson<PricingReadiness>(branch ? adminBranch(branch.branchId) + '/pricing-readiness' : null);
@@ -228,8 +230,8 @@ function Prices() {
       </div>
     </Heading>
     <Notice error={types.error} retry={types.refresh}/>
-    <DataPanel {...branches} empty={!branch}>
-      {branch && <BranchSelect branches={branches.data ?? []} value={branch.branchId} onChange={setChosen}/>}
+    <DataPanel {...branches} empty={!branches.data?.length}>
+      <BranchSelect branches={branches.data ?? []} value={branchId} onChange={chooseBranch}/>
       {branch && <PriceReadiness {...readiness}/>}
       <DataPanel {...prices} empty={!prices.data?.length}>
         <Table headings={['Loại sân','Khung giờ','Hiệu lực','Giá / 30 phút','Thao tác']}>
@@ -248,14 +250,16 @@ function Prices() {
         </Table>
       </DataPanel>
     </DataPanel>
-    <Drawer open={!!previewBranch} title="Thử biểu giá" subtitle={previewBranch?.name} widthClass="max-w-5xl"
-      onClose={() => setPreviewId('')}>
+    <Modal open={!!previewBranch} title="Thử biểu giá" description={previewBranch?.name} size="xl" height="tall"
+      onClose={() => setPreviewId('')}
+      footer={<Button variant="secondary" onClick={() => setPreviewId('')}>Đóng</Button>}>
       {previewBranch && <QuoteForm key={previewBranch.branchId} branchId={previewBranch.branchId}
         branchName={previewBranch.name} preview/>}
-    </Drawer>
-    <Drawer open={!!editor} title={editor?.id ? 'Chỉnh sửa biểu giá' : 'Thêm quy tắc giá'}
+    </Modal>
+    <Modal open={!!editor} title={editor?.id ? 'Chỉnh sửa biểu giá' : 'Thêm quy tắc giá'} size="lg"
       onClose={() => {if (!save.pending) setEditor(null);}}
-      footer={<Button variant="primary" form="price-editor" type="submit" loading={save.pending}>Lưu quy tắc giá</Button>}>
+      footer={<><Button variant="secondary" disabled={save.pending} onClick={() => setEditor(null)}>Hủy</Button>
+        <Button variant="primary" form="price-editor" type="submit" loading={save.pending}>Lưu quy tắc giá</Button></>}>
       {editor && branch && path && <form id="price-editor" className="space-y-4" onSubmit={submit(() => {
         const rule = {...editor.rule, effectiveUntil: limited ? editor.rule.effectiveUntil : null};
         const amount = parseMoneyDraft(rule.blockPrice, false).amount;
@@ -272,7 +276,7 @@ function Prices() {
           readiness.refresh();
         });
       })}>
-        {!editing && <BranchSelect branches={branches.data ?? []} value={branch.branchId} onChange={setChosen}/>}
+        {!editing && <BranchSelect branches={branches.data ?? []} value={branch.branchId} onChange={chooseBranch}/>}
         <SelectInput label="Loại sân" options={options} value={editor.rule.courtTypeId} onChange={e => edit({courtTypeId:e.target.value})}/>
         {editing && <SelectInput label="Nhóm ngày" options={groups} value={editor.rule.dayGroup}
           onChange={e => edit({dayGroup:e.target.value as PriceRule['dayGroup']})}/>}
@@ -305,16 +309,15 @@ function Prices() {
           description="Vẫn có thể lưu để chuẩn bị thay đổi giờ mở cửa. Khách chỉ đặt được trong giờ hoạt động hiện hành."/>}
         <Notice error={save.error} role="admin"/>
       </form>}
-    </Drawer>
+    </Modal>
   </div>;
 }
 
 function Services() {
-  const branches = useList<Branch>(branchesPath);
+  const { catalog: branches, branchId, chooseBranch } = useBranchScope();
   const services = useList<Service>(servicesPath);
   const [tab, setTab] = useState('catalog');
-  const [chosen, setChosen] = useState('');
-  const branch = branches.data?.find(row => row.branchId === chosen) ?? branches.data?.[0];
+  const branch = branches.data?.find(row => row.branchId === branchId);
   const path = branch ? adminBranch(branch.branchId) + '/service-offerings' : null;
   const offerings = useList<Offering>(tab === 'by_branch' ? path : null);
   const [editor, setEditor] = useState<Partial<Service> | null>(null);
@@ -332,8 +335,8 @@ function Services() {
           <Cell>{serviceKinds.find(k => k.value === item.kind)?.label}</Cell><Cell>{item.unitLabel}</Cell>
           <Cell><Button variant="secondary" onClick={() => {save.reset();setEditor(item);}}>Chỉnh sửa</Button></Cell>
         </tr>)}
-      </Table> : <DataPanel {...branches} empty={!branch}>
-        {branch && <BranchSelect branches={branches.data ?? []} value={branch.branchId} onChange={setChosen}/>}
+      </Table> : <DataPanel {...branches} empty={!branches.data?.length}>
+        <BranchSelect branches={branches.data ?? []} value={branchId} onChange={chooseBranch}/>
         <DataPanel {...offerings}>
           {path && <div className="card-surface divide-y divide-line">
             {services.data?.map(service => <OfferingForm key={path + service.serviceId} path={path} service={service}
@@ -342,9 +345,10 @@ function Services() {
         </DataPanel>
       </DataPanel>}
     </DataPanel>
-    <Drawer open={!!editor} title={editor?.serviceId ? 'Chỉnh sửa dịch vụ' : 'Thêm dịch vụ'}
+    <Modal open={!!editor} title={editor?.serviceId ? 'Chỉnh sửa dịch vụ' : 'Thêm dịch vụ'}
       onClose={() => {if (!save.pending) setEditor(null);}}
-      footer={<Button variant="primary" type="submit" form="service-editor" loading={save.pending}>Lưu dịch vụ</Button>}>
+      footer={<><Button variant="secondary" disabled={save.pending} onClick={() => setEditor(null)}>Hủy</Button>
+        <Button variant="primary" type="submit" form="service-editor" loading={save.pending}>Lưu dịch vụ</Button></>}>
       {editor && <form id="service-editor" className="space-y-4" onSubmit={submit(() => {
         const {serviceId,name,kind,unitLabel} = editor;
         void save.write(() => api(servicesPath + (serviceId ? '/' + serviceId : ''),
@@ -357,7 +361,7 @@ function Services() {
           onChange={e => setEditor({...editor,unitLabel:e.target.value})}/>
         <Notice error={save.error}/>
       </form>}
-    </Drawer>
+    </Modal>
   </div>;
 }
 

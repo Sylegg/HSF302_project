@@ -41,7 +41,6 @@ import {
 } from '../components/ui/Primitives';
 import {
   ConfirmModal,
-  Drawer,
   EmptyStateBox,
   ErrorStateScreen,
   Modal,
@@ -823,11 +822,12 @@ export const AdminReconciliationPage: React.FC = () => {
           </table>
         </div>
 
-        <Drawer
+        <Modal
           open={Boolean(selectedRec)}
           onClose={() => setSelectedRec(null)}
           title={selectedRec ? `Đối soát ${selectedRec.transactionCode}` : 'Chi tiết đối soát'}
-          subtitle={selectedRec ? `${selectedRec.provider} · Order ${selectedRec.orderCode}` : ''}
+          description={selectedRec ? `${selectedRec.provider} · Order ${selectedRec.orderCode}` : ''}
+          size="lg"
           footer={
             <>
               <Button variant="secondary" onClick={() => setSelectedRec(null)}>
@@ -877,7 +877,7 @@ export const AdminReconciliationPage: React.FC = () => {
               </div>
             </div>
           )}
-        </Drawer>
+        </Modal>
       </div>
     </PageStateBoundary>
   );
@@ -1017,11 +1017,12 @@ export const AdminRefundsPage: React.FC = () => {
           </table>
         </div>
 
-        {/* Drawer: Tạo yêu cầu hoàn từ Order (Có thanh hiển thị trần tối đa còn hoàn được!) */}
-        <Drawer
+        {/* Modal: Tạo yêu cầu hoàn từ Order (Có thanh hiển thị trần tối đa còn hoàn được!) */}
+        <Modal
           open={createOpen}
           onClose={() => setCreateOpen(false)}
           title="Tạo yêu cầu hoàn tiền từ Order"
+          size="md"
           footer={
             <>
               <Button variant="secondary" onClick={() => setCreateOpen(false)}>
@@ -1089,14 +1090,19 @@ export const AdminRefundsPage: React.FC = () => {
             title={`Ảnh hưởng điểm thưởng: Sẽ khấu trừ −${pointsToDeduct} điểm`}
             description="Khi lệnh hoàn tiền hoàn tất, số điểm tích lũy tương ứng với giá trị hoàn sẽ tự động trừ khỏi ví điểm của khách hàng."
           />
-        </Drawer>
+        </Modal>
 
-        {/* Drawer: Chi tiết quy trình hoàn tiền 4 bước */}
-        <Drawer
+        {/* Modal: Chi tiết quy trình hoàn tiền 4 bước */}
+        <Modal
           open={Boolean(detailRefund)}
           onClose={() => setDetailRefund(null)}
           title={detailRefund ? `Quy trình hoàn ${detailRefund.code}` : 'Chi tiết hoàn tiền'}
-          widthClass="max-w-xl"
+          size="lg"
+          footer={
+            <Button variant="secondary" onClick={() => setDetailRefund(null)}>
+              Đóng
+            </Button>
+          }
         >
           {detailRefund && (
             <div className="space-y-6">
@@ -1201,7 +1207,7 @@ export const AdminRefundsPage: React.FC = () => {
               )}
             </div>
           )}
-        </Drawer>
+        </Modal>
       </div>
     </PageStateBoundary>
   );
@@ -1553,10 +1559,11 @@ export const AdminVoucherOffersPage: React.FC = () => {
           </table>
         </div>
 
-        <Drawer
+        <Modal
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
           title={editing ? 'Chỉnh sửa Ưu đãi Voucher' : 'Tạo Ưu đãi Voucher mới'}
+          size="lg"
           footer={
             <>
               <Button variant="secondary" onClick={() => setDrawerOpen(false)}>
@@ -1625,7 +1632,7 @@ export const AdminVoucherOffersPage: React.FC = () => {
               </div>
             </div>
           </div>
-        </Drawer>
+        </Modal>
       </div>
     </PageStateBoundary>
   );

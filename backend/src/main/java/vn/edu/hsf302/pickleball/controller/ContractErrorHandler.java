@@ -27,7 +27,7 @@ class ContractErrorHandler extends ResponseEntityExceptionHandler {
     private static final Logger LOG = LoggerFactory.getLogger(ContractErrorHandler.class);
     private static final Set<String> TV1_VALIDATION_OBJECTS = Set.of(
             "loginRequest", "registerRequest", "verifyRegistrationRequest", "resendOtpRequest",
-            "forgotPasswordRequest", "resetPasswordRequest", "createStaffRequest",
+            "forgotPasswordRequest", "resetPasswordRequest", "createStaffRequest", "staffBranchRequest",
             "createAdditionalOrderRequest", "createCustomerAdditionalOrderRequest",
             "createStandaloneOrderRequest", "recordRentalReturnRequest"
     );

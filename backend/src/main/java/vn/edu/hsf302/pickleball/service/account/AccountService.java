@@ -26,6 +26,8 @@ public interface AccountService {
 
     AccountView createStaff(CreateStaffRequest request);
 
+    AccountView assignStaffBranch(Long accountId, Long branchId);
+
     AccountView lockAccount(Long accountId);
 
     AccountView unlockAccount(Long accountId);

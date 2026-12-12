@@ -28,8 +28,8 @@ export type Booking = {
 export type WeeklySlot = { isoWeekday: number; startTime: string; endTime: string };
 export type RecurringRequest = { branchId: Id; courtTypeId: Id; courtCount: number; periodStart: string;
   periodEnd: string; weeklySlots: WeeklySlot[]; bookingRequestId: string };
-export type PreviewOccurrence = { originalSlot: Slot; proposedSlot: Slot; available: boolean; quote?: Money | null;
-  conflictCode?: string | null; conflictMessage?: string | null };
+export type PreviewOccurrence = { originalSlot: Slot; proposedSlot?: Slot | null; available: boolean; quote?: Money | null;
+  conflictCode?: string | null; conflictMessage?: string | null; proposedQuote?: Money | null };
 export type SeriesPreview = { occurrences: PreviewOccurrence[]; availableCount: number; conflictCount: number;
   availableTotal: Money; currency: string };
 export type OccurrenceChoice = { originalDate: string; originalStartTime: string; originalEndTime: string;
@@ -68,7 +68,7 @@ export const bookingApi = {
 const ops = (branch: Id, id: Id, action: string) => `/ops/branches/${enc(branch)}/bookings/${enc(id)}/${action}`;
 export const staffApi = {
   walkIn: (branch: Id, body: Record<string, unknown>) => api<Booking>(`/ops/branches/${enc(branch)}/walk-ins`, 'POST', body),
-  action: (branch: Id, id: Id, action: 'collect' | 'check-in' | 'check-out' | 'no-show') =>
+  action: (branch: Id, id: Id, action: 'collect' | 'check-in' | 'start-use' | 'check-out' | 'no-show') =>
     api<Booking>(ops(branch, id, action), 'POST'),
   replaceCourt: (branch: Id, id: Id, currentCourtId: Id, replacementCourtId: Id) =>
     api<Booking>(ops(branch, id, 'replace-court'), 'POST', { currentCourtId, replacementCourtId }),

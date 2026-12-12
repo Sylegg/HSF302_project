@@ -2,6 +2,7 @@ package vn.edu.hsf302.pickleball.support;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.UUID;
 import vn.edu.hsf302.pickleball.dto.VenueSlot;
@@ -33,6 +34,16 @@ public final class BookingValidation {
 
     public static boolean onBlock(LocalTime time) {
         return time.getMinute() % BookingPolicy.SLOT_MINUTES == 0 && time.getSecond() == 0 && time.getNano() == 0;
+    }
+
+    public static void requireBookable(VenueSlot slot, LocalDateTime nowUtc) {
+        if (!slot.utcStart().isAfter(nowUtc)) {
+            throw ContractException.validation("Không thể đặt khung giờ đã bắt đầu hoặc đã qua.");
+        }
+        var today = VenueSlot.local(nowUtc).toLocalDate();
+        if (slot.start().toLocalDate().isAfter(VenueValidation.bookableThrough(today))) {
+            throw ContractException.validation("Chỉ có thể đặt sân trong vòng 30 ngày tới.");
+        }
     }
 
     public static int courtCount(Integer value) {

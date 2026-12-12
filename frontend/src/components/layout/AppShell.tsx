@@ -1,4 +1,5 @@
 import { tv2DemoLoginPath, useOptionalFoundationSession } from '../../context/foundationSessionContext';
+import { useBranchScope } from '../../context/BranchScope';
 import { ProfileMenu } from './ProfileMenu';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
@@ -68,6 +69,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   } = useApp();
 
   const session = useOptionalFoundationSession();
+  const { branchId: scopedBranchId, nameOf } = useBranchScope();
   const account = session?.account;
   const livePage = session !== null;
   const location = useLocation();
@@ -116,7 +118,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const actualStaffBranchId = livePage ? account?.staffBranchId ?? account?.branchId
     : currentUser?.branchId ?? staffAssignedBranchId;
   const assignedBranch = livePage ? undefined : branches.find((b) => b.id === actualStaffBranchId);
-  const assignedBranchLabel = assignedBranch?.name
+  const assignedBranchLabel = (livePage && actualStaffBranchId ? nameOf(actualStaffBranchId) : assignedBranch?.name)
     || (actualStaffBranchId ? `Chi nhánh #${actualStaffBranchId}` : 'Chưa được phân công chi nhánh');
 
   const bookingMenuItems = [
@@ -174,6 +176,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { to: '/admin/refunds', label: 'Quản lý Hoàn tiền', icon: RefreshCcw, roles: ['Admin'] },
         { to: '/admin/voucher-offers', label: 'Ưu đãi Đổi điểm', icon: Ticket, roles: ['Admin'] },
         { to: '/ops/reports', label: 'Báo cáo Thực thu', icon: BarChart3, roles: ['Staff', 'Admin'] },
+        { to: '/admin/reports', label: 'Báo cáo toàn hệ thống', icon: BarChart3, roles: ['Admin'] },
       ],
     },
     {
@@ -254,7 +257,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       onChange={(e) => setAdminBranchFilter(e.target.value)}
                       className="w-full h-9 rounded-control border border-line bg-surface px-2.5 text-xs font-semibold text-ink cursor-pointer"
                     >
-                      <option value="all">Toàn hệ thống (3 chi nhánh)</option>
+                      <option value="all">Toàn hệ thống ({branches.length} chi nhánh)</option>
                       {branches.map((b) => (
                         <option key={b.id} value={b.id}>
                           {b.name} ({b.code})
@@ -276,6 +279,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     <Lock className="w-3.5 h-3.5 text-brand shrink-0" aria-hidden="true" />
                   </div>
                 )}
+              </div>
+            )}
+            {!sidebarCollapsed && livePage && isOpsOrAdminRole && (
+              <div className="px-3.5 py-3 border-b border-line bg-surface-muted/50">
+                <span className="block text-[11px] text-ink-secondary">
+                  {role === 'Staff' ? 'Chi nhánh phân công' : 'Chi nhánh đang chọn'}
+                </span>
+                <span className="block text-xs font-bold text-brand">
+                  {role === 'Staff' ? assignedBranchLabel : scopedBranchId ? nameOf(scopedBranchId) : 'Chọn tại màn hình quản lý'}
+                </span>
               </div>
             )}
 
@@ -620,9 +633,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </ul>
               </div>
               <div className="space-y-2">
-                <h3 className="text-xs font-bold text-ink">Giờ hoạt động & Liên hệ</h3>
-                <p className="text-xs text-ink-secondary num-tabular">Mở cửa hàng ngày: 06:00 – 22:00</p>
-                <p className="text-xs text-ink-secondary">Email hỗ trợ: support@courtline.example</p>
+                <h3 className="text-xs font-bold text-ink">Chi nhánh</h3>
+                <Link to="/availability" className="text-xs text-ink-secondary hover:text-brand">
+                  Tra cứu khung giờ đặt sân theo chi nhánh
+                </Link>
               </div>
             </div>
           </footer>
