@@ -101,8 +101,12 @@ export type ScheduleAllocation = {allocationId: Id; courtId: Id; startsAt: strin
 export type CourtSchedule = {branchName: string; operatingStatus: Active; dayStartsAt: string; checkedAt: string;
   hours: Hour[]; courts: ScheduleCourt[]; allocations: ScheduleAllocation[]};
 export type Availability = {branchId: Id; courtTypeId: Id; available: boolean; availableCourtCount: number;
-  maxCourtsPerBooking: number; checkedAt: string; quote?: {courtFee: Money; total: Money; currency: string;
+  maxCourtsPerBooking: number; checkedAt: string; coachAvailable?: boolean | null;
+  quote?: {courtFee: Money; coachFee?: Money | null; total: Money; currency: string;
     blocks: {startTime: string; endTime: string; courtCount: number; unitPrice: Money; amount: Money}[]} | null};
+export type DayAvailability = {hours: Hour[]; starts: DayStartOption[]; checkedAt: string};
+export type DayStartOption = {startTime: string; endTime: string; availableCourtCount: number;
+  status: 'available' | 'past' | 'busy' | 'unpriced'; pricePerCourt: Money | null};
 
 export async function list<T>(path: string, signal: AbortSignal): Promise<T[]> {
   const rows: T[] = [];
@@ -118,7 +122,8 @@ export const opsBranch = (id: Id) => '/ops/branches/' + encodeURIComponent(id);
 export const bookBranch = (id: Id) => '/branches/' + encodeURIComponent(id);
 
 export function quotePath(branch: Id, query: {courtTypeId: Id; date: string; startTime: string;
-  endTime: string; courtCount: string; capacityOnly?: 'true'}) {
+  endTime: string; courtCount: string; capacityOnly?: 'true'; coachId?: Id;
+  coachStartTime?: string; coachEndTime?: string}) {
   return bookBranch(branch) + '/availability?' + new URLSearchParams(query);
 }
 

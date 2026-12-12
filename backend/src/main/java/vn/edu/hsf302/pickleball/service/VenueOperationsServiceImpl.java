@@ -13,7 +13,9 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
@@ -126,6 +128,69 @@ class VenueOperationsServiceImpl implements VenueOperationsService {
 
     @Override
     @Transactional(readOnly = true)
+    public DayAvailability dayAvailability(Actor actor, long branchId, long typeId, LocalDate date, int durationMinutes) {
+        scope(actor, branchId);
+        if (!"active".equals(store.branch(branchId, false))) {
+            throw ContractException.stateConflict("Chi nhánh này đang ngừng hoạt động.");
+        }
+        configuration.requireType(typeId);
+        int step = BookingPolicy.SLOT_MINUTES;
+        int minutesPerDay = 24 * 60;
+        if (durationMinutes < BookingPolicy.MIN_DURATION_MINUTES || durationMinutes > minutesPerDay - step
+                || durationMinutes % step != 0) {
+            throw ContractException.validation("Chọn thời lượng từ 60 phút, theo bội số 30 và không qua ngày.");
+        }
+        var now = store.now();
+        var today = VenueSlot.local(now).toLocalDate();
+        if (date.isBefore(today) || date.isAfter(bookableThrough(today))) {
+            throw ContractException.validation("Chỉ có thể tra cứu từ hôm nay đến hết 30 ngày tới.");
+        }
+        var hours = store.hours(branchId).stream()
+                .filter(hour -> hour.isoWeekday() == date.getDayOfWeek().getValue()).toList();
+        var hourViews = hours.stream()
+                .map(hour -> new Hour(hour.isoWeekday(), hour.openTime().toString(), hour.closeTime().toString())).toList();
+        var sampledAt = now.toInstant(ZoneOffset.UTC);
+        if (hours.isEmpty()) return new DayAvailability(hourViews, List.of(), sampledAt);
+
+        var dayStart = date.atStartOfDay();
+        var utcDayStart = dayStart.atZone(VenueSlot.ZONE).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        int totalCourts = store.courtIds(branchId, typeId).size();
+        var busy = store.sql().query("""
+                SELECT a.court_id,a.starts_at,a.ends_at FROM dbo.court_allocation a
+                JOIN dbo.court c ON c.court_id=a.court_id
+                WHERE c.branch_id=? AND c.court_type_id=? AND c.court_status='active'
+                  AND a.starts_at<? AND a.ends_at>? AND
+                """ + VenueStore.EFFECTIVE, (row, index) -> new BusyCourt(row.getLong(1),
+                VenueStore.dateTime(row, 2), VenueStore.dateTime(row, 3)),
+                branchId, typeId, utcDayStart.plusDays(1), utcDayStart, now);
+        var starts = new ArrayList<DailyStart>();
+        for (int minute = 0; minute + durationMinutes < minutesPerDay; minute += step) {
+            var candidate = new VenueSlot(dayStart.plusMinutes(minute), dayStart.plusMinutes(minute + durationMinutes));
+            if (!VenueStore.covers(hours, candidate)) continue;
+            var startUtc = candidate.utcStart();
+            if (!startUtc.isAfter(now)) {
+                starts.add(new DailyStart(candidate, 0, true));
+                continue;
+            }
+            var endUtc = candidate.utcEnd();
+            long busyCourts = busy.stream().filter(row -> row.start().isBefore(endUtc) && row.end().isAfter(startUtc))
+                    .map(BusyCourt::courtId).distinct().count();
+            starts.add(new DailyStart(candidate, Math.max(0, totalCourts - (int) busyCourts), false));
+        }
+        var prices = pricing.quotesForDay(branchId, typeId, date, starts.stream()
+                .filter(start -> start.count() > 0).map(DailyStart::slot).toList());
+        var options = starts.stream().map(start -> {
+            var slot = start.slot();
+            var price = prices.get(slot);
+            String status = start.past() ? "past" : start.count() == 0 ? "busy" : price == null ? "unpriced" : "available";
+            return new StartOption(slot.start().toLocalTime().toString(), slot.end().toLocalTime().toString(),
+                    start.count(), status, price == null ? null : price.total().toPlainString());
+        }).toList();
+        return new DayAvailability(hourViews, options, sampledAt);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public CourtScheduleView courtSchedule(Actor actor, long branchId, LocalDate date) {
         requireOperator(actor, branchId);
         if (date == null || date.getYear() < 2 || date.getYear() > 9998) {
@@ -225,6 +290,8 @@ class VenueOperationsServiceImpl implements VenueOperationsService {
     }
 
     private record ScheduleBranch(String name, String status) {}
+    private record BusyCourt(long courtId, LocalDateTime start, LocalDateTime end) {}
+    private record DailyStart(VenueSlot slot, int count, boolean past) {}
     private record MaintenanceRow(long id, String status) {}
     private record Interval(String courtId, java.time.Instant start, java.time.Instant end) {}
 }

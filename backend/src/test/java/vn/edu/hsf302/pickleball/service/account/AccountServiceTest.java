@@ -3,6 +3,7 @@ package vn.edu.hsf302.pickleball.service.account;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -131,6 +132,7 @@ class AccountServiceTest {
                 new RegisterRequest("Nguyễn Minh Tú", "0909998888", "fail@example.com", "Secret123")
         );
         String wrongOtp = "000000".equals(challenge.devOtp()) ? "111111" : "000000";
+        when(accountRepository.findByEmail("fail@example.com")).thenReturn(Optional.of(account));
 
         when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(
                 "fail@example.com", "registration"
@@ -170,6 +172,7 @@ class AccountServiceTest {
         when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(
                 "expired@example.com", "registration"
         )).thenReturn(Optional.of(expired));
+        stubPendingOtpAccount("expired@example.com", 75L);
 
         ContractException error = assertThrows(ContractException.class, () ->
                 service.verifyRegistration(new VerifyRegistrationRequest("expired@example.com", "123456"))
@@ -221,6 +224,11 @@ class AccountServiceTest {
     @Test
     void reregisteringPendingAccountWithOnlyPhoneMatchUpdatesEmail() {
         assertPendingRegistrationCanBeReplaced(true, false);
+    }
+
+    @Test
+    void reregisteringAfterExpiryLeavesOldOtpUnconsumedAndBlocksResendToOldEmail() {
+        assertPendingRegistrationCanBeReplaced(true, false, true);
     }
 
     @Test
@@ -292,7 +300,9 @@ class AccountServiceTest {
 
     @Test
     void adminCreatesStaffAndCannotLockAdmin() {
-        when(branchRepository.existsById(1L)).thenReturn(true);
+        var branch = mock(vn.edu.hsf302.pickleball.entity.venue.Branch.class);
+        when(branch.getStatus()).thenReturn("active");
+        when(branchRepository.findForAssignment(1L)).thenReturn(Optional.of(branch));
         when(accountRepository.existsByPhone("0912345678")).thenReturn(false);
         when(accountRepository.existsByEmail("staff@example.com")).thenReturn(false);
         when(accountRepository.save(any(Account.class))).thenAnswer(inv -> {
@@ -355,6 +365,7 @@ class AccountServiceTest {
         when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(
                 "cooldown@example.com", "registration"
         )).thenReturn(Optional.of(cooldown));
+        stubPendingOtpAccount("cooldown@example.com", 31L);
 
         ContractException cooldownError = assertThrows(ContractException.class, () ->
                 service.resendOtp(new ResendOtpRequest("cooldown@example.com", "registration"))
@@ -372,6 +383,7 @@ class AccountServiceTest {
         when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(
                 "limit@example.com", "registration"
         )).thenReturn(Optional.of(exhausted));
+        stubPendingOtpAccount("limit@example.com", 32L);
 
         ContractException limitError = assertThrows(ContractException.class, () ->
                 service.resendOtp(new ResendOtpRequest("limit@example.com", "registration"))
@@ -389,6 +401,7 @@ class AccountServiceTest {
         when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(
                 "resend@example.com", "registration"
         )).thenReturn(Optional.of(verification));
+        stubPendingOtpAccount("resend@example.com", 33L);
         when(verificationRepository.save(any(AccountVerification.class))).thenAnswer(inv -> inv.getArgument(0));
         LocalDateTime before = LocalDateTime.now();
 
@@ -417,7 +430,17 @@ class AccountServiceTest {
         return "";
     }
 
+    private void stubPendingOtpAccount(String email, Long id) {
+        Account account = Account.pendingCustomer("0901234567", email, "hash");
+        ReflectionTestUtils.setField(account, "id", id);
+        when(accountRepository.findByEmail(email)).thenReturn(Optional.of(account));
+    }
+
     private void assertPendingRegistrationCanBeReplaced(boolean phoneMatches, boolean emailMatches) {
+        assertPendingRegistrationCanBeReplaced(phoneMatches, emailMatches, false);
+    }
+
+    private void assertPendingRegistrationCanBeReplaced(boolean phoneMatches, boolean emailMatches, boolean expired) {
         AccountRepository accounts = mock(AccountRepository.class);
         AccountVerificationRepository verifications = mock(AccountVerificationRepository.class);
         BranchRepository branches = mock(BranchRepository.class);
@@ -467,6 +490,11 @@ class AccountServiceTest {
         );
         Account pending = savedAccount.get();
         AccountVerification oldOtp = savedVerifications.get(0);
+        if (expired) {
+            LocalDateTime oldTime = LocalDateTime.now().minusMinutes(2);
+            ReflectionTestUtils.setField(oldOtp, "issuedAt", oldTime);
+            ReflectionTestUtils.setField(oldOtp, "expiresAt", oldTime.plusMinutes(1));
+        }
         assertEquals("pending_verification", pending.getStatus());
 
         OtpChallengeView replacement = registrationService.registerCustomer(
@@ -480,7 +508,13 @@ class AccountServiceTest {
         assertEquals("pending_verification", pending.getStatus());
         assertTrue(encoder.matches(newPassword, pending.getPasswordHash()));
         assertFalse(encoder.matches(oldPassword, pending.getPasswordHash()));
-        assertNotNull(oldOtp.getConsumedAt());
+        if (expired) {
+            assertNull(oldOtp.getConsumedAt());
+            assertThrows(ContractException.class,
+                    () -> registrationService.resendOtp(new ResendOtpRequest(oldEmail, "registration")));
+        } else {
+            assertNotNull(oldOtp.getConsumedAt());
+        }
         assertEquals(newEmail, replacement.email());
         assertTrue(replacement.devOtp().matches("\\d{6}"));
 

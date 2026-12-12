@@ -65,7 +65,7 @@ public final class BookingApi {
                               List<HistoryView> history) {}
 
     public record PreviewOccurrence(Slot originalSlot, Slot proposedSlot, boolean available, String quote,
-                                    String conflictCode, String conflictMessage) {}
+                                    String conflictCode, String conflictMessage, String proposedQuote) {}
 
     public record SeriesPreview(List<PreviewOccurrence> occurrences, int availableCount, int conflictCount,
                                 String availableTotal, String currency) {}

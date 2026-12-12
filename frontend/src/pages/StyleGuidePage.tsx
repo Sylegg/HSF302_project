@@ -29,9 +29,9 @@ import {
 } from '../components/ui/Primitives';
 import {
   ConfirmModal,
-  Drawer,
   EmptyStateBox,
   ErrorStateScreen,
+  Modal,
 } from '../components/ui/Overlays';
 import { CourtScheduleGrid } from '../components/domain/CourtScheduleGrid';
 
@@ -53,7 +53,7 @@ export const StyleGuidePage: React.FC = () => {
     { name: 'Deep Court', hex: '#073B2A', usage: 'Nền khối sơ đồ sân và huy hiệu điểm thưởng' },
     { name: 'Pickleball Lime', hex: '#C6F432', usage: 'Chỉ làm điểm nhấn nhỏ trên nền tối (#0F1F1A chữ trên nền này đạt 13.5:1)' },
     { name: 'Canvas Ground', hex: '#F6F8F7', usage: 'Nền tổng thể toàn ứng dụng' },
-    { name: 'Card Surface', hex: '#FFFFFF', usage: 'Bề mặt thẻ, bảng dữ liệu, drawer' },
+    { name: 'Card Surface', hex: '#FFFFFF', usage: 'Bề mặt thẻ, bảng dữ liệu, popup modal' },
     { name: 'Border Line', hex: '#E3E8E6', usage: 'Viền thẻ mảnh 1px, đường chia hàng' },
     { name: 'Primary Ink', hex: '#0F1F1A', usage: 'Chữ tiêu đề và nội dung chính (16.4:1)' },
     { name: 'Secondary Ink', hex: '#5B6B65', usage: 'Chữ mô tả phụ, nhãn cột (5.37:1 — đạt chuẩn WCAG AA)' },
@@ -77,7 +77,7 @@ export const StyleGuidePage: React.FC = () => {
             size="sm"
             onClick={() => setDrawerOpen(true)}
           >
-            Mở thử Drawer phải
+            Mở thử Popup thao tác
           </Button>
           <Button
             variant="danger"
@@ -409,12 +409,12 @@ export const StyleGuidePage: React.FC = () => {
         confirmLabel="Khóa tài khoản"
       />
 
-      {/* Demo Drawer */}
-      <Drawer
+      {/* Demo Form & Detail Popup Modal */}
+      <Modal
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        title="Ngăn thao tác nhanh (Right Drawer)"
-        subtitle="Giữ nguyên ngữ cảnh bảng dữ liệu bên dưới khi thêm hoặc chỉnh sửa cấu hình."
+        title="Hộp thoại thao tác & chi tiết (Popup Modal)"
+        description="Giữ nguyên ngữ cảnh bảng dữ liệu bên dưới khi thêm, chỉnh sửa cấu hình hoặc xem chi tiết nhanh."
         footer={
           <>
             <Button variant="secondary" onClick={() => setDrawerOpen(false)}>
@@ -425,7 +425,7 @@ export const StyleGuidePage: React.FC = () => {
               leftIcon={<CheckCircle2 className="w-4 h-4" />}
               onClick={() => {
                 setDrawerOpen(false);
-                addToast('Đã lưu thay đổi từ Drawer', 'success');
+                addToast('Đã lưu thay đổi từ Popup', 'success');
               }}
             >
               Lưu cấu hình
@@ -445,9 +445,9 @@ export const StyleGuidePage: React.FC = () => {
         <InlineBanner
           tone="info"
           title="Nguyên tắc UX"
-          description="Drawer bên phải được dùng cho các biểu mẫu tạo/chỉnh sửa cấu hình và xem chi tiết đối soát để giảm chuyển trang không cần thiết."
+          description="Popup Modal căn giữa được dùng thống nhất cho các biểu mẫu tạo/chỉnh sửa cấu hình và xem chi tiết nhanh để giảm chuyển trang không cần thiết."
         />
-      </Drawer>
+      </Modal>
     </div>
   );
 };

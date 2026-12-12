@@ -73,6 +73,9 @@ public final class VenueApi {
     public record AvailabilityView(String branchId, String courtTypeId, boolean available, int availableCourtCount,
                             int maxCourtsPerBooking,
                             QuoteView quote, Boolean coachAvailable, Instant checkedAt) {}
+
+    public record DayAvailability(List<Hour> hours, List<StartOption> starts, Instant checkedAt) {}
+    public record StartOption(String startTime, String endTime, int availableCourtCount, String status, String pricePerCourt) {}
     public record ServiceView(String serviceId, String name, String kind, String unitLabel) {}
     public record OfferingView(String offeringId, String branchId, String serviceId, String unitPrice,
                                String availabilityStatus, String serviceName, String serviceKind, String unitLabel) {}

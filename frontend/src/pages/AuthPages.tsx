@@ -114,7 +114,7 @@ export const LoginPage: React.FC = () => {
   const accountSession = useAccountSession();
   const navigate = useNavigate();
   const navigationState = useLocation().state as
-    | { registrationTournamentId?: unknown }
+    | { registrationTournamentId?: unknown; bookingReturnTo?: unknown }
     | null;
 
   const [identifier, setIdentifier] = useState('');
@@ -134,10 +134,14 @@ export const LoginPage: React.FC = () => {
       setRole(nextRole);
       addToast('Đăng nhập thành công', 'success');
       const tournamentId = navigationState?.registrationTournamentId;
+      const bookingReturnTo = navigationState?.bookingReturnTo;
       if (nextRole === 'Customer' && typeof tournamentId === 'string') {
         navigate(`/tournaments/${encodeURIComponent(tournamentId)}`, { replace: true });
+      } else if (nextRole === 'Customer' && typeof bookingReturnTo === 'string'
+          && /^\/(bookings|recurring)\/new(?:\?|$)/.test(bookingReturnTo)) {
+        navigate(bookingReturnTo, { replace: true });
       } else {
-        navigate(nextRole === 'Admin' || nextRole === 'Staff' ? '/ops/dashboard' : '/availability', {
+        navigate(nextRole === 'Admin' || nextRole === 'Staff' ? '/ops/dashboard' : '/', {
           replace: true,
         });
       }

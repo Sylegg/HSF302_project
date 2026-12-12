@@ -212,6 +212,42 @@ class VenueSqlServerTest {
     }
 
     @Test
+    void twoBranchesUseTheirOwnHoursPricesAndServiceOfferings() {
+        var nearDay = sql.queryForObject("SELECT CONVERT(date, DATEADD(hour, 7, SYSUTCDATETIME()))",
+                (row, index) -> row.getObject(1, LocalDate.class)).plusDays(1);
+        var day = nearDay.getDayOfWeek().getValue();
+        var group = day <= 5 ? "weekday" : "weekend";
+        var guest = new Actor(0, "guest", null);
+        var sharedSlot = slot(nearDay, "09:00", "10:00");
+        tx.executeWithoutResult(transaction -> {
+            transaction.setRollbackOnly();
+            config.saveHours(branch, new HoursRequest(List.of(new Hour(day, "07:00", "12:00"))));
+            config.saveHours(foreignBranch, new HoursRequest(List.of(new Hour(day, "09:00", "15:00"))));
+            config.saveCourt(foreignBranch, null, new CourtRequest(Long.toString(type), "TV2-other", "active"));
+            config.savePrice(branch, null, new PriceRequest(Long.toString(type), group, "08:00", "10:00",
+                    nearDay, null, "40000"));
+            config.savePrice(foreignBranch, null, new PriceRequest(Long.toString(type), group, "09:00", "10:00",
+                    nearDay, null, "55000"));
+            var rental = catalog.saveService(null, new ServiceRequest("TV2 branch rental", "rental", "racket"));
+            var firstOffer = catalog.saveOffering(branch, new OfferingRequest(rental.serviceId(), "20000", "available"));
+            var secondOffer = catalog.saveOffering(foreignBranch, new OfferingRequest(rental.serviceId(), "35000", "available"));
+
+            assertThat(ops.availability(guest, branch, type, sharedSlot, 1, null, null, null).quote().total())
+                    .isEqualTo("80000");
+            assertThat(ops.availability(guest, foreignBranch, type, sharedSlot, 1, null, null, null).quote().total())
+                    .isEqualTo("110000");
+            assertThat(ops.courtCapacity(guest, branch, type, slot(nearDay, "08:00", "09:00"), 1).available()).isTrue();
+            assertThat(catalog.findAvailableOffering(branch, id(firstOffer.offeringId())).orElseThrow().unitPrice())
+                    .isEqualByComparingTo("20000");
+            assertThat(catalog.findAvailableOffering(foreignBranch, id(secondOffer.offeringId())).orElseThrow().unitPrice())
+                    .isEqualByComparingTo("35000");
+            assertThat(catalog.findAvailableOffering(foreignBranch, id(firstOffer.offeringId()))).isEmpty();
+            assertThatThrownBy(() -> ops.courtCapacity(guest, foreignBranch, type, slot(nearDay, "08:00", "09:00"), 1))
+                    .isInstanceOf(ContractException.class).hasMessage("Khoảng yêu cầu nằm ngoài giờ hoạt động.");
+        });
+    }
+
+    @Test
     void maintenanceAndBookingRaceKeepsBookingAndPreventsConfigurationOverwrite() throws Exception {
         var locked = new CountDownLatch(1);
         var lockTimedOut = new CountDownLatch(1);
@@ -253,9 +289,19 @@ class VenueSqlServerTest {
                 .isInstanceOfSatisfying(ContractException.class,
                         error -> assertThat(error.code()).isEqualTo("SCHEDULE_CONFLICT"));
         assertThat(ops.maintenance(operator(), branch, page(0, 20)).items()).isEmpty();
-        assertThatThrownBy(() -> config.saveHours(branch,
-                new HoursRequest(List.of(new Hour(DAY.getDayOfWeek().getValue(), "09:00", "22:00")))))
-                .isInstanceOf(ContractException.class);
+        var bookingId = sql.queryForObject("SELECT booking_id FROM dbo.booking WHERE branch_id=?",
+                Long.class, branch);
+        mvc.perform(put(API + "/admin/branches/" + branch + "/hours").with(user("test-admin").roles("ADMIN"))
+                        .with(csrf()).contentType("application/json").content("""
+                                {"slots":[{"isoWeekday":%d,"openTime":"09:00","closeTime":"22:00"}]}
+                                """.formatted(DAY.getDayOfWeek().getValue())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SCHEDULE_CONFLICT"))
+                .andExpect(jsonPath("$.detail").value(
+                        "Không thể lưu giờ hoạt động. Booking #%d ở sân TV2-1 từ 02/01/2030 08:00 đến 02/01/2030 09:00 bị ảnh hưởng."
+                                .formatted(bookingId)));
+        assertThat(sql.queryForObject("SELECT CONVERT(varchar(5), opens_at, 108) FROM dbo.operating_hours WHERE branch_id=?",
+                String.class, branch)).isEqualTo("07:00");
         var adjacent = ops.scheduleMaintenance(operator(), branch, maintenance("09:00", "10:00", court));
         assertThat(adjacent.courtIds()).containsExactly(Long.toString(court));
         assertThat(schedule.availability(branch, type, slot(DAY, "09:00", "10:00")).count()).isZero();
@@ -300,6 +346,9 @@ class VenueSqlServerTest {
         assertThatThrownBy(() -> ops.scheduleMaintenance(operator(), branch, maintenance("08:00", "09:00", court)))
                 .isInstanceOfSatisfying(ContractException.class,
                         error -> assertThat(error.code()).isEqualTo("SCHEDULE_CONFLICT"));
+        assertThatThrownBy(() -> config.saveHours(branch, new HoursRequest(List.of())))
+                .isInstanceOfSatisfying(ContractException.class,
+                        error -> assertThat(error.getMessage()).contains("Trận 1 của giải #" + tournament, "TV2-1"));
         tx.executeWithoutResult(status -> schedule.release(schedule.lock(branch, List.of(specific)), List.of(allocation)));
         assertThat(schedule.availability(branch, type, slot).count()).isEqualTo(1);
         assertThat(ops.scheduleMaintenance(operator(), branch, maintenance("08:00", "09:00", court)).status())
@@ -421,6 +470,47 @@ class VenueSqlServerTest {
                         .param("startTime", "09:00").param("endTime", "10:00")
                         .param("courtCount", "0").param("capacityOnly", "true"))
                 .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void publicDayGridUsesWholeSlotCapacityAndPricesWithoutShowingCourtCodes() throws Exception {
+        var date = sql.queryForObject("SELECT CONVERT(date, DATEADD(hour, 7, SYSUTCDATETIME()))",
+                (row, index) -> row.getObject(1, LocalDate.class)).plusDays(1);
+        int day = date.getDayOfWeek().getValue();
+        String group = day <= 5 ? "weekday" : "weekend";
+        config.saveHours(branch, new HoursRequest(List.of(
+                new Hour(day, "08:00", "11:00"), new Hour(day, "15:00", "18:00"))));
+        long second = id(config.saveCourt(branch, null, new CourtRequest(Long.toString(type), "TV2-GRID", "active")).courtId());
+        ops.scheduleMaintenance(operator(), branch, new MaintenanceRequest(List.of(Long.toString(court)),
+                date, "08:00", "08:30", "TV2 grid fixture"));
+        ops.scheduleMaintenance(operator(), branch, new MaintenanceRequest(List.of(Long.toString(second)),
+                date, "08:30", "09:00", "TV2 grid fixture"));
+        config.savePrice(branch, null, new PriceRequest(Long.toString(type), group, "08:00", "10:00",
+                date, null, "55000"));
+
+        String path = API + "/branches/" + branch + "/availability";
+        mvc.perform(get(path).param("view", "day").param("date", date.toString())
+                        .param("courtTypeId", Long.toString(type)).param("durationMinutes", "60"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hours[1].openTime").value("15:00"))
+                .andExpect(jsonPath("$.starts.length()").value(10))
+                .andExpect(jsonPath("$.starts[0].startTime").value("08:00"))
+                .andExpect(jsonPath("$.starts[0].availableCourtCount").value(0))
+                .andExpect(jsonPath("$.starts[0].status").value("busy"))
+                .andExpect(jsonPath("$.starts[1].status").value("available"))
+                .andExpect(jsonPath("$.starts[1].availableCourtCount").value(1))
+                .andExpect(jsonPath("$.starts[1].pricePerCourt").value("110000"))
+                .andExpect(jsonPath("$.starts[1].courtCode").doesNotExist())
+                .andExpect(jsonPath("$.starts[3].status").value("unpriced"))
+                .andExpect(jsonPath("$.starts[5].startTime").value("15:00"));
+        mvc.perform(get(path).param("view", "day").param("date", date.toString())
+                        .param("courtTypeId", Long.toString(type)).param("durationMinutes", "30"))
+                .andExpect(status().isUnprocessableEntity());
+        var staffPrincipal = new AccountPrincipal(accounts.findById(staff).orElseThrow());
+        mvc.perform(get(API + "/branches/" + foreignBranch + "/availability").with(user(staffPrincipal))
+                        .param("view", "day").param("date", date.toString())
+                        .param("courtTypeId", Long.toString(type)).param("durationMinutes", "60"))
+                .andExpect(status().isNotFound());
     }
 
     @Test

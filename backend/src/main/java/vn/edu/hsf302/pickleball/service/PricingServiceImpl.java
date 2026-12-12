@@ -3,9 +3,12 @@ package vn.edu.hsf302.pickleball.service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.hsf302.pickleball.dto.VenueSlot;
@@ -22,16 +25,34 @@ class PricingServiceImpl implements Pricing {
     @Transactional
     public Quote quote(long branchId, long courtTypeId, VenueSlot slot, int courtCount) {
         store.branch(branchId, false);
-        var date = slot.start().toLocalDate();
+        return calculate(slot, courtCount, rulesForDay(branchId, courtTypeId, slot.start().toLocalDate()));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<VenueSlot, Quote> quotesForDay(long branchId, long courtTypeId, LocalDate date, List<VenueSlot> slots) {
+        var rules = rulesForDay(branchId, courtTypeId, date);
+        var result = new HashMap<VenueSlot, Quote>();
+        for (var slot : slots) {
+            try {
+                result.put(slot, calculate(slot, 1, rules));
+            } catch (ContractException error) {
+                if (!"STATE_CONFLICT".equals(error.code())) throw error;
+                // Leave intervals with missing or overlapping rates unavailable in the grid.
+            }
+        }
+        return result;
+    }
+
+    private List<Rule> rulesForDay(long branchId, long courtTypeId, LocalDate date) {
         String dayGroup = date.getDayOfWeek().getValue() <= 5 ? "weekday" : "weekend";
-        var rules = store.sql().query("""
+        return store.sql().query("""
                 SELECT pricing_rule_id, starts_at, ends_at, block_price
                 FROM dbo.pricing_rule
                 WHERE branch_id=? AND court_type_id=? AND day_group=? AND effective_from<=?
                   AND (effective_until IS NULL OR effective_until>=?)
                 """, (r, i) -> new Rule(r.getLong(1), VenueStore.time(r, 2),
                 VenueStore.time(r, 3), r.getBigDecimal(4)), branchId, courtTypeId, dayGroup, date, date);
-        return calculate(slot, courtCount, rules);
     }
 
     static Quote calculate(VenueSlot slot, int count, List<Rule> rules) {
