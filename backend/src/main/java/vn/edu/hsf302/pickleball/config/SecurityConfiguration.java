@@ -44,7 +44,7 @@ import vn.edu.hsf302.pickleball.repository.account.AccountRepository;
 public class SecurityConfiguration {
     @Bean
     PasswordEncoder passwordEncoder() {
-        return new BCryptPasswordEncoder();
+        return new Utf8SafeBcryptPasswordEncoder();
     }
 
     @Bean
