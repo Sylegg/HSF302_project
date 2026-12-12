@@ -1,5 +1,6 @@
 package vn.edu.hsf302.pickleball.service.account;
 
+import jakarta.mail.MessagingException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -16,12 +17,13 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 import org.springframework.mail.MailException;
-import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.util.HtmlUtils;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.AccountView;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.CreateStaffRequest;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.ForgotPasswordRequest;
@@ -44,10 +46,11 @@ public class AccountServiceImpl implements AccountService {
 
     private static final String PURPOSE_REGISTRATION = "registration";
     private static final String PURPOSE_PASSWORD_RESET = "password_reset";
-    private static final Duration OTP_TTL = Duration.ofMinutes(10);
-    private static final Duration RESEND_COOLDOWN = Duration.ofSeconds(60);
+    private static final Duration OTP_TTL = Duration.ofSeconds(60);
+    private static final Duration RESEND_COOLDOWN = Duration.ofSeconds(30);
     private static final int MAX_FAILED_ATTEMPTS = 5;
     private static final int MAX_RESENDS = 5;
+    private static final int MAX_SERVICE_PASSWORD_LENGTH = 72;
 
     private final AccountRepository accountRepository;
     private final AccountVerificationRepository verificationRepository;
@@ -89,7 +92,7 @@ public class AccountServiceImpl implements AccountService {
         );
     }
 
-    private AccountServiceImpl(
+    AccountServiceImpl(
             AccountRepository accountRepository,
             AccountVerificationRepository verificationRepository,
             BranchRepository branchRepository,
@@ -110,22 +113,23 @@ public class AccountServiceImpl implements AccountService {
     @Override
     @Transactional
     public OtpChallengeView registerCustomer(RegisterRequest request) {
-        String name = request.name().trim();
+        String name = normalizeName(request.name());
         String phone = normalizePhone(request.phone());
         String email = normalizeEmail(request.email());
+        validatePassword(request.password());
 
         Account phoneMatch = accountRepository.findByPhone(phone).orElse(null);
         Account emailMatch = accountRepository.findByEmail(email).orElse(null);
 
         if (phoneMatch != null && !isPendingRegistration(phoneMatch)) {
-            throw ContractException.stateConflict("Phone number is already registered.");
+            throw ContractException.stateConflict("Số điện thoại đã được đăng ký.");
         }
         if (emailMatch != null && !isPendingRegistration(emailMatch)) {
-            throw ContractException.stateConflict("Email is already registered.");
+            throw ContractException.stateConflict("Email đã được đăng ký.");
         }
         if (phoneMatch != null && emailMatch != null
                 && !phoneMatch.getId().equals(emailMatch.getId())) {
-            throw ContractException.stateConflict("Phone number and email belong to different accounts.");
+            throw ContractException.stateConflict("Số điện thoại và email thuộc về hai tài khoản khác nhau.");
         }
 
         String passwordHash = passwordEncoder.encode(request.password());
@@ -153,7 +157,7 @@ public class AccountServiceImpl implements AccountService {
         );
         verificationRepository.save(verification);
 
-        sendOtpEmail(email, PURPOSE_REGISTRATION, otp);
+        sendOtpEmail(email, PURPOSE_REGISTRATION, otp, name);
         log.info("Issued registration OTP for email={}", email);
         return toChallengeView(email, PURPOSE_REGISTRATION, expiresAt, otp);
     }
@@ -178,7 +182,7 @@ public class AccountServiceImpl implements AccountService {
 
         AccountVerification verification = verificationRepository
                 .findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(email, PURPOSE_REGISTRATION)
-                .orElseThrow(() -> ContractException.validation("No active registration OTP found."));
+                .orElseThrow(() -> ContractException.validation("Không tìm thấy mã OTP đăng ký còn hiệu lực."));
 
         validateAndConsumeOtp(verification, request.otp(), now);
 
@@ -186,7 +190,7 @@ public class AccountServiceImpl implements AccountService {
                 .orElseThrow(ContractException::notFound);
 
         if (!"pending_verification".equals(account.getStatus())) {
-            throw ContractException.stateConflict("Account is not awaiting verification.");
+            throw ContractException.stateConflict("Tài khoản không ở trạng thái chờ xác minh.");
         }
 
         account.activate(now);
@@ -199,24 +203,24 @@ public class AccountServiceImpl implements AccountService {
         String email = normalizeEmail(request.email());
         String purpose = request.purpose().trim().toLowerCase(Locale.ROOT);
         if (!PURPOSE_REGISTRATION.equals(purpose) && !PURPOSE_PASSWORD_RESET.equals(purpose)) {
-            throw ContractException.validation("Unsupported OTP purpose.");
+            throw ContractException.validation("Mục đích gửi mã OTP không hợp lệ.");
         }
 
         AccountVerification verification = verificationRepository
                 .findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(email, purpose)
-                .orElseThrow(() -> ContractException.validation("No OTP request found for this email."));
+                .orElseThrow(() -> ContractException.validation("Không tìm thấy yêu cầu OTP cho email này."));
 
         if (verification.getConsumedAt() != null) {
-            throw ContractException.stateConflict("OTP has already been used.");
+            throw ContractException.stateConflict("Mã OTP đã được sử dụng.");
         }
         if (verification.getResendCount() >= MAX_RESENDS) {
-            throw ContractException.stateConflict("OTP resend limit reached.");
+            throw ContractException.stateConflict("Bạn đã vượt quá số lần gửi lại OTP. Vui lòng thử lại sau.");
         }
 
         LocalDateTime now = LocalDateTime.now();
         if (verification.getLastSentAt() != null
                 && Duration.between(verification.getLastSentAt(), now).compareTo(RESEND_COOLDOWN) < 0) {
-            throw ContractException.stateConflict("Please wait before requesting another OTP.");
+            throw ContractException.stateConflict("Vui lòng đợi hết thời gian đếm ngược trước khi gửi mã mới.");
         }
 
         LocalDateTime expiresAt = now.plus(OTP_TTL);
@@ -224,7 +228,9 @@ public class AccountServiceImpl implements AccountService {
         verification.refreshOtp(hashOtp(otp), now, expiresAt);
         verificationRepository.save(verification);
 
-        sendOtpEmail(email, purpose, otp);
+        String displayName = accountRepository.findById(verification.getAccountId())
+                .map(Account::getDisplayName).orElse(null);
+        sendOtpEmail(email, purpose, otp, displayName);
         log.info("Resent {} OTP for email={}", purpose, email);
         return toChallengeView(email, purpose, expiresAt, otp);
     }
@@ -237,7 +243,7 @@ public class AccountServiceImpl implements AccountService {
                 .orElseThrow(ContractException::notFound);
 
         if (!account.isActive()) {
-            throw ContractException.stateConflict("Only active accounts can reset password.");
+            throw ContractException.stateConflict("Chỉ tài khoản đang hoạt động mới được đặt lại mật khẩu.");
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -254,7 +260,7 @@ public class AccountServiceImpl implements AccountService {
         );
         verificationRepository.save(verification);
 
-        sendOtpEmail(email, PURPOSE_PASSWORD_RESET, otp);
+        sendOtpEmail(email, PURPOSE_PASSWORD_RESET, otp, account.getDisplayName());
         log.info("Issued password reset OTP for email={}", email);
         return toChallengeView(email, PURPOSE_PASSWORD_RESET, expiresAt, otp);
     }
@@ -262,12 +268,13 @@ public class AccountServiceImpl implements AccountService {
     @Override
     @Transactional(noRollbackFor = ContractException.class)
     public void resetPassword(ResetPasswordRequest request) {
+        validatePassword(request.newPassword());
         String email = normalizeEmail(request.email());
         LocalDateTime now = LocalDateTime.now();
 
         AccountVerification verification = verificationRepository
                 .findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(email, PURPOSE_PASSWORD_RESET)
-                .orElseThrow(() -> ContractException.validation("No active password reset OTP found."));
+                .orElseThrow(() -> ContractException.validation("Không tìm thấy mã OTP đặt lại mật khẩu còn hiệu lực."));
 
         validateAndConsumeOtp(verification, request.otp(), now);
 
@@ -275,7 +282,7 @@ public class AccountServiceImpl implements AccountService {
                 .orElseThrow(ContractException::notFound);
 
         if (!account.isActive()) {
-            throw ContractException.stateConflict("Only active accounts can reset password.");
+            throw ContractException.stateConflict("Chỉ tài khoản đang hoạt động mới được đặt lại mật khẩu.");
         }
 
         account.changePassword(passwordEncoder.encode(request.newPassword()));
@@ -293,20 +300,19 @@ public class AccountServiceImpl implements AccountService {
     @Override
     @Transactional
     public AccountView createStaff(CreateStaffRequest request) {
-        String name = request.name().trim();
+        String name = normalizeName(request.name());
         String phone = normalizePhone(request.phone());
-        String email = request.email() == null || request.email().isBlank()
-                ? null
-                : normalizeEmail(request.email());
+        String email = normalizeEmail(request.email());
+        validatePassword(request.password());
 
         if (!branchRepository.existsById(request.branchId())) {
             throw ContractException.notFound();
         }
         if (accountRepository.existsByPhone(phone)) {
-            throw ContractException.stateConflict("Phone number is already registered.");
+            throw ContractException.stateConflict("Số điện thoại đã được đăng ký.");
         }
-        if (email != null && accountRepository.existsByEmail(email)) {
-            throw ContractException.stateConflict("Email is already registered.");
+        if (accountRepository.existsByEmail(email)) {
+            throw ContractException.stateConflict("Email đã được đăng ký.");
         }
 
         Account staff = Account.staff(
@@ -326,10 +332,10 @@ public class AccountServiceImpl implements AccountService {
                 .orElseThrow(ContractException::notFound);
 
         if ("admin".equals(account.getRole())) {
-            throw ContractException.stateConflict("Admin accounts cannot be locked.");
+            throw ContractException.stateConflict("Không thể khóa tài khoản Admin, bao gồm cả tài khoản đang đăng nhập.");
         }
         if ("pending_verification".equals(account.getStatus())) {
-            throw ContractException.stateConflict("Unverified accounts cannot be locked.");
+            throw ContractException.stateConflict("Không thể khóa tài khoản Customer chưa xác minh OTP.");
         }
         account.lock();
         return toView(accountRepository.save(account));
@@ -342,36 +348,63 @@ public class AccountServiceImpl implements AccountService {
                 .orElseThrow(ContractException::notFound);
 
         if ("admin".equals(account.getRole())) {
-            throw ContractException.stateConflict("Admin accounts cannot be modified here.");
+            throw ContractException.stateConflict("Không thể thay đổi trạng thái tài khoản Admin tại đây.");
         }
-        if ("customer".equals(account.getRole()) && account.getEmailVerifiedAt() == null) {
-            throw ContractException.stateConflict("Customer must verify email before unlocking.");
+        if ("customer".equals(account.getRole())
+                && ("pending_verification".equals(account.getStatus()) || account.getEmailVerifiedAt() == null)) {
+            throw ContractException.stateConflict("Customer phải xác minh email trước khi mở khóa.");
         }
         account.unlock();
         return toView(accountRepository.save(account));
     }
 
-    private void sendOtpEmail(String recipientEmail, String purpose, String otp) {
+    private void sendOtpEmail(String recipientEmail, String purpose, String otp, String displayName) {
         if (mailSender == null || mailFrom.isEmpty()) {
             log.info("SMTP not configured (MAIL_USERNAME empty); skipping email delivery for {}", recipientEmail);
             return;
         }
         String subject = PURPOSE_REGISTRATION.equals(purpose)
-                ? "[CourtLine] Mã xác minh đăng ký tài khoản"
-                : "[CourtLine] Mã OTP đặt lại mật khẩu";
-        String body = "Xin chào,\n\n"
-                + "Mã OTP xác thực của bạn là: " + otp + "\n"
-                + "Mã có hiệu lực trong 10 phút. Vui lòng không chia sẻ mã này cho bất kỳ ai.\n\n"
-                + "CourtLine Pickleball";
+                ? "[CourtLine Pickleball] Mã xác minh tài khoản của bạn"
+                : "[CourtLine Pickleball] Mã OTP đặt lại mật khẩu";
+        String greetingName = displayName == null || displayName.isBlank()
+                ? "Quý khách" : HtmlUtils.htmlEscape(displayName.trim());
+        String purposeDescription = PURPOSE_REGISTRATION.equals(purpose)
+                ? "để xác minh đăng ký tài khoản CourtLine Pickleball"
+                : "để đặt lại mật khẩu tài khoản CourtLine Pickleball";
+        String html = """
+                <!doctype html>
+                <html lang="vi">
+                <body style="margin:0;padding:24px 12px;background:#F8FAFC;font-family:Arial,Helvetica,sans-serif;color:#17352C;">
+                  <table role="presentation" cellpadding="0" cellspacing="0" width="100%%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #E2E8F0;">
+                    <tr><td style="padding:24px 28px;background:#0B4F3A;color:#ffffff;">
+                      <div style="font-size:12px;letter-spacing:2px;text-transform:uppercase;color:#C6F135;">CourtLine</div>
+                      <div style="margin-top:5px;font-size:23px;font-weight:700;">CourtLine Pickleball</div>
+                    </td></tr>
+                    <tr><td style="padding:28px;">
+                      <p style="margin:0 0 12px;font-size:16px;">Xin chào %s,</p>
+                      <p style="margin:0 0 22px;line-height:1.6;color:#475569;">Bạn đã yêu cầu mã OTP %s. Nhập mã dưới đây để tiếp tục:</p>
+                      <div style="padding:20px 12px;text-align:center;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;">
+                        <span style="display:inline-block;font-family:Consolas,'Courier New',monospace;font-size:34px;font-weight:700;letter-spacing:8px;color:#0B4F3A;">%s</span>
+                      </div>
+                      <p style="margin:20px 0 0;padding:13px 15px;border-left:4px solid #C6F135;background:#F7FBE8;line-height:1.55;font-size:14px;color:#254238;">
+                        <strong>Mã OTP có hiệu lực trong 1 phút (60 giây). Vui lòng không chia sẻ mã này cho bất kỳ ai.</strong>
+                      </p>
+                      <p style="margin:24px 0 0;line-height:1.6;color:#475569;">Nếu bạn không thực hiện yêu cầu này, vui lòng bỏ qua email.<br>Trân trọng,<br><strong>Đội ngũ CourtLine Pickleball.</strong></p>
+                    </td></tr>
+                  </table>
+                </body>
+                </html>
+                """.formatted(greetingName, purposeDescription, otp);
         try {
-            SimpleMailMessage message = new SimpleMailMessage();
-            message.setFrom(mailFrom);
-            message.setTo(recipientEmail);
-            message.setSubject(subject);
-            message.setText(body);
+            var message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
+            helper.setFrom(mailFrom, "CourtLine Pickleball");
+            helper.setTo(recipientEmail);
+            helper.setSubject(subject);
+            helper.setText(html, true);
             mailSender.send(message);
             log.info("Sent {} OTP email via Google SMTP to {}", purpose, recipientEmail);
-        } catch (MailException ex) {
+        } catch (MailException | MessagingException | java.io.UnsupportedEncodingException ex) {
             log.error("Failed to send {} OTP email to {}: {}", purpose, recipientEmail, ex.getMessage());
             if (!environment.acceptsProfiles(Profiles.of("dev", "test"))) {
                 throw ContractException.validation("Không thể gửi email OTP lúc này. Vui lòng thử lại sau.");
@@ -381,20 +414,23 @@ public class AccountServiceImpl implements AccountService {
 
     private void validateAndConsumeOtp(AccountVerification verification, String rawOtp, LocalDateTime now) {
         if (verification.getConsumedAt() != null) {
-            throw ContractException.stateConflict("OTP has already been used.");
+            throw ContractException.stateConflict("Mã OTP đã được sử dụng.");
         }
         if (verification.getFailedAttempts() >= MAX_FAILED_ATTEMPTS) {
-            throw ContractException.stateConflict("OTP has exceeded maximum failed attempts.");
+            throw ContractException.stateConflict("Bạn đã nhập sai OTP quá số lần cho phép. Vui lòng gửi mã mới.");
         }
         if (now.isBefore(verification.getIssuedAt()) || !now.isBefore(verification.getExpiresAt())) {
-            throw ContractException.validation("OTP has expired.");
+            throw ContractException.validation("Mã OTP đã hết hạn. Vui lòng gửi mã mới.");
         }
 
         byte[] candidateHash = hashOtp(rawOtp.trim());
         if (!MessageDigest.isEqual(verification.getOtpVerifier(), candidateHash)) {
             verification.recordFailedAttempt();
             verificationRepository.save(verification);
-            throw ContractException.validation("Invalid OTP.");
+            int remainingAttempts = MAX_FAILED_ATTEMPTS - verification.getFailedAttempts();
+            throw ContractException.validation(remainingAttempts > 0
+                    ? "Mã OTP không chính xác. Bạn còn " + remainingAttempts + " lần nhập."
+                    : "Mã OTP không chính xác và bạn đã hết lượt nhập. Vui lòng gửi mã mới.");
         }
 
         verification.markConsumed(now);
@@ -444,14 +480,35 @@ public class AccountServiceImpl implements AccountService {
     }
 
     private String normalizePhone(String phone) {
-        String normalized = phone.trim().replaceAll("\\s+", "");
-        if (normalized.isEmpty()) {
-            throw ContractException.validation("Phone number must not be blank.");
+        String normalized = phone == null ? "" : phone.trim().replaceAll("\\s+", "");
+        if (!normalized.matches("(?:0\\d{9}|\\+[1-9]\\d{1,14})")) {
+            throw ContractException.validation("Số điện thoại phải là số Việt Nam hợp lệ hoặc số E.164.");
         }
         return normalized;
     }
 
     private String normalizeEmail(String email) {
-        return email.trim().toLowerCase(Locale.ROOT);
+        String normalized = email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+        if (normalized.length() > 150 || !normalized.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
+            throw ContractException.validation("Email không đúng định dạng hoặc vượt quá 150 ký tự.");
+        }
+        return normalized;
+    }
+
+    private String normalizeName(String name) {
+        String normalized = name == null ? "" : name.trim();
+        if (normalized.length() < 2 || normalized.length() > 100) {
+            throw ContractException.validation("Họ và tên phải dài từ 2 đến 100 ký tự.");
+        }
+        return normalized;
+    }
+
+    private void validatePassword(String password) {
+        if (password == null || password.length() < 8 || password.length() > MAX_SERVICE_PASSWORD_LENGTH
+                || password.isBlank() || !password.matches("(?s)(?=.*\\p{L})(?=.*\\d).*")) {
+            throw ContractException.validation(
+                    "Mật khẩu phải dài từ 8 đến 72 ký tự và có ít nhất một chữ cái cùng một chữ số."
+            );
+        }
     }
 }

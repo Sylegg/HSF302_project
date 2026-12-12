@@ -146,6 +146,75 @@ class OrderServiceTest {
     }
 
     @Test
+    void serviceOrderRejectsFractionalZeroAndExcessiveItemQuantities() {
+        for (String invalidQuantity : List.of("0", "1.5", "1000")) {
+            ContractException ex = assertThrows(ContractException.class, () -> service.createStandaloneOrder(
+                    1L, 2L,
+                    new CreateStandaloneOrderRequest(null, "Guest", null,
+                            List.of(new ServiceLineRequest(100L, new BigDecimal(invalidQuantity))))
+            ));
+            assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.status());
+        }
+    }
+
+    @Test
+    void serviceCannotBeFulfilledBeforeAvailabilityConfirmation() {
+        Order order = Order.standalone(
+                1L, null, 2L, "Guest", null, new BigDecimal("50000"), "VND", java.time.LocalDateTime.now()
+        );
+        ReflectionTestUtils.setField(order, "id", 503L);
+        OrderItem item = OrderItem.serviceOffering(503L, "rental", 100L, BigDecimal.ONE, new BigDecimal("50000"));
+        ReflectionTestUtils.setField(item, "id", 603L);
+        when(orderRepository.findById(503L)).thenReturn(Optional.of(order));
+        when(orderItemRepository.findById(603L)).thenReturn(Optional.of(item));
+
+        ContractException ex = assertThrows(ContractException.class, () ->
+                service.fulfillItem(1L, 503L, 603L)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, ex.status());
+        verify(orderItemRepository, org.mockito.Mockito.never()).save(any(OrderItem.class));
+    }
+
+    @Test
+    void rentalReturnRejectsFractionalQuantity() {
+        Order order = Order.standalone(
+                1L, null, 2L, "Guest", null, new BigDecimal("50000"), "VND", java.time.LocalDateTime.now()
+        );
+        ReflectionTestUtils.setField(order, "id", 504L);
+        OrderItem item = OrderItem.serviceOffering(504L, "rental", 100L, BigDecimal.valueOf(2), new BigDecimal("50000"));
+        ReflectionTestUtils.setField(item, "id", 604L);
+        item.markFulfilled(java.time.LocalDateTime.now());
+        when(orderRepository.findById(504L)).thenReturn(Optional.of(order));
+        when(orderItemRepository.findById(604L)).thenReturn(Optional.of(item));
+
+        ContractException ex = assertThrows(ContractException.class, () -> service.recordRentalReturn(
+                1L, 504L, 604L, new RecordRentalReturnRequest(new BigDecimal("1.5"))
+        ));
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.status());
+    }
+
+    @Test
+    void cancelledBookingOrderCannotReceiveAdditionalServices() {
+        Order principal = Order.principalForBooking(
+                1L, 99L, 7L, 7L, BigDecimal.ZERO, "VND", java.time.LocalDateTime.now()
+        );
+        principal.cancel();
+        when(branchRepository.existsById(1L)).thenReturn(true);
+        when(orderRepository.findByBookingIdAndOrderKind(99L, "principal")).thenReturn(Optional.of(principal));
+
+        ContractException ex = assertThrows(ContractException.class, () -> service.createAdditionalOrder(
+                1L, 8L, new vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateAdditionalOrderRequest(
+                        99L, 7L, List.of(new ServiceLineRequest(100L, BigDecimal.ONE))
+                )
+        ));
+
+        assertEquals(HttpStatus.CONFLICT, ex.status());
+        verify(orderRepository, org.mockito.Mockito.never()).save(any(Order.class));
+    }
+
+    @Test
     void createPrincipalOrderRejectsDuplicateForSameBooking() {
         Order existing = Order.principalForBooking(
                 1L, 99L, 5L, 5L, new BigDecimal("200000"), "VND", java.time.LocalDateTime.now()

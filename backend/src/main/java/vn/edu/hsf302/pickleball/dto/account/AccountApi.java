@@ -7,45 +7,101 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 public final class AccountApi {
 
     private AccountApi() {}
 
     public record RegisterRequest(
-            @NotBlank @Size(max = 160) String name,
-            @NotBlank @Size(max = 32) String phone,
-            @NotBlank @Email @Size(max = 254) String email,
-            @NotBlank @Size(min = 8, max = 128) String password
-    ) {}
+            @NotBlank(message = "Họ và tên là bắt buộc.")
+            @Size(min = 2, max = 100, message = "Họ và tên phải dài từ 2 đến 100 ký tự.") String name,
+            @NotBlank(message = "Số điện thoại là bắt buộc.")
+            @Pattern(regexp = "(?:0\\d{9}|\\+[1-9]\\d{1,14})",
+                    message = "Số điện thoại phải là số Việt Nam hợp lệ hoặc số E.164.") @Size(max = 32) String phone,
+            @NotBlank(message = "Email là bắt buộc.")
+            @Email(message = "Email không đúng định dạng.")
+            @Size(max = 150, message = "Email không được vượt quá 150 ký tự.") String email,
+            @NotBlank(message = "Mật khẩu là bắt buộc.")
+            @Size(min = 8, max = 72, message = "Mật khẩu phải dài từ 8 đến 72 ký tự.")
+            @Pattern(regexp = "(?s)(?=.*\\p{L})(?=.*\\d).*",
+                    message = "Mật khẩu phải có ít nhất một chữ cái và một chữ số.") String password
+    ) {
+        public RegisterRequest {
+            name = trim(name);
+            phone = normalizePhone(phone);
+            email = normalizeEmail(email);
+        }
+    }
 
     public record VerifyRegistrationRequest(
-            @NotBlank @Email @Size(max = 254) String email,
-            @NotBlank @Pattern(regexp = "\\d{6}") String otp
-    ) {}
+            @NotBlank(message = "Email là bắt buộc.") @Email(message = "Email không đúng định dạng.")
+            @Size(max = 150, message = "Email không được vượt quá 150 ký tự.") String email,
+            @NotBlank(message = "Mã OTP là bắt buộc.")
+            @Pattern(regexp = "\\d{6}", message = "Mã OTP phải gồm đúng 6 chữ số.") String otp
+    ) {
+        public VerifyRegistrationRequest {
+            email = normalizeEmail(email);
+        }
+    }
 
     public record ResendOtpRequest(
-            @NotBlank @Email @Size(max = 254) String email,
-            @NotBlank String purpose
-    ) {}
+            @NotBlank(message = "Email là bắt buộc.") @Email(message = "Email không đúng định dạng.")
+            @Size(max = 150, message = "Email không được vượt quá 150 ký tự.") String email,
+            @NotBlank(message = "Mục đích gửi mã là bắt buộc.")
+            @Pattern(regexp = "registration|password_reset", message = "Mục đích gửi mã OTP không hợp lệ.")
+            String purpose
+    ) {
+        public ResendOtpRequest {
+            email = normalizeEmail(email);
+            purpose = trim(purpose);
+        }
+    }
 
     public record ForgotPasswordRequest(
-            @NotBlank @Email @Size(max = 254) String email
-    ) {}
+            @NotBlank(message = "Email là bắt buộc.") @Email(message = "Email không đúng định dạng.")
+            @Size(max = 150, message = "Email không được vượt quá 150 ký tự.") String email
+    ) {
+        public ForgotPasswordRequest {
+            email = normalizeEmail(email);
+        }
+    }
 
     public record ResetPasswordRequest(
-            @NotBlank @Email @Size(max = 254) String email,
-            @NotBlank @Pattern(regexp = "\\d{6}") String otp,
-            @NotBlank @Size(min = 8, max = 128) String newPassword
-    ) {}
+            @NotBlank(message = "Email là bắt buộc.") @Email(message = "Email không đúng định dạng.")
+            @Size(max = 150, message = "Email không được vượt quá 150 ký tự.") String email,
+            @NotBlank(message = "Mã OTP là bắt buộc.")
+            @Pattern(regexp = "\\d{6}", message = "Mã OTP phải gồm đúng 6 chữ số.") String otp,
+            @NotBlank(message = "Mật khẩu mới là bắt buộc.")
+            @Size(min = 8, max = 72, message = "Mật khẩu mới phải dài từ 8 đến 72 ký tự.")
+            @Pattern(regexp = "(?s)(?=.*\\p{L})(?=.*\\d).*",
+                    message = "Mật khẩu mới phải có ít nhất một chữ cái và một chữ số.") String newPassword
+    ) {
+        public ResetPasswordRequest {
+            email = normalizeEmail(email);
+        }
+    }
 
     public record CreateStaffRequest(
-            @NotBlank @Size(max = 160) String name,
-            @NotBlank @Size(max = 32) String phone,
-            @Email @Size(max = 254) String email,
-            @NotBlank @Size(min = 8, max = 128) String password,
-            @NotNull Long branchId
-    ) {}
+            @NotBlank(message = "Họ và tên là bắt buộc.")
+            @Size(min = 2, max = 100, message = "Họ và tên phải dài từ 2 đến 100 ký tự.") String name,
+            @NotBlank(message = "Số điện thoại là bắt buộc.")
+            @Pattern(regexp = "(?:0\\d{9}|\\+[1-9]\\d{1,14})",
+                    message = "Số điện thoại phải là số Việt Nam hợp lệ hoặc số E.164.") @Size(max = 32) String phone,
+            @NotBlank(message = "Email là bắt buộc.") @Email(message = "Email không đúng định dạng.")
+            @Size(max = 150, message = "Email không được vượt quá 150 ký tự.") String email,
+            @NotBlank(message = "Mật khẩu là bắt buộc.")
+            @Size(min = 8, max = 72, message = "Mật khẩu phải dài từ 8 đến 72 ký tự.")
+            @Pattern(regexp = "(?s)(?=.*\\p{L})(?=.*\\d).*",
+                    message = "Mật khẩu phải có ít nhất một chữ cái và một chữ số.") String password,
+            @NotNull(message = "Chi nhánh là bắt buộc.") Long branchId
+    ) {
+        public CreateStaffRequest {
+            name = trim(name);
+            phone = normalizePhone(phone);
+            email = normalizeEmail(email);
+        }
+    }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record AccountView(
@@ -67,4 +123,16 @@ public final class AccountApi {
             int resendCooldownSeconds,
             String devOtp
     ) {}
+
+    private static String trim(String value) {
+        return value == null ? null : value.trim();
+    }
+
+    private static String normalizePhone(String value) {
+        return value == null ? null : value.replaceAll("\\s+", "");
+    }
+
+    private static String normalizeEmail(String value) {
+        return value == null ? null : value.trim().toLowerCase(Locale.ROOT);
+    }
 }

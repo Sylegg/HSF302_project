@@ -21,7 +21,6 @@
 .env.*
 !.env.example
 /backend/.env
-!/backend/.env.example
 *.log
 Thumbs.db
 .DS_Store

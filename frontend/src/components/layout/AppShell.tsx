@@ -1,6 +1,6 @@
 import { tv2DemoLoginPath, useOptionalFoundationSession } from '../../context/foundationSessionContext';
 import { ProfileMenu } from './ProfileMenu';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Award,
@@ -10,6 +10,7 @@ import {
   Building2,
   Calendar,
   CalendarClock,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -40,15 +41,11 @@ import { ToastContainer } from '../ui/Overlays';
 
 const BrandLogo: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
   <Link to="/" className="inline-flex items-center gap-2.5 group" translate="no">
-    <span className="w-9 h-9 rounded-control bg-brand flex items-center justify-center shrink-0 shadow-card">
-      <svg viewBox="0 0 28 28" className="w-5 h-5" aria-hidden="true">
-        <rect x="3" y="5" width="22" height="18" rx="2.5" fill="none" stroke="#FFFFFF" strokeWidth="2" />
-        <line x1="14" y1="5" x2="14" y2="23" stroke="#FFFFFF" strokeWidth="2" />
-        <line x1="9" y1="5" x2="9" y2="23" stroke="#FFFFFF" strokeWidth="1.2" opacity="0.65" />
-        <line x1="19" y1="5" x2="19" y2="23" stroke="#FFFFFF" strokeWidth="1.2" opacity="0.65" />
-        <circle cx="20.5" cy="10" r="3" fill="#C6F432" />
-      </svg>
-    </span>
+    <img
+      src="/logo.png"
+      alt="CourtLine"
+      className={`${compact ? 'h-10 w-10' : 'h-16 w-auto'} object-contain shrink-0`}
+    />
     {!compact && (
       <div className="leading-tight">
         <span className="block text-base font-bold tracking-tight text-ink">CourtLine</span>
@@ -83,6 +80,30 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickSearch, setQuickSearch] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
+  const [bookingMenuOpen, setBookingMenuOpen] = useState(false);
+  const bookingMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setBookingMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!bookingMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (bookingMenuRef.current && !bookingMenuRef.current.contains(e.target as Node)) {
+        setBookingMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setBookingMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [bookingMenuOpen]);
 
   const isAuthPage =
     pathname === '/login' ||
@@ -97,9 +118,24 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const assignedBranchLabel = assignedBranch?.name
     || (actualStaffBranchId ? `Chi nhánh #${actualStaffBranchId}` : 'Chi nhánh Quận 1');
 
+  const bookingMenuItems = [
+    {
+      to: '/availability',
+      label: 'Đặt sân vãng lai',
+    },
+    {
+      to: '/recurring/new',
+      label: 'Đặt sân cố định',
+    },
+  ];
+
+  const isBookingActive =
+    pathname.startsWith('/availability') ||
+    pathname.startsWith('/demo/availability') ||
+    pathname.startsWith('/bookings/new') ||
+    pathname.startsWith('/recurring');
+
   const publicNavItems = [
-    { to: '/availability', label: 'Đặt sân lẻ' },
-    { to: '/recurring/new', label: 'Đặt lịch cố định' },
     { to: '/tournaments', label: 'Giải đấu đôi' },
     { to: '/rules', label: 'Luật chơi' },
   ];
@@ -330,7 +366,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           {/* Main Column */}
           <div className="flex-1 flex flex-col min-w-0">
             {/* Top Operational Header */}
-            <header className="sticky top-0 z-30 h-[68px] bg-surface/95 border-b border-line px-4 sm:px-6 flex items-center justify-between gap-4 no-print">
+            <header className="sticky top-0 z-30 h-[68px] bg-surface border-b border-line px-4 sm:px-6 flex items-center justify-between gap-4 no-print">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
@@ -413,11 +449,55 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       ) : (
         /* ============= GUEST & CUSTOMER TOP HORIZONTAL NAV SHELL ============= */
         <div className="flex-1 flex flex-col">
-          <header className="sticky top-0 z-30 h-[68px] bg-surface/95 border-b border-line no-print">
+          <header className="sticky top-0 z-30 h-[68px] bg-surface border-b border-line no-print">
             <div className="max-w-[1360px] mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
               <div className="flex items-center gap-5 min-w-0">
                 <BrandLogo />
                 <nav aria-label="Điều hướng chính" className="hidden lg:flex items-center gap-0.5">
+                  <div ref={bookingMenuRef} className="relative">
+                    <button
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={bookingMenuOpen}
+                      onClick={() => setBookingMenuOpen((o) => !o)}
+                      className={`inline-flex items-center gap-1 px-3 py-2 rounded-control text-[13px] font-medium whitespace-nowrap transition-colors duration-150 cursor-pointer ${
+                        isBookingActive || bookingMenuOpen
+                          ? 'bg-brand-soft text-brand font-semibold'
+                          : 'text-ink-secondary hover:text-ink hover:bg-surface-muted'
+                      }`}
+                    >
+                      <span>Đặt sân</span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform duration-150 ${bookingMenuOpen ? 'rotate-180' : ''}`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    {bookingMenuOpen && (
+                      <div
+                        role="menu"
+                        aria-label="Tùy chọn đặt sân"
+                        className="absolute left-0 top-full mt-2 w-48 rounded-card bg-surface border border-line shadow-elevated p-1.5 z-50 space-y-0.5"
+                      >
+                        {bookingMenuItems.map((item) => (
+                          <NavLink
+                            key={item.to}
+                            to={item.to}
+                            role="menuitem"
+                            onClick={() => setBookingMenuOpen(false)}
+                            className={({ isActive }) =>
+                              `block px-3 py-2 rounded-control text-[13px] font-medium transition-colors duration-150 ${
+                                isActive
+                                  ? 'bg-brand-soft text-brand font-semibold'
+                                  : 'text-ink hover:bg-surface-muted'
+                              }`
+                            }
+                          >
+                            {item.label}
+                          </NavLink>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                   {publicNavItems.map((item) => (
                     <NavLink
                       key={item.to}
@@ -433,52 +513,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       {item.label}
                     </NavLink>
                   ))}
-                  {role === 'Customer' && (
-                    <>
-                      <NavLink
-                        to="/bookings"
-                        className={({ isActive }) =>
-                          `px-3 py-2 rounded-control text-[13px] font-medium whitespace-nowrap transition-colors duration-150 ${
-                            isActive
-                              ? 'bg-brand-soft text-brand font-semibold'
-                              : 'text-ink-secondary hover:text-ink hover:bg-surface-muted'
-                          }`
-                        }
-                      >
-                        Lịch đặt của tôi
-                      </NavLink>
-                      <NavLink
-                        to="/orders"
-                        className={({ isActive }) =>
-                          `px-3 py-2 rounded-control text-[13px] font-medium whitespace-nowrap transition-colors duration-150 ${
-                            isActive
-                              ? 'bg-brand-soft text-brand font-semibold'
-                              : 'text-ink-secondary hover:text-ink hover:bg-surface-muted'
-                          }`
-                        }
-                      >
-                        Order & Biên lai
-                      </NavLink>
-                    </>
-                  )}
                 </nav>
               </div>
 
               <div className="flex items-center gap-2.5 shrink-0">
-                {role === 'Guest' ? (
+                {role === 'Guest' && (
                   <>
                     <Button variant="ghost" size="sm" leftIcon={<LogIn className="w-4 h-4" />} onClick={() => navigate('/login')}>Đăng nhập</Button>
                     <Button variant="primary" size="sm" onClick={() => navigate('/register')}>Đăng ký tài khoản</Button>
-                  </>
-                ) : (
-                  <>
-                    <Link
-                      to="/loyalty"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#073B2A] text-white text-xs font-semibold whitespace-nowrap hover:bg-[#094d37] transition-colors duration-150 num-tabular"
-                    >
-                      <span className="w-2 h-2 rounded-full bg-lime-ball shrink-0" aria-hidden="true" />
-                      <span>{formatNumber(currentUser?.loyaltyPoints || 0)} điểm</span>
-                    </Link>
                   </>
                 )}
 
@@ -498,6 +540,25 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             {/* Mobile dropdown */}
             {mobileMenuOpen && (
               <div className="lg:hidden bg-surface border-b border-line px-4 py-3 space-y-1 shadow-elevated">
+                <div className="pb-1.5 mb-1.5 border-b border-line/70 space-y-1">
+                  <p className="px-3 pt-1 text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                    Đặt sân
+                  </p>
+                  {bookingMenuItems.map((item) => (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={({ isActive }) =>
+                        `block px-3 py-2 rounded-control text-sm font-medium ${
+                          isActive ? 'bg-brand-soft text-brand font-semibold' : 'text-ink-secondary'
+                        }`
+                      }
+                    >
+                      {item.label}
+                    </NavLink>
+                  ))}
+                </div>
                 {publicNavItems.map((item) => (
                   <NavLink
                     key={item.to}
@@ -512,31 +573,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     {item.label}
                   </NavLink>
                 ))}
-                {role === 'Customer' && (
-                  <>
-                    <NavLink
-                      to="/bookings"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="block px-3 py-2 rounded-control text-sm font-medium text-ink-secondary"
-                    >
-                      Lịch đặt của tôi
-                    </NavLink>
-                    <NavLink
-                      to="/orders"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="block px-3 py-2 rounded-control text-sm font-medium text-ink-secondary"
-                    >
-                      Order & Biên lai
-                    </NavLink>
-                    <NavLink
-                      to="/loyalty"
-                      onClick={() => setMobileMenuOpen(false)}
-                      className="block px-3 py-2 rounded-control text-sm font-medium text-brand"
-                    >
-                      Điểm thưởng & Voucher ({formatNumber(currentUser?.loyaltyPoints || 0)} điểm)
-                    </NavLink>
-                  </>
-                )}
               </div>
             )}
           </header>

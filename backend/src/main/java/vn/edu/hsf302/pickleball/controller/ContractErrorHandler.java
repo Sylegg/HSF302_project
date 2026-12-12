@@ -1,6 +1,7 @@
 package vn.edu.hsf302.pickleball.controller;
 
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -12,6 +13,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AccountStatusException;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.DisabledException;
+import org.springframework.security.authentication.LockedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -22,6 +25,12 @@ import vn.edu.hsf302.pickleball.exception.ContractException;
 @RestControllerAdvice
 class ContractErrorHandler extends ResponseEntityExceptionHandler {
     private static final Logger LOG = LoggerFactory.getLogger(ContractErrorHandler.class);
+    private static final Set<String> TV1_VALIDATION_OBJECTS = Set.of(
+            "loginRequest", "registerRequest", "verifyRegistrationRequest", "resendOtpRequest",
+            "forgotPasswordRequest", "resetPasswordRequest", "createStaffRequest",
+            "createAdditionalOrderRequest", "createCustomerAdditionalOrderRequest",
+            "createStandaloneOrderRequest", "recordRentalReturnRequest"
+    );
 
     @ExceptionHandler(ContractException.class)
     ProblemDetail contractError(ContractException error) {
@@ -29,9 +38,17 @@ class ContractErrorHandler extends ResponseEntityExceptionHandler {
     }
 
     @ExceptionHandler({BadCredentialsException.class, AccountStatusException.class})
-    ProblemDetail invalidCredentials() {
+    ProblemDetail invalidCredentials(Exception error) {
+        if (error instanceof LockedException) {
+            return ProblemResponses.problem(HttpStatus.UNAUTHORIZED, "ACCOUNT_LOCKED",
+                    "Tài khoản đã bị khóa. Vui lòng liên hệ Quản trị viên để được hỗ trợ.");
+        }
+        if (error instanceof DisabledException) {
+            return ProblemResponses.problem(HttpStatus.UNAUTHORIZED, "ACCOUNT_PENDING_VERIFICATION",
+                    "Tài khoản chưa xác minh OTP. Vui lòng xác minh email trước khi đăng nhập.");
+        }
         return ProblemResponses.problem(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS",
-                "Thông tin đăng nhập không hợp lệ. Nếu tài khoản chưa xác thực OTP, hãy xác minh email; tài khoản bị khóa cần Admin hỗ trợ.");
+                "Số điện thoại/email hoặc mật khẩu không chính xác.");
     }
 
     @ExceptionHandler(AccessDeniedException.class)
@@ -52,9 +69,11 @@ class ContractErrorHandler extends ResponseEntityExceptionHandler {
         var problem = ProblemResponses.problem(status, code,
                 status.is5xxServerError() ? "Không thể xử lý yêu cầu." : "Yêu cầu không hợp lệ hoặc không khả dụng.");
         if (exception instanceof MethodArgumentNotValidException validation) {
+            boolean tv1Request = TV1_VALIDATION_OBJECTS.contains(validation.getBindingResult().getObjectName());
             problem.setProperty("fieldErrors", validation.getBindingResult().getFieldErrors().stream()
                     .map(field -> Map.of("field", field.getField(), "code", "INVALID_VALUE",
-                            "message", "Giá trị không hợp lệ.")).toList());
+                            "message", tv1Request && field.getDefaultMessage() != null
+                                    ? field.getDefaultMessage() : "Giá trị không hợp lệ.")).toList());
         }
         var responseHeaders = new HttpHeaders();
         responseHeaders.putAll(headers);
