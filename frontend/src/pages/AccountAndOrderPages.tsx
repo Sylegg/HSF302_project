@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAccountSession } from '../context/foundationSessionContext';
-import { api, apiMessage, list } from '../api/tv2';
+import { api, apiFieldErrors, apiMessage, list } from '../api/tv2';
 import { branchOfferingsPath, branchOrdersPath, listBranches, toBranch, toManagedAccount, toOrder, toService } from '../api/tv1';
 import type { AccountRecord, BranchRecord, OfferingRecord, OrderRecord } from '../api/tv1';
 import {
@@ -24,6 +24,8 @@ import {
   UserAccount,
 } from '../types/domain';
 import { formatNumber, formatVND } from '../utils/format';
+
+const MAX_ORDER_QUANTITY = 999;
 import {
   Button,
   InlineBanner,
@@ -119,11 +121,21 @@ export const AdminAccountsPage: React.FC = () => {
 
   const handleCreateStaff = async () => {
     const errs: Record<string, string> = {};
-    if (staffName.trim().length < 3) errs.name = 'Nhập họ tên đầy đủ của nhân viên.';
-    if (!/^\+?\d{9,15}$/.test(staffPhone.replace(/\s+/g, ''))) errs.phone = 'Số điện thoại không hợp lệ.';
-    if (!/^\S+@\S+\.\S+$/.test(staffEmail)) errs.email = 'Email công việc không hợp lệ.';
-    if (staffTempPw.length < 8) errs.pw = 'Mật khẩu tạm tối thiểu 8 ký tự.';
-    if (!staffBranch) errs.branch = 'Chọn chi nhánh phân công.';
+    const name = staffName.trim();
+    const phone = staffPhone.replace(/\s+/g, '');
+    const email = staffEmail.trim().toLowerCase();
+    if (name.length < 2 || name.length > 100) errs.name = 'Họ và tên phải dài từ 2 đến 100 ký tự.';
+    if (!/^(?:0\d{9}|\+[1-9]\d{1,14})$/.test(phone)) errs.phone = 'Nhập SĐT Việt Nam 10 số hoặc số E.164 hợp lệ.';
+    if (email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      errs.email = 'Email bắt buộc, đúng định dạng và tối đa 150 ký tự.';
+    }
+    if (staffTempPw.length < 8 || staffTempPw.length > 72 || !staffTempPw.trim()
+        || !/\p{L}/u.test(staffTempPw) || !/\d/.test(staffTempPw)) {
+      errs.pw = 'Mật khẩu phải dài 8–72 ký tự và có ít nhất một chữ cái cùng một chữ số.';
+    }
+    if (!staffBranch || !branches.some(branch => branch.id === staffBranch)) {
+      errs.branch = 'Chọn một chi nhánh hợp lệ đang hoạt động.';
+    }
     setStaffErr(errs);
     if (Object.keys(errs).length > 0) return;
 
@@ -131,9 +143,9 @@ export const AdminAccountsPage: React.FC = () => {
     setApiError('');
     try {
       const created = await api<AccountRecord>('/admin/accounts/staff', 'POST', {
-        name: staffName.trim(),
-        phone: staffPhone.replace(/\s+/g, ''),
-        email: staffEmail.trim(),
+        name,
+        phone,
+        email,
         password: staffTempPw,
         branchId: Number(staffBranch),
       });
@@ -144,7 +156,25 @@ export const AdminAccountsPage: React.FC = () => {
       setStaffEmail('');
       addToast(`Đã tạo tài khoản Staff cho ${created.name || created.phone}`, 'success');
     } catch (error) {
-      setApiError(apiMessage(error));
+      const fieldErrors = apiFieldErrors(error);
+      if (Object.keys(fieldErrors).length > 0) {
+        setStaffErr(current => ({
+          ...current,
+          name: fieldErrors.name || current.name,
+          phone: fieldErrors.phone || current.phone,
+          email: fieldErrors.email || current.email,
+          pw: fieldErrors.password || current.pw,
+          branch: fieldErrors.branchId || current.branch,
+        }));
+      }
+      const message = apiMessage(error);
+      if (message.includes('Số điện thoại đã')) {
+        setStaffErr(current => ({ ...current, phone: message }));
+      } else if (message.includes('Email đã')) {
+        setStaffErr(current => ({ ...current, email: message }));
+      } else {
+        setApiError(message);
+      }
     } finally {
       setSaving(false);
     }
@@ -638,7 +668,9 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
   }, 0);
 
   const handleCreateOpsServiceOrder = async () => {
-    if (cartTotal <= 0) {
+    const selectedQuantities = Object.values(cart).filter(quantity => quantity > 0);
+    if (selectedQuantities.length === 0 || selectedQuantities.some(quantity =>
+      !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ORDER_QUANTITY)) {
       addToast('Vui lòng chọn ít nhất 1 dịch vụ', 'warning');
       return;
     }
@@ -646,7 +678,8 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
       addToast('Vui lòng nhập tên khách vãng lai mua lẻ', 'warning');
       return;
     }
-    if (serviceOrderKind === 'additional' && !/^[1-9]\d*$/.test(serviceBookingId.trim())) {
+    if (serviceOrderKind === 'additional' && (!/^[1-9]\d*$/.test(serviceBookingId.trim())
+        || !Number.isSafeInteger(Number(serviceBookingId)))) {
       addToast('Vui lòng nhập mã Booking hợp lệ', 'warning');
       return;
     }
@@ -941,7 +974,8 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                     <button
                       type="button"
                       aria-label={`Tăng số lượng ${sv.name}`}
-                      onClick={() => setCart((c) => ({ ...c, [sv.id]: (c[sv.id] || 0) + 1 }))}
+                      disabled={qty >= MAX_ORDER_QUANTITY}
+                      onClick={() => setCart((c) => ({ ...c, [sv.id]: Math.min(MAX_ORDER_QUANTITY, (c[sv.id] || 0) + 1) }))}
                       className="w-8 h-8 rounded-control border border-line bg-surface font-bold text-ink hover:bg-surface-muted cursor-pointer"
                     >
                       +
@@ -974,6 +1008,7 @@ export const OrderDetailPage: React.FC = () => {
   const [apiError, setApiError] = useState('');
   const [returnModalItem, setReturnModalItem] = useState<OrderLineItem | null>(null);
   const [returnInputQty, setReturnInputQty] = useState(1);
+  const [returnInputError, setReturnInputError] = useState('');
   const [customerOfferings, setCustomerOfferings] = useState<OfferingRecord[]>([]);
   const [customerCart, setCustomerCart] = useState<Record<string, number>>({});
   const [customerRequestOpen, setCustomerRequestOpen] = useState(false);
@@ -1041,7 +1076,9 @@ export const OrderDetailPage: React.FC = () => {
     total + (customerCart[service.id] || 0) * (service.branchConfigs[order?.branchId || '']?.price || service.defaultPrice), 0);
 
   const requestCustomerServices = async () => {
-    if (!order || customerCartTotal <= 0) {
+    const selectedQuantities = Object.values(customerCart).filter(quantity => quantity > 0);
+    if (!order || selectedQuantities.length === 0 || selectedQuantities.some(quantity =>
+      !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ORDER_QUANTITY)) {
       addToast('Vui lòng chọn ít nhất một dịch vụ.', 'warning');
       return;
     }
@@ -1263,6 +1300,7 @@ export const OrderDetailPage: React.FC = () => {
                                   onClick={() => {
                                     setReturnModalItem(item);
                                     setReturnInputQty(item.quantity - (item.returnedQuantity || 0));
+                                    setReturnInputError('');
                                   }}
                                 >
                                   Ghi trả đồ thuê
@@ -1396,8 +1434,9 @@ export const OrderDetailPage: React.FC = () => {
                   <button
                     type="button"
                     aria-label={`Tăng số lượng ${service.name}`}
+                    disabled={quantity >= MAX_ORDER_QUANTITY}
                     onClick={() => setCustomerCart(current => ({
-                      ...current, [service.id]: (current[service.id] || 0) + 1,
+                    ...current, [service.id]: Math.min(MAX_ORDER_QUANTITY, (current[service.id] || 0) + 1),
                     }))}
                     className="w-8 h-8 rounded-control border border-line"
                   >+</button>
@@ -1423,6 +1462,11 @@ export const OrderDetailPage: React.FC = () => {
                 onClick={() => {
                   if (!returnModalItem) return;
                   const already = returnModalItem.returnedQuantity || 0;
+                  const remaining = returnModalItem.quantity - already;
+                  if (!Number.isInteger(returnInputQty) || returnInputQty < 1 || returnInputQty > remaining) {
+                    setReturnInputError(`Nhập số nguyên từ 1 đến ${remaining}.`);
+                    return;
+                  }
                   void updateItemStatus(returnModalItem.id, 'return', returnInputQty);
                   setReturnModalItem(null);
                 }}
@@ -1462,10 +1506,14 @@ export const OrderDetailPage: React.FC = () => {
                   type="number"
                   min={1}
                   max={remainingToReturn}
+                  step={1}
                   value={String(returnInputQty)}
-                  onChange={(e) =>
-                    setReturnInputQty(Math.max(0, Math.min(remainingToReturn, Number(e.target.value) || 0)))
-                  }
+                  error={returnInputError || undefined}
+                  onChange={(e) => {
+                    const value = Number(e.target.value);
+                    setReturnInputQty(Number.isFinite(value) ? value : 0);
+                    setReturnInputError('');
+                  }}
                 />
 
                 {/* Progress Bar */}

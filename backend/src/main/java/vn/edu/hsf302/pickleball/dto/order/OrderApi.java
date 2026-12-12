@@ -5,6 +5,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -15,29 +17,36 @@ public final class OrderApi {
     private OrderApi() {}
 
     public record ServiceLineRequest(
-            @NotNull Long branchServiceOfferingId,
-            @NotNull @DecimalMin(value = "0.001") BigDecimal quantity
+            @NotNull(message = "Dịch vụ là bắt buộc.") @Positive(message = "Dịch vụ không hợp lệ.")
+            Long branchServiceOfferingId,
+            @NotNull(message = "Số lượng là bắt buộc.")
+            @DecimalMin(value = "1", message = "Số lượng phải ít nhất là 1.")
+            @Digits(integer = 3, fraction = 0, message = "Số lượng phải là số nguyên từ 1 đến 999.")
+            BigDecimal quantity
     ) {}
 
     public record CreateAdditionalOrderRequest(
-            @NotNull Long bookingId,
+            @NotNull(message = "Booking là bắt buộc.") @Positive(message = "Booking không hợp lệ.") Long bookingId,
             Long customerAccountId,
-            @NotEmpty List<@Valid ServiceLineRequest> items
+            @NotEmpty(message = "Đơn hàng phải có ít nhất một dịch vụ.") List<@Valid ServiceLineRequest> items
     ) {}
 
     public record CreateCustomerAdditionalOrderRequest(
-            @NotEmpty List<@Valid ServiceLineRequest> items
+            @NotEmpty(message = "Đơn hàng phải có ít nhất một dịch vụ.") List<@Valid ServiceLineRequest> items
     ) {}
 
     public record CreateStandaloneOrderRequest(
             Long customerAccountId,
-            @Size(max = 160) String guestName,
-            @Size(max = 32) String guestPhone,
-            @NotEmpty List<@Valid ServiceLineRequest> items
+            @Size(max = 160, message = "Tên khách không được vượt quá 160 ký tự.") String guestName,
+            @Size(max = 32, message = "Số điện thoại khách không được vượt quá 32 ký tự.") String guestPhone,
+            @NotEmpty(message = "Đơn hàng phải có ít nhất một dịch vụ.") List<@Valid ServiceLineRequest> items
     ) {}
 
     public record RecordRentalReturnRequest(
-            @NotNull @DecimalMin(value = "0.001") BigDecimal returnedQuantity
+            @NotNull(message = "Số lượng trả là bắt buộc.")
+            @DecimalMin(value = "1", message = "Số lượng trả mỗi lần phải ít nhất là 1.")
+            @Digits(integer = 3, fraction = 0, message = "Số lượng trả phải là số nguyên từ 1 đến 999.")
+            BigDecimal returnedQuantity
     ) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

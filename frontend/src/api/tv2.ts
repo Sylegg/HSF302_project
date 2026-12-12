@@ -9,8 +9,14 @@ export class ApiError extends Error {
 
 export function apiMessage(error: unknown) {
   if (!(error instanceof ApiError)) return 'Không kết nối được máy chủ. Vui lòng thử lại.';
+  if (error.problem?.code === 'ACCOUNT_PENDING_VERIFICATION') {
+    return 'Tài khoản chưa xác minh OTP. Vui lòng xác minh email trước khi đăng nhập.';
+  }
+  if (error.problem?.code === 'ACCOUNT_LOCKED') {
+    return 'Tài khoản đã bị khóa. Vui lòng liên hệ Quản trị viên để được hỗ trợ.';
+  }
   if (error.problem?.code === 'INVALID_CREDENTIALS') {
-    return 'Thông tin đăng nhập không hợp lệ. Nếu tài khoản chưa xác thực OTP, hãy xác minh email; tài khoản bị khóa cần Admin hỗ trợ.';
+    return 'Số điện thoại/email hoặc mật khẩu không chính xác.';
   }
   const fields = error.problem?.fieldErrors?.map(({ field, message }) => `${field}: ${message}`).join(' ');
   if (fields) return fields;
@@ -20,6 +26,11 @@ export function apiMessage(error: unknown) {
     return 'Backend chưa phản hồi. Vui lòng thử lại sau khi máy chủ sẵn sàng.';
   }
   return error.message;
+}
+
+export function apiFieldErrors(error: unknown): Record<string, string> {
+  if (!(error instanceof ApiError)) return {};
+  return Object.fromEntries((error.problem?.fieldErrors || []).map(({ field, message }) => [field, message]));
 }
 
 type Csrf = { headerName: string; token: string };

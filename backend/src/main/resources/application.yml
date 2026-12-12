@@ -1,8 +1,4 @@
 spring:
-  config:
-    import:
-      - optional:file:.env[.properties]
-      - optional:file:backend/.env[.properties]
   profiles:
     default: dev
   application:
@@ -50,3 +46,12 @@ server:
         http-only: true
         same-site: lax
         secure: ${SESSION_COOKIE_SECURE:true}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: dev
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:backend/.env[.properties]
