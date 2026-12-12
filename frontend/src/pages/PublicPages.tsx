@@ -6,14 +6,16 @@ import {
   CheckCircle2,
   Clock,
   Info,
-  MapPin,
   ShieldCheck,
   Sparkles,
   Trophy,
   Users,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DataPanel, useJson } from './tv2/Shared';
+import { VenueDataPanel as DataPanel, VenueNotice as Notice, useJson, useList } from './tv2/Shared';
+import { VenueDateInput } from './tv2/Fields';
+import { bookBranch, localDate } from '../api/tv2';
+import type { BranchOption, CourtType } from '../api/tv2';
 import { TODAY_STR } from '../data/mockData';
 import {
   addMinutesToTime,
@@ -33,32 +35,49 @@ import type { CourtZoneKey } from '../components/domain/PickleballCourtSvg';
 /* =========================================================
    1. TRANG CHỦ CÔNG KHAI (/) — Mode: Persuade
 ========================================================= */
-export const HomePage: React.FC = () => {
-  const { branches, courts, courtTypes, tournaments, simState, setSimState } = useApp();
-  const navigate = useNavigate();
+const branchPhotos = new Map([
+  ['Chi nhánh Thủ Đức', '/branch-td.png'],
+  ['Chi nhánh Bình Thạnh', '/branch-bt.png'],
+]);
 
-  const [branchId, setBranchId] = useState('b-q1');
-  const [courtTypeId, setCourtTypeId] = useState('ct-vip');
-  const [date, setDate] = useState(TODAY_STR);
+export const HomePage: React.FC = () => {
+  const { branches: tournamentBranches, tournaments } = useApp();
+  const navigate = useNavigate();
+  const branchList = useList<BranchOption>('/branches');
+  const branches = branchList.data ?? [];
+  const [branchChoice, setBranchChoice] = useState('');
+  const branchId = (branches.find(branch => branch.branchId === branchChoice) ?? branches[0])?.branchId ?? '';
+  const typeList = useList<CourtType>(branchId ? bookBranch(branchId) + '/court-types' : null);
+  const courtTypes = typeList.data ?? [];
+  const [typeChoice, setTypeChoice] = useState('');
+  const courtTypeId = (courtTypes.find(type => type.courtTypeId === typeChoice) ?? courtTypes[0])?.courtTypeId ?? '';
+  const [date, setDate] = useState(localDate);
   const [startTime, setStartTime] = useState('17:00');
   const [duration, setDuration] = useState('90');
+  const endsOnSameDay = timeToMinutes(startTime) + Number(duration) < 24 * 60;
+
+  function selectBranch(id: string) {
+    setBranchChoice(id);
+    setTypeChoice('');
+  }
 
   const handleQuickSearch = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!branchId || !courtTypeId || !date || !endsOnSameDay) return;
     const params = new URLSearchParams({
       branch: branchId,
-      type: courtTypeId,
+      courtTypeId,
       date,
-      time: startTime,
-      duration,
+      startTime,
+      endTime: addMinutesToTime(startTime, Number(duration)),
+      courtCount: '1',
     });
-    navigate(`/demo/availability?${params.toString()}`);
+    navigate(`/availability?${params.toString()}`);
   };
 
   const openTournaments = tournaments.filter((t) => t.status !== 'draft');
 
   return (
-    <PageStateBoundary simState={simState} onResetSim={() => setSimState('normal')}>
       <div className="space-y-16">
         {/* HERO + SCROLLING TICKER */}
         <div>
@@ -103,7 +122,7 @@ export const HomePage: React.FC = () => {
                     Tra cứu sân trống & Báo giá nhanh
                   </span>
                   <span className="px-2 py-0.5 rounded-control bg-brand-soft text-brand text-[11px] font-semibold num-tabular shrink-0">
-                    06:00 – 22:00
+                    Khung 30 phút
                   </span>
                 </div>
 
@@ -114,35 +133,24 @@ export const HomePage: React.FC = () => {
                   <SelectInput
                     label="Chi nhánh"
                     value={branchId}
-                    onChange={(e) => setBranchId(e.target.value)}
-                    options={branches.map((b) => ({
-                      value: b.id,
-                      label: `${b.name} (${b.address})`,
-                    }))}
+                    onChange={(e) => selectBranch(e.target.value)}
+                    disabled={branchList.loading || !branches.length}
+                    options={branches.length
+                      ? branches.map(branch => ({ value: branch.branchId, label: branch.name }))
+                      : [{ value: '', label: branchList.loading ? 'Đang tải chi nhánh…' : 'Chưa có chi nhánh khả dụng' }]}
                   />
 
                   <div className="grid grid-cols-2 gap-3">
                     <SelectInput
                       label="Loại sân"
                       value={courtTypeId}
-                      onChange={(e) => setCourtTypeId(e.target.value)}
-                      options={courtTypes.map((ct) => ({
-                        value: ct.id,
-                        label: ct.name,
-                      }))}
+                      onChange={(e) => setTypeChoice(e.target.value)}
+                      disabled={typeList.loading || !courtTypes.length}
+                      options={courtTypes.length
+                        ? courtTypes.map(type => ({ value: type.courtTypeId, label: type.name }))
+                        : [{ value: '', label: typeList.loading ? 'Đang tải loại sân…' : 'Chưa có loại sân khả dụng' }]}
                     />
-                    <div>
-                      <label htmlFor="hero-date" className="block text-sm font-medium text-ink mb-1.5">
-                        Ngày chơi
-                      </label>
-                      <input
-                        id="hero-date"
-                        type="date"
-                        value={date}
-                        onChange={(e) => setDate(e.target.value)}
-                        className="w-full h-10 rounded-control border border-line px-2.5 text-sm num-tabular bg-surface"
-                      />
-                    </div>
+                    <VenueDateInput id="hero-date" label="Ngày chơi" min={localDate()} value={date} onChange={setDate}/>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
@@ -150,7 +158,7 @@ export const HomePage: React.FC = () => {
                       label="Giờ bắt đầu"
                       value={startTime}
                       onChange={(e) => setStartTime(e.target.value)}
-                      options={generateHalfHourSlots('06:00', '21:00').map((s) => ({
+                      options={generateHalfHourSlots('00:00', '23:59').map((s) => ({
                         value: s,
                         label: s,
                       }))}
@@ -168,11 +176,19 @@ export const HomePage: React.FC = () => {
                     />
                   </div>
 
+                  <Notice error={branchList.error} retry={branchList.refresh} />
+                  <Notice error={typeList.error} retry={typeList.refresh} />
+                  {!endsOnSameDay && (
+                    <p role="alert" className="text-sm text-state-danger">
+                      Vui lòng chọn khung giờ kết thúc trong cùng ngày.
+                    </p>
+                  )}
                   <Button
                     type="submit"
                     variant="primary"
                     size="lg"
                     fullWidth
+                    disabled={!branchId || !courtTypeId || !date || !endsOnSameDay}
                     rightIcon={<ArrowRight className="w-4 h-4" />}
                   >
                     Xem khung sân trống & báo giá
@@ -193,7 +209,7 @@ export const HomePage: React.FC = () => {
               <div key={loop} className="flex items-center gap-8 shrink-0 pr-8">
                 {[
                   'Đặt sân theo khung 30 phút',
-                  'Quận 1 · TP. Thủ Đức · Bình Thạnh',
+                  branches.map(branch => branch.name).join(' · ') || 'Tra cứu giờ hoạt động theo chi nhánh',
                   'Giữ sân online 15 phút',
                   'Đặt sân cố định hàng tuần tự kiểm xung đột',
                   'Thuê vợt Carbon T700 & HLV chuẩn quốc tế',
@@ -210,7 +226,7 @@ export const HomePage: React.FC = () => {
         </div>
         </div>
 
-        {/* SECTION 2: 3 BRANCHES */}
+        {/* SECTION 2: BRANCHES */}
         <section className="max-w-[1360px] mx-auto px-4 sm:px-6 space-y-7">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="space-y-1.5">
@@ -221,11 +237,11 @@ export const HomePage: React.FC = () => {
                 Hệ thống cụm sân tại CourtLine
               </h2>
               <p className="text-sm text-ink-secondary max-w-2xl">
-                Đồng bộ mặt sân tiêu chuẩn thi đấu, khu thuê vợt Carbon T700 và đội ngũ huấn luyện viên chứng chỉ quốc tế.
+                Chọn chi nhánh để xem loại sân, giờ hoạt động và báo giá theo khung giờ.
               </p>
             </div>
             <Link
-              to="/demo/availability"
+              to="/availability"
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control border border-line bg-surface hover:border-brand hover:text-brand text-sm font-semibold text-ink transition-colors duration-150 shrink-0"
             >
               <span>So sánh khung trống các chi nhánh</span>
@@ -233,100 +249,49 @@ export const HomePage: React.FC = () => {
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {branches.map((b) => {
-              const bCourts = courts.filter((c) => c.branchId === b.id);
-              const vipCount = bCourts.filter((c) => c.courtTypeId === 'ct-vip').length;
-              const stdCount = bCourts.filter((c) => c.courtTypeId === 'ct-std').length;
-              const branchImg = `/branch-${b.code.toLowerCase()}.png`;
-
-              return (
+          <DataPanel {...branchList} empty={!branches.length}>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {branches.map(branch => (
                 <article
-                  key={b.id}
+                  key={branch.branchId}
                   className="group card-surface overflow-hidden flex flex-col interactive-lift hover:shadow-elevated transition-shadow duration-200"
                 >
-                  {/* Visual Court Photo Header */}
                   <div className="h-56 bg-[#073B2A] relative overflow-hidden">
                     <img
-                      src={branchImg}
-                      alt={b.name}
-                      onError={(e) => {
-                        if (!e.currentTarget.dataset.fallback) {
-                          e.currentTarget.dataset.fallback = '1';
-                          e.currentTarget.src = '/hero.png';
-                        }
-                      }}
+                      src={branchPhotos.get(branch.name) ?? '/hero.png'}
+                      alt=""
                       className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                     />
                     <div
                       className="absolute inset-0 bg-gradient-to-t from-[#073B2A]/95 via-[#073B2A]/30 to-black/20"
                       aria-hidden="true"
                     />
-
-                    <div className="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between gap-2 z-10">
-                      <span className="px-2.5 py-1 rounded-control bg-black/45 backdrop-blur-sm border border-white/15 text-white text-[11px] font-semibold num-tabular">
-                        Mã cụm: {b.code}
-                      </span>
-                      <span className="px-2.5 py-1 rounded-control bg-lime-ball text-ink text-xs font-bold num-tabular shadow-sm">
-                        {bCourts.length} sân sẵn sàng
-                      </span>
-                    </div>
-
-                    <div className="absolute bottom-3.5 left-4 right-4 z-10 space-y-1">
-                      <h3 className="text-xl font-bold text-white leading-tight">{b.name}</h3>
-                      <p className="text-xs text-white/85 flex items-center gap-1.5 truncate">
-                        <MapPin className="w-3.5 h-3.5 text-lime-ball shrink-0" aria-hidden="true" />
-                        <span className="truncate">{b.address}</span>
-                      </p>
-                    </div>
+                    <h3 className="absolute bottom-3.5 left-4 right-4 z-10 text-xl font-bold text-white leading-tight">
+                      {branch.name}
+                    </h3>
                   </div>
-
                   <div className="p-5 flex-1 flex flex-col justify-between space-y-4 bg-surface">
-                    <div className="space-y-3.5">
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div className="p-2.5 rounded-control bg-surface-muted/70 border border-line/80">
-                          <span className="block text-[11px] text-ink-secondary">Loại sân</span>
-                          <span className="block text-xs font-bold text-ink mt-0.5 num-tabular">
-                            {stdCount} Chuẩn · {vipCount} VIP
-                          </span>
-                        </div>
-                        <div className="p-2.5 rounded-control bg-surface-muted/70 border border-line/80">
-                          <span className="block text-[11px] text-ink-secondary flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-brand" aria-hidden="true" />
-                            Giờ mở cửa
-                          </span>
-                          <span className="block text-xs font-bold text-ink mt-0.5 num-tabular">
-                            {b.openTime} – {b.closeTime}
-                          </span>
-                        </div>
-                      </div>
-
-                      <p className="text-xs text-ink-secondary leading-relaxed">{b.description}</p>
-                    </div>
-
-                    <div className="pt-3.5 border-t border-line flex items-center justify-between gap-3">
-                      <div>
-                        <span className="block text-[11px] text-ink-secondary">Giá chỉ từ</span>
-                        <span className="text-base font-bold text-brand num-tabular">
-                          {formatVND(b.minPricePerHour)}
-                          <span className="text-xs font-medium text-ink-secondary">/giờ</span>
-                        </span>
-                      </div>
+                    <p className="flex items-center gap-2 text-sm text-ink-secondary">
+                      <Clock className="w-4 h-4 text-brand shrink-0" aria-hidden="true" />
+                      Xem giờ hoạt động và báo giá theo khung giờ.
+                    </p>
+                    <div className="pt-3.5 border-t border-line flex justify-end">
                       <Button
                         variant="primary"
                         size="sm"
                         rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
-                        onClick={() => navigate(`/demo/availability?branch=${b.id}`)}
+                        onClick={() => navigate(`/availability?${new URLSearchParams({ branch: branch.branchId })}`)}
                       >
                         Đặt sân ngay
                       </Button>
                     </div>
                   </div>
                 </article>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          </DataPanel>
         </section>
+
 
         {/* SECTION 3: 3-STEP BOOKING WORKFLOW */}
         <section className="bg-surface border-y border-line py-14">
@@ -422,7 +387,7 @@ export const HomePage: React.FC = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {openTournaments.map((trn) => {
-              const branch = branches.find((b) => b.id === trn.branchId);
+              const branch = tournamentBranches.find((b) => b.id === trn.branchId);
               const approvedOrPending = trn.teams.filter((t) => t.status !== 'rejected').length;
               return (
                 <article
@@ -484,7 +449,6 @@ export const HomePage: React.FC = () => {
           </div>
         </section>
       </div>
-    </PageStateBoundary>
   );
 };
 

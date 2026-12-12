@@ -114,6 +114,79 @@ class VenueSqlServerTest {
     }
 
     @Test
+    void operatingHoursAcceptHalfHourBoundariesAndPreserveRowsOnInvalidInput() throws Exception {
+        var admin = user("test-admin").roles("ADMIN");
+        String path = API + "/admin/branches/" + branch + "/hours";
+        int day = DAY.getDayOfWeek().getValue();
+        String slot = """
+                {"isoWeekday":%d,"openTime":"%s","closeTime":"%s"}
+                """;
+        String savedHours = """
+                SELECT operating_hours_id, weekday, opens_at, closes_at
+                FROM dbo.operating_hours WHERE branch_id=? ORDER BY weekday, opens_at
+                """;
+        for (var bounds : List.of(List.of("07:00", "12:00"), List.of("07:30", "12:30"))) {
+            mvc.perform(put(path).with(admin).with(csrf()).contentType("application/json")
+                            .content("{\"slots\":[" + slot.formatted(day, bounds.getFirst(), bounds.getLast()) + "]}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.slots[0].openTime").value(bounds.getFirst()))
+                    .andExpect(jsonPath("$.slots[0].closeTime").value(bounds.getLast()));
+        }
+        mvc.perform(put(path).with(admin).with(csrf()).contentType("application/json")
+                        .content("{\"slots\":[" + slot.formatted(day, "07:30", "09:00") + ","
+                                + slot.formatted(day, "09:00", "12:30") + "]}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.slots.length()").value(2));
+
+        var before = sql.queryForList(savedHours, branch);
+        assertThat(before).hasSize(2);
+        for (var bounds : List.of(List.of("07:15", "12:00"), List.of("07:00", "12:45"),
+                List.of("07:15", "12:45"), List.of("07:00:01", "12:00"), List.of("07:00", "12:30:00.001"))) {
+            mvc.perform(put(path).with(admin).with(csrf()).contentType("application/json")
+                            .content("{\"slots\":[" + slot.formatted(day, bounds.getFirst(), bounds.getLast()) + "]}"))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+            assertThat(sql.queryForList(savedHours, branch)).isEqualTo(before);
+        }
+    }
+
+    @Test
+    void inactiveBranchKeepsOrderHistoryReadableButRejectsNewServiceOrders() {
+        tx.executeWithoutResult(transaction -> {
+            transaction.setRollbackOnly();
+            var principal = new AccountPrincipal(accounts.findById(staff).orElseThrow());
+            var sellingService = catalog.saveService(null, new ServiceRequest("Historical service", "sale", "item"));
+            var offering = catalog.saveOffering(branch, new OfferingRequest(sellingService.serviceId(), "37499", "available"));
+            String path = API + "/ops/branches/" + branch;
+            String request = """
+                    {"guestName":"TV2 guest","items":[{"branchServiceOfferingId":%s,"quantity":2}]}
+                    """.formatted(offering.offeringId());
+            try {
+                mvc.perform(post(path + "/orders/standalone").with(user(principal)).with(csrf())
+                                .contentType("application/json").content(request))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.amountDue").value(74998));
+                config.saveBranch(branch, new BranchRequest("TV2 closed", "inactive"));
+
+                mvc.perform(get(path + "/orders").with(user(principal)))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$[0].amountDue").value(74998));
+                mvc.perform(get(path + "/service-offerings").with(user(principal)))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.items[0].offeringId").value(offering.offeringId()));
+                mvc.perform(get(path + "/operating-service-offerings").with(user(principal)))
+                        .andExpect(status().isConflict())
+                        .andExpect(jsonPath("$.code").value("STATE_CONFLICT"));
+                mvc.perform(post(path + "/orders/standalone").with(user(principal)).with(csrf())
+                                .contentType("application/json").content(request))
+                        .andExpect(status().isUnprocessableEntity())
+                        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+            } catch (Exception failure) {
+                throw new IllegalStateException("Historical Order regression failed", failure);
+            }
+        });
+    }
+
+    @Test
     void priceRejectsOverlapAndMissingAndCatalogScopesPrice() {
         config.savePrice(branch, null, rule("08:00", "08:30", "10.5"));
         assertThatThrownBy(() -> pricing.quote(branch, type, slot(DAY, "08:00", "09:00"), 1))
@@ -270,7 +343,41 @@ class VenueSqlServerTest {
     }
 
     @Test
+    void concurrentCourtCreateRequestsCommitDistinctCodesInTheSameBranch() throws Exception {
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Void> create = () -> {
+                ready.countDown();
+                await(start);
+                mvc.perform(post(API + "/admin/branches/" + branch + "/courts")
+                                .with(user("test-admin").roles("ADMIN")).with(csrf())
+                                .contentType("application/json")
+                                .content("{\"courtTypeId\":\"%d\"}".formatted(type)))
+                        .andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.courtStatus").value("active"));
+                return null;
+            };
+            var first = workers.submit(create);
+            var second = workers.submit(create);
+            try {
+                await(ready);
+            } finally {
+                start.countDown();
+            }
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(sql.queryForList("""
+                SELECT court_code FROM dbo.court WHERE branch_id=? ORDER BY court_code
+                """, String.class, branch)).containsExactlyInAnyOrder("TV2-1", "S001", "S002");
+    }
+
+    @Test
     void enforcesBranchScopeAndCsrfAtRestEntryPoints() throws Exception {
+        var nearDay = sql.queryForObject("SELECT CONVERT(date, DATEADD(hour, 7, SYSUTCDATETIME()))",
+                (row, index) -> row.getObject(1, LocalDate.class)).plusDays(1);
+        config.saveHours(branch, new HoursRequest(List.of(new Hour(nearDay.getDayOfWeek().getValue(), "07:00", "22:00"))));
         var principal = new AccountPrincipal(accounts.findById(staff).orElseThrow());
         mvc.perform(get(API + "/ops/branches/" + branch + "/courts?size=1").with(user(principal)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].courtId").value(Long.toString(court)))
@@ -279,7 +386,7 @@ class VenueSqlServerTest {
                 .andExpect(status().isForbidden());
         var request = """
                 {"courtIds":["%s"],"date":"%s","startTime":"08:00","endTime":"09:00","reason":"Test"}
-                """.formatted(court, DAY);
+                """.formatted(court, nearDay);
         mvc.perform(post(API + "/ops/branches/" + branch + "/maintenance").with(user(principal))
                         .contentType("application/json").content(request))
                 .andExpect(status().isForbidden());
@@ -289,24 +396,31 @@ class VenueSqlServerTest {
         mvc.perform(get(API + "/ops/branches/" + foreignBranch + "/maintenance").with(user(principal)))
                 .andExpect(status().isForbidden());
         mvc.perform(get(API + "/branches/" + foreignBranch + "/availability").with(user(principal))
-                        .param("courtTypeId", Long.toString(type)).param("date", DAY.toString())
+                        .param("courtTypeId", Long.toString(type)).param("date", nearDay.toString())
                         .param("startTime", "08:00").param("endTime", "09:00").param("courtCount", "1"))
                 .andExpect(status().isNotFound());
         mvc.perform(get(API + "/branches/" + branch + "/availability").with(user(principal))
-                        .param("courtTypeId", Long.toString(type)).param("date", DAY.toString())
+                        .param("courtTypeId", Long.toString(type)).param("date", nearDay.toString())
                         .param("startTime", "08:00").param("endTime", "09:00").param("courtCount", "1"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.available").value(false));
         mvc.perform(get(API + "/branches/" + branch + "/availability").with(user(principal))
-                        .param("courtTypeId", Long.toString(type)).param("date", DAY.toString())
+                        .param("courtTypeId", Long.toString(type)).param("date", nearDay.toString())
                         .param("startTime", "08:00").param("endTime", "09:00").param("courtCount", "1")
                         .param("coachId", "1").param("coachStartTime", "08:00").param("coachEndTime", "09:00"))
                 .andExpect(status().isServiceUnavailable());
-        config.savePrice(branch, null, rule("09:00", "10:00", "10.5"));
+        var group = nearDay.getDayOfWeek().getValue() <= 5 ? "weekday" : "weekend";
+        config.savePrice(branch, null, new PriceRequest(Long.toString(type), group, "09:00", "10:00",
+                nearDay, null, "10.5"));
         mvc.perform(get(API + "/branches/" + branch + "/availability").with(user(principal))
-                        .param("courtTypeId", Long.toString(type)).param("date", DAY.toString())
+                        .param("courtTypeId", Long.toString(type)).param("date", nearDay.toString())
                         .param("startTime", "09:00").param("endTime", "10:00").param("courtCount", "1"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.available").value(true))
                 .andExpect(jsonPath("$.quote.total").value("22")).andExpect(jsonPath("$.quote.currency").value("VND"));
+        mvc.perform(get(API + "/branches/" + branch + "/availability").with(user(principal))
+                        .param("courtTypeId", Long.toString(type)).param("date", nearDay.toString())
+                        .param("startTime", "09:00").param("endTime", "10:00")
+                        .param("courtCount", "0").param("capacityOnly", "true"))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 
     @Test

@@ -113,10 +113,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     (import.meta.env.DEV && pathname === tv2DemoLoginPath);
 
   const isOpsOrAdminRole = role === 'Staff' || role === 'Admin';
-  const actualStaffBranchId = account?.branchId || account?.staffBranchId || currentUser?.branchId || staffAssignedBranchId;
-  const assignedBranch = branches.find((b) => b.id === actualStaffBranchId);
+  const actualStaffBranchId = livePage ? account?.staffBranchId ?? account?.branchId
+    : currentUser?.branchId ?? staffAssignedBranchId;
+  const assignedBranch = livePage ? undefined : branches.find((b) => b.id === actualStaffBranchId);
   const assignedBranchLabel = assignedBranch?.name
-    || (actualStaffBranchId ? `Chi nhánh #${actualStaffBranchId}` : 'Chi nhánh Quận 1');
+    || (actualStaffBranchId ? `Chi nhánh #${actualStaffBranchId}` : 'Chưa được phân công chi nhánh');
 
   const bookingMenuItems = [
     {
@@ -590,12 +591,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </p>
               </div>
               <div className="space-y-2">
-                <h3 className="text-xs font-bold text-ink">Hệ thống 3 chi nhánh</h3>
-                <ul className="space-y-1.5 text-xs text-ink-secondary">
-                  <li>Quận 1 — Đường Nguyễn Du, Quận 1 (5 sân)</li>
-                  <li>Thủ Đức — Đường Võ Văn Ngân, TP. Thủ Đức (6 sân)</li>
-                  <li>Bình Thạnh — Đường Điện Biên Phủ, Quận Bình Thạnh (4 sân)</li>
-                </ul>
+                <h3 className="text-xs font-bold text-ink">Hệ thống chi nhánh</h3>
+                <p className="text-xs text-ink-secondary">Xem chi nhánh đang hoạt động và giờ sân trống khi tra cứu.</p>
               </div>
               <div className="space-y-2">
                 <h3 className="text-xs font-bold text-ink">Dịch vụ & Tiện ích</h3>

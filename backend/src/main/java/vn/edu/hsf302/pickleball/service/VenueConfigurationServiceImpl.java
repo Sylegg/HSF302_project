@@ -1,16 +1,22 @@
 package vn.edu.hsf302.pickleball.service;
 
+import static vn.edu.hsf302.pickleball.support.VenueValidation.bookableThrough;
 import static vn.edu.hsf302.pickleball.support.VenueValidation.choice;
 import static vn.edu.hsf302.pickleball.support.VenueValidation.id;
 import static vn.edu.hsf302.pickleball.support.VenueValidation.money;
 import static vn.edu.hsf302.pickleball.support.VenueValidation.text;
 import static vn.edu.hsf302.pickleball.support.VenueValidation.time;
 
+import java.math.BigInteger;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.hsf302.pickleball.dto.Actor;
@@ -24,6 +30,7 @@ import vn.edu.hsf302.pickleball.repository.venue.VenueStore;
 @Service
 @Transactional
 class VenueConfigurationServiceImpl implements VenueConfigurationService {
+    private static final Pattern GENERATED_CODE = Pattern.compile("[Ss][0-9]+");
     private final VenueStore store;
 
     VenueConfigurationServiceImpl(VenueStore store) { this.store = store; }
@@ -69,8 +76,8 @@ class VenueConfigurationServiceImpl implements VenueConfigurationService {
         if (request.slots() == null) throw ContractException.invalidRequest("Cần danh sách giờ hoạt động.");
         var slots = request.slots().stream().map(hour -> {
             if (hour == null) throw ContractException.validation("Khung giờ không hợp lệ.");
-            var start = time(hour.openTime());
-            var end = time(hour.closeTime());
+            var start = operatingHourBoundary(hour.openTime());
+            var end = operatingHourBoundary(hour.closeTime());
             if (hour.isoWeekday() < 1 || hour.isoWeekday() > 7 || !start.isBefore(end)) {
                 throw ContractException.validation("Thứ hoặc giờ hoạt động không hợp lệ.");
             }
@@ -95,6 +102,18 @@ class VenueConfigurationServiceImpl implements VenueConfigurationService {
         return new BranchView(Long.toString(branchId), name, status, hours(branchId));
     }
 
+    private static LocalTime operatingHourBoundary(String value) {
+        String message = "Giờ mở cửa và giờ đóng cửa phải theo định dạng HH:mm, ở phút 00 hoặc 30.";
+        LocalTime boundary;
+        try {
+            boundary = time(value);
+        } catch (ContractException invalidTime) {
+            throw ContractException.validation(message);
+        }
+        if (!PricingServiceImpl.onBlock(boundary)) throw ContractException.validation(message);
+        return boundary;
+    }
+
     private List<Hour> hours(long branchId) {
         return store.hours(branchId).stream().map(row ->
                 new Hour(row.isoWeekday(), row.openTime().toString(), row.closeTime().toString())).toList();
@@ -114,7 +133,10 @@ class VenueConfigurationServiceImpl implements VenueConfigurationService {
             for (var interval : intervals) {
                 if (newHours == null || !interval.getFirst().toLocalDate().equals(interval.getLast().toLocalDate())
                         || !VenueStore.covers(newHours, new VenueSlot(interval.getFirst(), interval.getLast()))) {
-                    throw ContractException.scheduleConflict();
+                    throw newHours == null
+                            ? ContractException.scheduleConflict()
+                            : ContractException.conflict("SCHEDULE_CONFLICT",
+                                    "Không thể lưu giờ hoạt động vì thay đổi này ảnh hưởng đến lịch sử dụng sân hiện có.");
                 }
             }
         }
@@ -126,6 +148,7 @@ class VenueConfigurationServiceImpl implements VenueConfigurationService {
             return store.page(page, "court_type_id,name,description", "dbo.court_type", "court_type_id",
                     VenueConfigurationServiceImpl::courtType);
         }
+        store.branch(branchId, false);
         return store.page(page, "t.court_type_id,t.name,t.description", """
                 dbo.court_type t JOIN dbo.branch b ON b.branch_id=? AND b.operating_status='active'
                 WHERE EXISTS (SELECT 1 FROM dbo.court c WHERE c.court_type_id=t.court_type_id
@@ -160,12 +183,18 @@ class VenueConfigurationServiceImpl implements VenueConfigurationService {
     @Override
     public CourtView saveCourt(long branchId, Long courtId, CourtRequest request) {
         var typeId = id(request.courtTypeId());
-        var code = text(request.courtCode(), 64);
-        var status = choice(request.courtStatus(), "active", "inactive");
+        boolean create = courtId == null;
+        var status = create && request.courtStatus() == null
+                ? "active" : choice(request.courtStatus(), "active", "inactive");
         store.branch(branchId, true);
         requireType(typeId);
-        if (courtId != null) {
+        String code;
+        if (!create) {
             var before = store.lockCourt(courtId, branchId);
+            code = store.sql().queryForObject("SELECT court_code FROM dbo.court WHERE court_id=?", String.class, courtId);
+            if (request.courtCode() != null && !code.equals(text(request.courtCode(), 64))) {
+                throw ContractException.validation("Mã sân đã cấp được giữ nguyên khi chỉnh sửa.");
+            }
             if (!status.equals(before.status()) || before.typeId() != typeId) {
                 var now = store.now();
                 if (store.sql().queryForObject("SELECT COUNT(*) FROM dbo.court_allocation WHERE court_id=? AND ends_at>? AND "
@@ -173,23 +202,32 @@ class VenueConfigurationServiceImpl implements VenueConfigurationService {
                     throw ContractException.scheduleConflict();
                 }
             }
-        }
-        if (store.sql().queryForObject("""
-                SELECT COUNT(*) FROM dbo.court WHERE branch_id=? AND court_code=?
-                AND (CAST(? AS bigint) IS NULL OR court_id<>?)
-                """, Integer.class, branchId, code, courtId, courtId) > 0) {
-            throw ContractException.stateConflict("Mã sân đã được dùng trong chi nhánh.");
-        }
-        if (courtId == null) {
+            store.sql().update("UPDATE dbo.court SET court_type_id=?,court_status=? WHERE court_id=?",
+                    typeId, status, courtId);
+        } else {
+            code = request.courtCode() == null || request.courtCode().isBlank()
+                    ? nextCourtCode(branchId) : text(request.courtCode(), 64);
+            if (store.sql().queryForObject("SELECT COUNT(*) FROM dbo.court WHERE branch_id=? AND court_code=?",
+                    Integer.class, branchId, code) > 0) {
+                throw ContractException.stateConflict("Mã sân đã được dùng trong chi nhánh.");
+            }
             courtId = store.sql().queryForObject("""
                     INSERT dbo.court (branch_id,court_type_id,court_code,court_status)
                     OUTPUT INSERTED.court_id VALUES (?,?,?,?)
                     """, Long.class, branchId, typeId, code, status);
-        } else {
-            store.sql().update("UPDATE dbo.court SET court_type_id=?,court_code=?,court_status=? WHERE court_id=?",
-                    typeId, code, status, courtId);
         }
         return new CourtView(courtId.toString(), Long.toString(branchId), Long.toString(typeId), code, status);
+    }
+
+    private String nextCourtCode(long branchId) {
+        var largest = store.sql().queryForList("SELECT court_code FROM dbo.court WHERE branch_id=?", String.class, branchId)
+                .stream().filter(code -> GENERATED_CODE.matcher(code).matches())
+                .map(code -> new BigInteger(code.substring(1))).max(BigInteger::compareTo).orElse(BigInteger.ZERO);
+        var next = String.format(Locale.ROOT, "S%03d", largest.add(BigInteger.ONE));
+        if (next.length() > 64) {
+            throw ContractException.stateConflict("Chi nhánh đã hết mã sân có thể cấp tự động.");
+        }
+        return next;
     }
 
     @Override
@@ -246,6 +284,56 @@ class VenueConfigurationServiceImpl implements VenueConfigurationService {
                     """, typeId, group, start, end, from, until, amount, priceId);
         }
         return new PriceView(priceId.toString(), Long.toString(branchId), request);
+    }
+
+    @Override
+    public List<PriceView> saveWeeklyPrices(long branchId, WeeklyPriceRequest request) {
+        if (request.weekdayPrice() == null && request.weekendPrice() == null) {
+            throw ContractException.validation("Nhập giá cho ít nhất một nhóm ngày.");
+        }
+        store.branch(branchId, true);
+        var results = new ArrayList<PriceView>(2);
+        if (request.weekdayPrice() != null) {
+            results.add(savePrice(branchId, null, weeklyRule(request, "weekday", request.weekdayPrice())));
+        }
+        if (request.weekendPrice() != null) {
+            results.add(savePrice(branchId, null, weeklyRule(request, "weekend", request.weekendPrice())));
+        }
+        return results;
+    }
+
+    private static PriceRequest weeklyRule(WeeklyPriceRequest request, String group, String amount) {
+        return new PriceRequest(request.courtTypeId(), group, request.startTime(), request.endTime(),
+                request.effectiveFrom(), request.effectiveUntil(), amount);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PricingReadinessView pricingReadiness(long branchId) {
+        var state = store.branch(branchId, false);
+        var now = VenueSlot.local(store.now());
+        var from = now.toLocalDate();
+        var through = bookableThrough(from);
+        var hours = store.hours(branchId);
+        var rules = store.sql().query("""
+                SELECT pricing_rule_id, court_type_id, day_group, starts_at, ends_at, effective_from, effective_until, block_price
+                FROM dbo.pricing_rule
+                WHERE branch_id=? AND effective_from<=? AND (effective_until IS NULL OR effective_until>=?)
+                ORDER BY pricing_rule_id
+                """, (row, index) -> new PricingReadiness.Rule(row.getString(1), row.getString(2), row.getString(3),
+                VenueStore.time(row, 4), VenueStore.time(row, 5), row.getObject(6, LocalDate.class),
+                row.getObject(7, LocalDate.class), row.getBigDecimal(8)), branchId, through, from);
+        var types = store.sql().query("""
+                SELECT t.court_type_id, t.name,
+                    (SELECT COUNT(*) FROM dbo.court c
+                     WHERE c.branch_id=? AND c.court_type_id=t.court_type_id AND c.court_status='active')
+                FROM dbo.court_type t
+                WHERE EXISTS (SELECT 1 FROM dbo.court c WHERE c.branch_id=? AND c.court_type_id=t.court_type_id)
+                   OR EXISTS (SELECT 1 FROM dbo.pricing_rule p WHERE p.branch_id=? AND p.court_type_id=t.court_type_id)
+                ORDER BY t.name, t.court_type_id
+                """, (row, index) -> PricingReadiness.inspect(row.getString(1), row.getString(2), row.getInt(3),
+                now, through, hours, rules), branchId, branchId, branchId);
+        return new PricingReadinessView(state, from, through, types);
     }
 
     @Override

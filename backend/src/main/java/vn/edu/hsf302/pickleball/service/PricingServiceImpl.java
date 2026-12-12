@@ -45,8 +45,11 @@ class PricingServiceImpl implements Pricing {
             LocalTime start = cursor.toLocalTime();
             LocalTime end = start.plusMinutes(30);
             var matches = rules.stream().filter(rule -> !rule.start().isAfter(start) && !rule.end().isBefore(end)).toList();
-            if (matches.size() != 1 || matches.getFirst().price().signum() <= 0) {
-                throw ContractException.stateConflict("Thiếu giá hợp lệ hoặc biểu giá chồng nhau.");
+            if (matches.size() > 1) {
+                throw ContractException.stateConflict("Có nhiều biểu giá áp dụng cho cùng khung giờ.");
+            }
+            if (matches.isEmpty() || matches.getFirst().price().signum() <= 0) {
+                throw ContractException.stateConflict("Chưa có biểu giá hợp lệ cho khung giờ này.");
             }
             var rule = matches.getFirst();
             var amount = rule.price().multiply(BigDecimal.valueOf(count)).setScale(0, RoundingMode.HALF_UP);

@@ -37,7 +37,9 @@ class VenueCatalogServiceImpl implements VenueCatalogService {
 
     @Override
     public Optional<Offering> findAvailableOffering(long branchId, long offeringId) {
-        store.branch(branchId, false);
+        if (!"active".equals(store.branch(branchId, false))) {
+            return Optional.empty();
+        }
         return store.sql().query("SELECT " + OFFERING + " FROM " + AVAILABLE + " AND o.branch_service_offering_id=?",
                 VenueCatalogServiceImpl::offering, branchId, offeringId).stream().findFirst();
     }
@@ -67,6 +69,18 @@ class VenueCatalogServiceImpl implements VenueCatalogService {
     @Override
     public PageView<OfferingView> offerings(long branchId, PageQuery page) {
         store.branch(branchId, false);
+        return readOfferings(branchId, page);
+    }
+
+    @Override
+    public PageView<OfferingView> operatingOfferings(long branchId, PageQuery page) {
+        if (!"active".equals(store.branch(branchId, false))) {
+            throw ContractException.stateConflict("Chi nhánh được chọn hiện không hoạt động.");
+        }
+        return readOfferings(branchId, page);
+    }
+
+    private PageView<OfferingView> readOfferings(long branchId, PageQuery page) {
         return store.page(page, "o.branch_service_offering_id,o.branch_id,o.service_id,o.unit_price,"
                         + "o.availability_status,s.name,s.service_kind,s.unit_label",
                 "dbo.branch_service_offering o JOIN dbo.service s ON s.service_id=o.service_id WHERE o.branch_id=?",
