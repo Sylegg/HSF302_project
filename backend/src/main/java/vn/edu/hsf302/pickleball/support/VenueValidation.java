@@ -34,6 +34,10 @@ public final class VenueValidation {
         return new VenueSlot(date.atTime(time(start)), date.atTime(time(end)));
     }
 
+    public static LocalDate bookableThrough(LocalDate venueToday) {
+        return venueToday.plusDays(30); // DEC-016 default for TV2.
+    }
+
     public static String text(String value, int max) {
         if (value == null || value.isBlank() || value.strip().length() > max) {
             throw ContractException.validation("Văn bản bắt buộc hoặc vượt độ dài cho phép.");
@@ -50,7 +54,7 @@ public final class VenueValidation {
 
     public static BigDecimal money(String value, boolean requirePositive) {
         if (value == null || !value.matches("[0-9]{1,15}(\\.[0-9]{1,4})?")) {
-            throw ContractException.validation("Giá phải là chuỗi thập phân DECIMAL(19,4).");
+            throw ContractException.validation("Giá phải là số không âm, tối đa 15 chữ số phần nguyên và 4 chữ số lẻ.");
         }
         var amount = new BigDecimal(value);
         if (requirePositive && amount.signum() <= 0) {

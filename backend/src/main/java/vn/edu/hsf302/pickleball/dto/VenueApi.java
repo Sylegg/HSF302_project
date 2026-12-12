@@ -23,6 +23,10 @@ public final class VenueApi {
                         String dayGroup, String startTime, String endTime,
                         LocalDate effectiveFrom, LocalDate effectiveUntil,
                         @JsonDeserialize(using = WireString.class) String blockPrice) {}
+    public record WeeklyPriceRequest(@JsonDeserialize(using = WireString.class) String courtTypeId,
+                                     String startTime, String endTime, LocalDate effectiveFrom, LocalDate effectiveUntil,
+                                     @JsonDeserialize(using = WireString.class) String weekdayPrice,
+                                     @JsonDeserialize(using = WireString.class) String weekendPrice) {}
     public record MaintenanceRequest(@JsonDeserialize(contentUsing = WireString.class) List<String> courtIds,
                               LocalDate date, String startTime, String endTime, String reason) {}
     public record ServiceRequest(String name, String kind, String unitLabel) {}
@@ -49,9 +53,25 @@ public final class VenueApi {
     public record CourtTypeView(String courtTypeId, String name, String description) {}
     public record CourtView(String courtId, String branchId, String courtTypeId, String courtCode, String courtStatus) {}
     public record PriceView(String priceId, String branchId, PriceRequest rule) {}
+    public record PricingReadinessView(String operatingStatus, LocalDate from, LocalDate through,
+                                      List<PricingTypeReadiness> courtTypes) {}
+    public record PricingTypeReadiness(String courtTypeId, String name, int activeCourtCount,
+                                      List<String> openGroups, List<String> unpricedGroups, List<String> bookableGroups,
+                                      List<PriceGap> gaps,
+                                      List<PriceAlert> outsideHours, List<PriceAlert> expiring) {}
+    public record PriceGap(LocalDate date, String startTime, String endTime, String reason) {}
+    public record PriceAlert(String priceId, LocalDate date) {}
     public record MaintenanceView(String maintenanceId, List<String> courtIds, Instant startsAt, Instant endsAt, String status) {}
-    public record QuoteView(String courtFee, String coachFee, String total, String currency) {}
+    public record ScheduleCourt(String courtId, String courtCode, String courtTypeName, String courtStatus) {}
+    public record ScheduleAllocation(String allocationId, String courtId, Instant startsAt, Instant endsAt,
+            String status, Instant holdExpiresAt, String bookingId, String maintenanceReason, String tournamentId,
+            Integer matchNo) {}
+    public record CourtScheduleView(String branchName, String operatingStatus, Instant dayStartsAt, Instant checkedAt, List<Hour> hours,
+            List<ScheduleCourt> courts, List<ScheduleAllocation> allocations) {}
+    public record PriceBlockView(String startTime, String endTime, int courtCount, String unitPrice, String amount) {}
+    public record QuoteView(String courtFee, String coachFee, String total, String currency, List<PriceBlockView> blocks) {}
     public record AvailabilityView(String branchId, String courtTypeId, boolean available, int availableCourtCount,
+                            int maxCourtsPerBooking,
                             QuoteView quote, Boolean coachAvailable, Instant checkedAt) {}
     public record ServiceView(String serviceId, String name, String kind, String unitLabel) {}
     public record OfferingView(String offeringId, String branchId, String serviceId, String unitPrice,

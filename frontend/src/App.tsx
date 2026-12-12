@@ -80,7 +80,7 @@ const AdminServicesPage = lazy(() =>
     import('./pages/tv2/Admin').then((m) => ({ default: m.AdminServicesPage }))
 );
 const OpsSchedulePage = lazy(() =>
-    import('./pages/AdminConfigAndSchedulePages').then((m) => ({ default: m.OpsSchedulePage }))
+    import('./pages/tv2/Schedule').then((m) => ({ default: m.OpsSchedulePage }))
 );
 const OpsMaintenancePage = lazy(() =>
     import('./pages/tv2/Operations').then((m) => ({ default: m.OpsMaintenancePage }))

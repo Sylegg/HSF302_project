@@ -1,5 +1,6 @@
 package vn.edu.hsf302.pickleball.service;
 
+import java.util.List;
 import vn.edu.hsf302.pickleball.dto.Actor;
 import vn.edu.hsf302.pickleball.dto.PageQuery;
 import vn.edu.hsf302.pickleball.dto.PageView;
@@ -25,6 +26,10 @@ public interface VenueConfigurationService {
     PageView<PriceView> prices(long branchId, PageQuery page);
 
     PriceView savePrice(long branchId, Long priceId, PriceRequest request);
+
+    List<PriceView> saveWeeklyPrices(long branchId, WeeklyPriceRequest request);
+
+    PricingReadinessView pricingReadiness(long branchId);
 
     void requireType(long typeId);
 }

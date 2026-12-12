@@ -7,6 +7,7 @@ import static vn.edu.hsf302.pickleball.support.VenueValidation.scope;
 import static vn.edu.hsf302.pickleball.support.VenueValidation.slot;
 
 import java.time.LocalDate;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -108,6 +109,17 @@ class VenueController {
         return config.savePrice(id(branchId), null, request);
     }
 
+    @PostMapping(BRANCH + "/prices/weekly")
+    @ResponseStatus(HttpStatus.CREATED)
+    List<PriceView> createWeeklyPrices(@PathVariable String branchId, @RequestBody WeeklyPriceRequest request) {
+        return config.saveWeeklyPrices(id(branchId), request);
+    }
+
+    @GetMapping(BRANCH + "/pricing-readiness")
+    PricingReadinessView pricingReadiness(@PathVariable String branchId) {
+        return config.pricingReadiness(id(branchId));
+    }
+
     @PutMapping(BRANCH + "/prices/{priceId}")
     PriceView updatePrice(@PathVariable String branchId, @PathVariable String priceId, @RequestBody PriceRequest request) {
         return config.savePrice(id(branchId), id(priceId), request);
@@ -140,8 +152,14 @@ class VenueController {
                                   @RequestParam String endTime, @RequestParam int courtCount,
                                   @RequestParam(required = false) String coachId,
                                   @RequestParam(required = false) String coachStartTime,
-                                  @RequestParam(required = false) String coachEndTime) {
-        return operations.availability(guestOrActor(principal), id(branchId), id(courtTypeId), slot(date, startTime, endTime),
+                                  @RequestParam(required = false) String coachEndTime,
+                                  @RequestParam(defaultValue = "false") boolean capacityOnly) {
+        var actor = guestOrActor(principal);
+        var branch = id(branchId);
+        var type = id(courtTypeId);
+        var requestedSlot = slot(date, startTime, endTime);
+        if (capacityOnly) return operations.courtCapacity(actor, branch, type, requestedSlot, courtCount);
+        return operations.availability(actor, branch, type, requestedSlot,
                 courtCount, coachId, coachStartTime, coachEndTime);
     }
 
@@ -159,6 +177,12 @@ class VenueController {
         long branch = id(branchId);
         requireOperator(principal.actor(), branch);
         return config.courts(branch, page(page, size));
+    }
+
+    @GetMapping(OPS + "/court-schedule")
+    CourtScheduleView courtSchedule(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
+                                    @RequestParam LocalDate date) {
+        return operations.courtSchedule(principal.actor(), id(branchId), date);
     }
 
     @PostMapping(OPS + "/maintenance")
@@ -203,5 +227,14 @@ class VenueController {
         long branch = id(branchId);
         requireOperator(principal.actor(), branch);
         return catalog.offerings(branch, page(page, size));
+    }
+
+    @GetMapping(OPS + "/operating-service-offerings")
+    PageView<OfferingView> operatingOfferings(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
+                                             @RequestParam(defaultValue = "0") int page,
+                                             @RequestParam(defaultValue = "20") int size) {
+        long branch = id(branchId);
+        requireOperator(principal.actor(), branch);
+        return catalog.operatingOfferings(branch, page(page, size));
     }
 }

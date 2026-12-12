@@ -11,5 +11,7 @@ public interface VenueCatalogService extends ServiceCatalog {
 
     PageView<OfferingView> offerings(long branchId, PageQuery page);
 
+    PageView<OfferingView> operatingOfferings(long branchId, PageQuery page);
+
     OfferingView saveOffering(long branchId, OfferingRequest request);
 }

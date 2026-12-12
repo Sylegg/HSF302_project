@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { api, adminBranch, localDate, vnd } from '../../api/tv2';
-import type { Active, Branch, Court, CourtType, Hour, Offering, Price, PriceRule, Service } from '../../api/tv2';
-import { Button, SelectInput, Tabs, TextInput } from '../../components/ui/Primitives';
+import type { Active, Branch, Court, CourtType, Hour, Offering, Price, PriceRule, PricingReadiness, Service } from '../../api/tv2';
+import { Button, InlineBanner, SelectInput, Tabs, TextInput } from '../../components/ui/Primitives';
 import { Drawer, Modal } from '../../components/ui/Overlays';
-import { Access, activeOptions, BranchSelect, Cell, DataPanel, Heading, Notice, Table,
-  submit, useList, useWrite } from './Shared';
+import { Access, activeOptions, BranchSelect, Cell, VenueDataPanel as DataPanel, Heading, VenueNotice as Notice, Table,
+  submit, useJson, useList, useWrite } from './Shared';
 import { QuoteForm } from './Operations';
+import { MoneyInput, onHalfHour, VenueDateInput, venueDate, VenueTimeInput } from './Fields';
+import { formatMoneyDraft, parseMoneyDraft } from './money';
+import { isOutsideOperatingHours, PriceReadiness } from './PriceReadiness';
 
 const admin = ['admin'] as const;
 const branchesPath = '/admin/branches';
@@ -19,10 +22,10 @@ const groups = [{value:'weekday',label:'Ngày thường'}, {value:'weekend',labe
 const typeOptions = (types: CourtType[]) => types.map(type => ({value: type.courtTypeId, label: type.name}));
 const stateLabel = (state: Active) => state === 'active' ? 'Hoạt động' : 'Ngừng hoạt động';
 
-export const AdminBranchesPage = () => <Access roles={[...admin]}>{() => <Branches />}</Access>;
-export const AdminCourtsPage = () => <Access roles={[...admin]}>{() => <Courts />}</Access>;
-export const AdminPricesPage = () => <Access roles={[...admin]}>{() => <Prices />}</Access>;
-export const AdminServicesPage = () => <Access roles={[...admin]}>{() => <Services />}</Access>;
+export const AdminBranchesPage = () => <Access roles={[...admin]} venue>{() => <Branches />}</Access>;
+export const AdminCourtsPage = () => <Access roles={[...admin]} venue>{() => <Courts />}</Access>;
+export const AdminPricesPage = () => <Access roles={[...admin]} venue>{() => <Prices />}</Access>;
+export const AdminServicesPage = () => <Access roles={[...admin]} venue>{() => <Services />}</Access>;
 
 function Branches() {
   const query = useList<Branch>(branchesPath);
@@ -73,12 +76,20 @@ function Branches() {
 
 function Hours({branch, onSaved}: {branch: Branch; onSaved: () => void}) {
   const [hours, setHours] = useState(branch.slots);
+  const [showBoundaryError, setShowBoundaryError] = useState(false);
   const write = useWrite();
+  const invalidBoundary = hours.some(row => !onHalfHour.test(row.openTime) || !onHalfHour.test(row.closeTime));
   function update(index: number, change: Partial<Hour>) {
     setHours(current => current.map((row, i) => i === index ? {...row, ...change} : row));
   }
-  return <form className="card-surface p-5 space-y-4" onSubmit={submit(() =>
-    void write.write(() => api(adminBranch(branch.branchId) + '/hours', 'PUT', {slots: hours}), onSaved))}>
+  return <form className="card-surface p-5 space-y-4" onSubmit={submit(() => {
+    setShowBoundaryError(invalidBoundary);
+    if (invalidBoundary) {
+      write.reset();
+      return;
+    }
+    void write.write(() => api(adminBranch(branch.branchId) + '/hours', 'PUT', {slots: hours}), onSaved);
+  })}>
     {days.map((day, index) => <section key={day} className="border-b border-line pb-3 space-y-2">
       <div className="flex justify-between items-center">
         <h2 className="font-semibold text-sm">{day}</h2>
@@ -87,15 +98,15 @@ function Hours({branch, onSaved}: {branch: Branch; onSaved: () => void}) {
       </div>
       {hours.map((row, i) => row.isoWeekday !== index + 1 ? null :
         <div key={i} className="flex flex-wrap items-end gap-2">
-          <TextInput label="Mở cửa" type="time" required value={row.openTime}
-            onChange={event => update(i, {openTime: event.target.value})}/>
-          <TextInput label="Đóng cửa" type="time" required value={row.closeTime}
-            onChange={event => update(i, {closeTime: event.target.value})}/>
+          <VenueTimeInput label="Mở cửa" halfHour value={row.openTime} onChange={openTime => update(i, {openTime})}/>
+          <VenueTimeInput label="Đóng cửa" halfHour value={row.closeTime} onChange={closeTime => update(i, {closeTime})}/>
           <Button type="button" variant="secondary" onClick={() => setHours(xs => xs.filter((_, n) => n !== i))}>
             Bỏ khung
           </Button>
         </div>)}
     </section>)}
+    {showBoundaryError && invalidBoundary &&
+      <InlineBanner tone="danger" title="Giờ mở cửa và giờ đóng cửa phải ở phút 00 hoặc 30." />}
     <Notice error={write.error}/>
     <Button type="submit" variant="primary" loading={write.pending}>Lưu giờ hoạt động</Button>
   </form>;
@@ -116,7 +127,7 @@ function Courts() {
   return <div className="space-y-6">
     <Heading title="Quản lý Loại sân & Danh sách sân">
       {tab === 'courts' ? <Button variant="primary" disabled={!path || !options.length} leftIcon={<Plus size={16}/>}
-        onClick={() => {save.reset(); setCourt({courtTypeId: options[0]?.value, courtCode: '', courtStatus: 'active'});}}>
+        onClick={() => {save.reset(); setCourt({courtTypeId: options[0]?.value});}}>
         Thêm sân mới
       </Button> : <Button variant="primary" leftIcon={<Plus size={16}/>}
         onClick={() => {save.reset(); setType({name:'', description:''});}}>Thêm Loại sân mới</Button>}
@@ -147,14 +158,14 @@ function Courts() {
       {court && path && <form id="court-editor" className="space-y-4" onSubmit={submit(() => {
         const {courtId, courtTypeId, courtCode, courtStatus} = court;
         void save.write(() => api(path + (courtId ? '/' + courtId : ''), courtId ? 'PUT' : 'POST',
-          {courtTypeId, courtCode, courtStatus}), () => {setCourt(null); courts.refresh();});
+          courtId ? {courtTypeId, courtCode, courtStatus} : {courtTypeId}), () => {setCourt(null); courts.refresh();});
       })}>
-        <TextInput label="Mã sân" value={court.courtCode} required maxLength={64}
-          onChange={e => setCourt({...court, courtCode:e.target.value})}/>
+        {court.courtId ? <TextInput label="Mã sân" value={court.courtCode} readOnly/>
+          : <p className="text-sm text-ink-secondary">Hệ thống cấp mã sân khi lưu và đặt trạng thái hoạt động.</p>}
         <SelectInput label="Loại sân" options={options} value={court.courtTypeId} required
           onChange={e => setCourt({...court, courtTypeId:e.target.value})}/>
-        <SelectInput label="Trạng thái" options={activeOptions} value={court.courtStatus}
-          onChange={e => setCourt({...court, courtStatus:e.target.value as Active})}/>
+        {court.courtId && <SelectInput label="Trạng thái" options={activeOptions} value={court.courtStatus}
+          onChange={e => setCourt({...court, courtStatus:e.target.value as Active})}/>}
         <Notice error={save.error}/>
       </form>}
     </Drawer>
@@ -184,50 +195,115 @@ function Prices() {
   const branch = branches.data?.find(row => row.branchId === chosen) ?? branches.data?.[0];
   const path = branch ? adminBranch(branch.branchId) + '/prices' : null;
   const prices = useList<Price>(path);
+  const readiness = useJson<PricingReadiness>(branch ? adminBranch(branch.branchId) + '/pricing-readiness' : null);
   const [editor, setEditor] = useState<{id?: string; rule: PriceRule} | null>(null);
+  const [previewId, setPreviewId] = useState('');
+  const [limited, setLimited] = useState(false);
+  const [samePrice, setSamePrice] = useState(false);
+  const [weekendPrice, setWeekendPrice] = useState('');
+  const [emptyAmounts, setEmptyAmounts] = useState(false);
   const save = useWrite();
   const options = typeOptions(types.data ?? []);
+  const previewBranch = branches.data?.find(row => row.branchId === previewId);
+  const editing = Boolean(editor?.id);
+  const activeGroups = !editor ? [] : editing ? [editor.rule.dayGroup] : samePrice
+    ? ['weekday', 'weekend'] as const
+    : [editor.rule.blockPrice.trim() && 'weekday', weekendPrice.trim() && 'weekend'].filter(
+      (group): group is PriceRule['dayGroup'] => Boolean(group));
+  const outsideHours = branch && editor && isOutsideOperatingHours(branch, {
+    ...editor.rule, effectiveUntil: limited ? editor.rule.effectiveUntil : null,
+  }, activeGroups, localDate());
   function edit(rule: Partial<PriceRule>) {
     if (editor) setEditor({...editor, rule: {...editor.rule, ...rule}});
+    if (rule.blockPrice !== undefined) setEmptyAmounts(false);
   }
   return <div className="space-y-6">
     <Heading title="Cấu hình Biểu giá Sân">
-      <Button variant="primary" disabled={!path || !options.length} leftIcon={<Plus size={16}/>}
-        onClick={() => {save.reset(); setEditor({rule:{courtTypeId:options[0].value, dayGroup:'weekday',
-          startTime:'08:00',endTime:'09:00',effectiveFrom:localDate(),blockPrice:''}});}}>Thêm quy tắc giá</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" disabled={!branch} onClick={() => setPreviewId(branch?.branchId ?? '')}>Thử biểu giá</Button>
+        <Button variant="primary" disabled={!path || !options.length} leftIcon={<Plus size={16}/>}
+          onClick={() => {save.reset(); setLimited(false); setSamePrice(false); setWeekendPrice(''); setEmptyAmounts(false);
+            setEditor({rule:{courtTypeId:options[0].value, dayGroup:'weekday',
+              startTime:'08:00',endTime:'09:00',effectiveFrom:localDate(),blockPrice:''}});}}>Thêm quy tắc giá</Button>
+      </div>
     </Heading>
     <Notice error={types.error} retry={types.refresh}/>
     <DataPanel {...branches} empty={!branch}>
       {branch && <BranchSelect branches={branches.data ?? []} value={branch.branchId} onChange={setChosen}/>}
+      {branch && <PriceReadiness {...readiness}/>}
       <DataPanel {...prices} empty={!prices.data?.length}>
         <Table headings={['Loại sân','Khung giờ','Hiệu lực','Giá / 30 phút','Thao tác']}>
           {prices.data?.map(({priceId, rule}) => <tr key={priceId}>
             <Cell>{options.find(t => t.value === rule.courtTypeId)?.label ?? rule.courtTypeId}</Cell>
             <Cell>{groups.find(g => g.value === rule.dayGroup)?.label} · {rule.startTime}–{rule.endTime}</Cell>
-            <Cell>{rule.effectiveFrom} – {rule.effectiveUntil ?? 'Không giới hạn'}</Cell><Cell>{vnd(rule.blockPrice)}</Cell>
-            <Cell><Button variant="secondary" onClick={() => {save.reset(); setEditor({id:priceId, rule});}}>Chỉnh sửa</Button></Cell>
+            <Cell>{venueDate(rule.effectiveFrom)} – {rule.effectiveUntil ? venueDate(rule.effectiveUntil) : 'Không giới hạn'}</Cell>
+            <Cell>{vnd(rule.blockPrice)}</Cell>
+            <Cell><Button variant="secondary" onClick={() => {
+              save.reset();
+              setLimited(Boolean(rule.effectiveUntil));
+              setEmptyAmounts(false);
+              setEditor({id:priceId, rule:{...rule, blockPrice:formatMoneyDraft(rule.blockPrice)}});
+            }}>Chỉnh sửa</Button></Cell>
           </tr>)}
         </Table>
       </DataPanel>
-      {branch && <QuoteForm key={branch.branchId} branchId={branch.branchId} />}
     </DataPanel>
+    <Drawer open={!!previewBranch} title="Thử biểu giá" subtitle={previewBranch?.name} widthClass="max-w-5xl"
+      onClose={() => setPreviewId('')}>
+      {previewBranch && <QuoteForm key={previewBranch.branchId} branchId={previewBranch.branchId}
+        branchName={previewBranch.name} preview/>}
+    </Drawer>
     <Drawer open={!!editor} title={editor?.id ? 'Chỉnh sửa biểu giá' : 'Thêm quy tắc giá'}
       onClose={() => {if (!save.pending) setEditor(null);}}
       footer={<Button variant="primary" form="price-editor" type="submit" loading={save.pending}>Lưu quy tắc giá</Button>}>
-      {editor && path && <form id="price-editor" className="space-y-4" onSubmit={submit(() =>
-        void save.write(() => api(path + (editor.id ? '/' + editor.id : ''), editor.id ? 'PUT' : 'POST',
-          {...editor.rule, effectiveUntil: editor.rule.effectiveUntil || null}),
-        () => {setEditor(null); prices.refresh();}))}>
+      {editor && branch && path && <form id="price-editor" className="space-y-4" onSubmit={submit(() => {
+        const rule = {...editor.rule, effectiveUntil: limited ? editor.rule.effectiveUntil : null};
+        const amount = parseMoneyDraft(rule.blockPrice, false).amount;
+        const weekend = samePrice ? amount : parseMoneyDraft(weekendPrice, false).amount;
+        if (editing && !amount) return;
+        if (!editing && !amount && !weekend) { setEmptyAmounts(true); return; }
+        if (!editing && (rule.blockPrice.trim() && !amount || !samePrice && weekendPrice.trim() && !weekend)) return;
+        const {courtTypeId, startTime, endTime, effectiveFrom, effectiveUntil} = rule;
+        void save.write(() => editor.id ? api(path + '/' + editor.id, 'PUT', {...rule, blockPrice:amount})
+          : api(path + '/weekly', 'POST', {courtTypeId, startTime, endTime, effectiveFrom, effectiveUntil,
+            weekdayPrice:amount ?? null, weekendPrice:weekend ?? null}), () => {
+          setEditor(null);
+          prices.refresh();
+          readiness.refresh();
+        });
+      })}>
+        {!editing && <BranchSelect branches={branches.data ?? []} value={branch.branchId} onChange={setChosen}/>}
         <SelectInput label="Loại sân" options={options} value={editor.rule.courtTypeId} onChange={e => edit({courtTypeId:e.target.value})}/>
-        <SelectInput label="Nhóm ngày" options={groups} value={editor.rule.dayGroup}
-          onChange={e => edit({dayGroup:e.target.value as PriceRule['dayGroup']})}/>
-        <TextInput label="Bắt đầu" type="time" value={editor.rule.startTime} required onChange={e => edit({startTime:e.target.value})}/>
-        <TextInput label="Kết thúc" type="time" value={editor.rule.endTime} required onChange={e => edit({endTime:e.target.value})}/>
-        <TextInput label="Từ ngày" type="date" value={editor.rule.effectiveFrom} required onChange={e => edit({effectiveFrom:e.target.value})}/>
-        <TextInput label="Đến ngày" type="date" value={editor.rule.effectiveUntil ?? ''} onChange={e => edit({effectiveUntil:e.target.value})}/>
-        <TextInput label="Giá mỗi block 30 phút (VND)" inputMode="decimal" value={editor.rule.blockPrice} required
-          onChange={e => edit({blockPrice:e.target.value})}/>
-        <Notice error={save.error}/>
+        {editing && <SelectInput label="Nhóm ngày" options={groups} value={editor.rule.dayGroup}
+          onChange={e => edit({dayGroup:e.target.value as PriceRule['dayGroup']})}/>}
+        <VenueTimeInput label="Bắt đầu" halfHour value={editor.rule.startTime} onChange={startTime => edit({startTime})}/>
+        <VenueTimeInput label="Kết thúc" halfHour value={editor.rule.endTime} onChange={endTime => edit({endTime})}/>
+        <VenueDateInput label="Từ ngày" value={editor.rule.effectiveFrom}
+          hint="Biểu giá mới mặc định có hiệu lực từ hôm nay." onChange={effectiveFrom => edit({effectiveFrom})}/>
+        <label className="flex items-center gap-2 text-sm text-ink">
+          <input type="checkbox" checked={limited} onChange={event => setLimited(event.target.checked)}/>
+          Giới hạn ngày kết thúc hiệu lực
+        </label>
+        {limited ? <VenueDateInput label="Đến ngày" min={editor.rule.effectiveFrom}
+          value={editor.rule.effectiveUntil ?? ''} hint="Biểu giá áp dụng đến hết ngày này."
+          onChange={effectiveUntil => edit({effectiveUntil})}/>
+          : <p className="text-sm text-ink-secondary">Biểu giá có hiệu lực không giới hạn kể từ ngày bắt đầu.</p>}
+        {!editing && <label className="flex items-center gap-2 text-sm text-ink">
+          <input type="checkbox" checked={samePrice} onChange={event => {setSamePrice(event.target.checked); setEmptyAmounts(false);}}/>
+          Dùng cùng một mức giá cả tuần
+        </label>}
+        <MoneyInput label={editing ? 'Giá mỗi 30 phút (VND)' : samePrice ? 'Giá cả tuần / 30 phút (VND)' : 'Giá ngày thường / 30 phút (VND)'}
+          required={editing || samePrice} value={editor.rule.blockPrice} allowZero={false}
+          onChange={blockPrice => edit({blockPrice})}/>
+        {!editing && !samePrice && <>
+          <MoneyInput label="Giá cuối tuần / 30 phút (VND)" value={weekendPrice} required={false} allowZero={false}
+            onChange={value => {setWeekendPrice(value); setEmptyAmounts(false);}}/>
+          <p className="text-xs text-ink-secondary">Để trống nhóm ngày chưa muốn áp dụng.</p>
+        </>}
+        {emptyAmounts && <p role="alert" className="text-sm text-state-danger">Nhập giá cho ít nhất một nhóm ngày.</p>}
+        {outsideHours && <InlineBanner tone="warning" title="Khung giá nằm ngoài giờ hoạt động"
+          description="Vẫn có thể lưu để chuẩn bị thay đổi giờ mở cửa. Khách chỉ đặt được trong giờ hoạt động hiện hành."/>}
+        <Notice error={save.error} role="admin"/>
       </form>}
     </Drawer>
   </div>;
@@ -286,15 +362,17 @@ function Services() {
 }
 
 function OfferingForm({path, service, offer, refresh}: {path:string; service:Service; offer?:Offering; refresh:()=>void}) {
-  const [unitPrice, setUnitPrice] = useState(offer?.unitPrice ?? '');
+  const [unitPrice, setUnitPrice] = useState(() => formatMoneyDraft(offer?.unitPrice ?? ''));
   const [state, setState] = useState<Offering['availabilityStatus']>(offer?.availabilityStatus ?? 'unavailable');
   const write = useWrite();
-  return <form className="p-5 space-y-2" onSubmit={submit(() =>
-    void write.write(() => api(path, 'POST', {serviceId:service.serviceId, unitPrice, availabilityStatus:state}), refresh))}>
+  return <form className="p-5 space-y-2" onSubmit={submit(() => {
+    const {amount} = parseMoneyDraft(unitPrice, true);
+    if (!amount) return;
+    void write.write(() => api(path, 'POST', {serviceId:service.serviceId, unitPrice:amount, availabilityStatus:state}), refresh);
+  })}>
     <h2 className="font-semibold">{service.name}</h2>
     <div className="flex flex-wrap gap-3 items-end">
-      <TextInput label={`Giá / ${service.unitLabel} (VND)`} inputMode="decimal" value={unitPrice} required
-        onChange={e => setUnitPrice(e.target.value)}/>
+      <MoneyInput label={`Giá / ${service.unitLabel} (VND)`} value={unitPrice} allowZero onChange={setUnitPrice}/>
       <SelectInput label="Khả dụng" options={offeringStates} value={state}
         onChange={e => setState(e.target.value as Offering['availabilityStatus'])}/>
       <Button variant="primary" type="submit" loading={write.pending}>Lưu giá chi nhánh</Button>
