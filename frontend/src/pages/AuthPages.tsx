@@ -55,13 +55,11 @@ const AuthBrandColumn: React.FC<{ headline: string; subcopy: string }> = ({ head
     <div className="hidden lg:flex lg:w-[46%] bg-[#073B2A] text-white p-10 xl:p-14 flex-col justify-between relative overflow-hidden">
       <div className="relative z-10 flex items-center justify-between">
         <Link to="/" className="inline-flex items-center gap-2.5" translate="no">
-        <span className="w-9 h-9 rounded-control bg-brand border border-white/20 flex items-center justify-center">
-          <svg viewBox="0 0 28 28" className="w-5 h-5" aria-hidden="true">
-            <rect x="3" y="5" width="22" height="18" rx="2.5" fill="none" stroke="#FFFFFF" strokeWidth="2" />
-            <line x1="14" y1="5" x2="14" y2="23" stroke="#FFFFFF" strokeWidth="2" />
-            <circle cx="20.5" cy="10" r="3" fill="#C6F432" />
-          </svg>
-        </span>
+        <img
+          src="/logo.png"
+          alt="CourtLine"
+          className="h-16 w-auto object-contain shrink-0"
+        />
           <span className="text-lg font-bold tracking-tight">CourtLine</span>
         </Link>
         <Link to="/" className="text-xs text-white/80 hover:text-white inline-flex items-center gap-1">
@@ -156,7 +154,7 @@ export const LoginPage: React.FC = () => {
     const normalized = trimmed.includes('@') ? trimmed.toLowerCase() : trimmed.replace(/\s+/g, '');
     const errs: { identifier?: string; password?: string } = {};
     if (normalized.length < 3) errs.identifier = 'Vui lòng nhập số điện thoại hoặc email đã đăng ký.';
-    if (!password.trim()) errs.password = 'Vui lòng nhập mật khẩu.';
+    if (password.trim().length === 0) errs.password = 'Vui lòng nhập mật khẩu.';
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
 

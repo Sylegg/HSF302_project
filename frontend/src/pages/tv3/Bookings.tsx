@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CalendarClock, CalendarPlus, Repeat } from 'lucide-react';
-import { bookBranch, localDate, quotePath, vnd } from '../../api/tv2';
+import { api, bookBranch, localDate, opsBranch, quotePath, vnd } from '../../api/tv2';
 import type { Availability, BranchOption, CourtType } from '../../api/tv2';
 import { badgeKey, bookingApi, fmtDate, fmtDateTime, HALF_HOURS, addMinutes, newRequestId, page, slotText,
   STATUS_LABEL } from '../../api/tv3';
@@ -12,6 +12,7 @@ import { useOptionalFoundationSession } from '../../context/foundationSessionCon
 import { Access, BranchSelect, Cell, DataPanel, Heading, Notice, Table, submit, useJson, useList, useRemote, useWrite } from '../tv2/Shared';
 
 const DURATIONS = [60, 90, 120, 150, 180, 240];
+type CoachOption = { coachId: string; name: string };
 
 function usePageContainerClass() {
   const session = useOptionalFoundationSession();
@@ -43,12 +44,16 @@ export const NewBookingPage = () => {
   );
 };
 
+/** Gửi một yêu cầu đặt sân có thể kèm HLV trong cùng khung chơi. */
 function NewBookingForm() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const branches = useList<BranchOption>('/branches');
   const [branchChoice, setBranch] = useState(params.get('branch') ?? '');
+  const [coachChoice, setCoach] = useState('');
   const branchId = branchChoice || branches.data?.[0]?.branchId || '';
+  const coaches = useJson<CoachOption[]>(branchId ? bookBranch(branchId) + '/bookable-coaches' : null);
+  const coachId = coaches.data?.some(coach => coach.coachId === coachChoice) ? coachChoice : '';
   const types = useList<CourtType>(branchId ? bookBranch(branchId) + '/court-types' : null);
   const [typeChoice, setType] = useState(params.get('type') ?? '');
   const courtTypeId = types.data?.some(t => t.courtTypeId === typeChoice) ? typeChoice : types.data?.[0]?.courtTypeId ?? '';
@@ -61,7 +66,8 @@ function NewBookingForm() {
   const endTime = addMinutes(startTime, duration);
   const ready = branchId && courtTypeId && date && startTime;
   const quote = useJson<Availability>(ready ? quotePath(branchId, { courtTypeId, date, startTime, endTime, courtCount }) : null);
-  const payload = { branchId, courtTypeId, date, startTime, endTime, courtCount: Number(courtCount), collectionMode: mode };
+  const payload = { branchId, courtTypeId, date, startTime, endTime, courtCount: Number(courtCount), collectionMode: mode,
+    coachSlot: coachId ? { coachId, startTime, endTime } : undefined };
   const bookingRequestId = useRequestId(payload);
   const save = useWrite();
 
@@ -79,6 +85,10 @@ function NewBookingForm() {
       <div className="grid lg:grid-cols-[1fr_360px] gap-6 items-start">
         <form onSubmit={submit(book)} className="card-surface p-5 space-y-5">
           <BranchSelect branches={branches.data ?? []} value={branchId} onChange={setBranch} />
+          <SelectInput label="HLV cho cả buổi" value={coachId} onChange={event => setCoach(event.target.value)}
+            options={[{ value: '', label: 'Không thuê HLV' }, ...(coaches.data ?? []).map(coach =>
+              ({ value: coach.coachId, label: coach.name }))]} />
+          <Notice error={coaches.error} />
           <div className="grid sm:grid-cols-2 gap-4">
             <SelectInput label="Loại sân" value={courtTypeId} onChange={e => setType(e.target.value)}
               options={(types.data ?? []).map(t => ({ value: t.courtTypeId, label: t.name }))} />
@@ -280,6 +290,7 @@ const EVENT_LABEL: Record<string, string> = {
   collected: 'Thu tiền tại quầy', refund_requested: 'Yêu cầu hoàn tiền',
 };
 
+/** Đọc Booking và hiển thị các thao tác có thể thực hiện trước buổi. */
 function BookingDetail() {
   const { id = '' } = useParams();
   const booking = useJson<Booking>('/bookings/' + encodeURIComponent(id));
@@ -288,6 +299,7 @@ function BookingDetail() {
   const [reason, setReason] = useState('');
   const [moveOpen, setMoveOpen] = useState(false);
   const b = booking.data;
+  const role = useOptionalFoundationSession()?.account?.role;
   const future = b ? Date.parse(b.startsAt) > Date.now() : false;
   const cancellable = !!b && future && ['requested', 'held', 'confirmed'].includes(b.status);
   const run = (op: () => Promise<unknown>) => action.write(op, booking.refresh);
@@ -324,6 +336,8 @@ function BookingDetail() {
               {b.checkedOutAt && <Info label="Check-out">{fmtDateTime(b.checkedOutAt)}</Info>}
             </dl>
           </section>
+          {future && b.status === 'confirmed' &&
+            <AttachCoach key={b.bookingId} booking={b} operator={role === 'staff' || role === 'admin'} onDone={booking.refresh} />}
           {!!b.priceBlocks?.length && <section className="space-y-2"><h2 className="font-semibold">Chi tiết giá (block 30 phút)</h2>
             <Table headings={['Giờ', 'Số sân', 'Đơn giá', 'Thành tiền']}>
               {b.priceBlocks.map(p => <tr key={p.startsAt}><Cell>{p.localTime}</Cell><Cell>{p.courtQuantity}</Cell>
@@ -362,6 +376,36 @@ function BookingDetail() {
       </div>}
     </DataPanel>
   </div>;
+}
+
+/** Đặt HLV bổ sung trong khoảng thời gian của một Booking đã xác nhận. */
+function AttachCoach({ booking, operator, onDone }: { booking: Booking; operator: boolean; onDone: () => void }) {
+  const result = useJson<CoachOption[]>(bookBranch(booking.branchId) + '/bookable-coaches');
+  const save = useWrite();
+  const [done, setDone] = useState(false);
+
+  /** Gửi khung giờ thuê và tải lại thông tin Booking sau khi lưu. */
+  function attach(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const payload = Object.fromEntries(new FormData(event.currentTarget));
+    const base = operator ? opsBranch(booking.branchId) : '';
+    void save.write(() => api(base + '/bookings/' + booking.bookingId + '/coach', 'POST', payload),
+      () => { setDone(true); onDone(); });
+  }
+
+  return <DataPanel {...result}>
+    {!!result.data?.length && <form className="card-surface space-y-3 p-5" onSubmit={attach}>
+      <h2 className="font-semibold">Thuê HLV</h2>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <SelectInput label="HLV" name="coachId" options={result.data.map(coach => ({ value: coach.coachId, label: coach.name }))} />
+        <TextInput label="Bắt đầu" name="startTime" type="time" defaultValue={booking.slot.startTime} required />
+        <TextInput label="Kết thúc" name="endTime" type="time" defaultValue={booking.slot.endTime} required />
+      </div>
+      <Notice error={save.error} />
+      {done && <p role="status">Đã lưu lượt thuê HLV.</p>}
+      <Button type="submit" loading={save.pending}>Đặt HLV</Button>
+    </form>}
+  </DataPanel>;
 }
 
 function Info({ label, children }: { label: string; children: React.ReactNode }) {

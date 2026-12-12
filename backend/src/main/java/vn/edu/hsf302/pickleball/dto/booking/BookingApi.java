@@ -2,6 +2,7 @@ package vn.edu.hsf302.pickleball.dto.booking;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 
 /**
@@ -14,7 +15,10 @@ public final class BookingApi {
     // ---- requests -------------------------------------------------------------------------------
 
     public record BookingRequest(String branchId, String courtTypeId, LocalDate date, String startTime,
-                                 String endTime, Integer courtCount, String collectionMode, String bookingRequestId) {}
+                                 String endTime, Integer courtCount, String collectionMode, String bookingRequestId,
+                                 CoachSlotRequest coachSlot) {}
+
+    public record CoachSlotRequest(String coachId, LocalTime startTime, LocalTime endTime) {}
 
     public record WalkInRequest(String courtTypeId, LocalDate date, String startTime, String endTime,
                                 Integer courtCount, String contactName, String contactPhone, String bookingRequestId) {}
