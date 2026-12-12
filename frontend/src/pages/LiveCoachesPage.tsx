@@ -3,6 +3,8 @@ import { useLocation } from 'react-router-dom';
 import { adminBranch, api, opsBranch, type Account, type BranchOption, type Hour } from '../api/tv2';
 import { Button, SelectInput, TextInput } from '../components/ui/Primitives';
 import { Access, DataPanel, Notice, useList, useWrite } from './tv2/Shared';
+import { Pagination, usePagination } from '../components/domain/Pagination';
+import { useApp } from '../context/AppContext';
 
 type Profile = { coachId: string; name: string; coachStatus: 'active' | 'inactive'; hourlyPrice: string; slots: Hour[] };
 const weekdays = ['Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy', 'Chủ nhật'];
@@ -23,9 +25,14 @@ function Coaches({ account, admin }: { account: Account; admin: boolean }) {
   const profilePath = branch ? (admin ? adminBranch(branch) : opsBranch(branch)) + '/coaches' : null;
   const profiles = useList<Profile>(profilePath);
   const [selection, setSelection] = useState('');
-  const coach = profiles.data?.find(row => row.coachId === selection) ?? profiles.data?.[0];
+  const { items, controls } = usePagination(profiles.data ?? []);
+  const { addToast } = useApp();
+
   const save = useWrite();
   const [adding, setAdding] = useState(false);
+  const [savedCoachId, setSavedCoachId] = useState('');
+  const coach = profiles.data?.find(row => row.coachId === savedCoachId) ?? items.find(row => row.coachId === selection) ?? items[0];
+  const visibleCoaches = coach && !items.some(row => row.coachId === coach.coachId) ? [coach, ...items] : items;
 
   /** Lưu hồ sơ tạo mới hoặc cập nhật và tải lại danh sách. */
   function saveProfile(event: FormEvent<HTMLFormElement>) {
@@ -36,27 +43,29 @@ function Coaches({ account, admin }: { account: Account; admin: boolean }) {
       const result = await api<Profile>(adding ? profilePath : profilePath + '/' + coach?.coachId,
         adding ? 'POST' : 'PUT', payload);
       setSelection(result.coachId);
-    }, () => { setAdding(false); profiles.refresh(); });
+      setSavedCoachId(result.coachId);
+    }, () => { addToast('Đã lưu hồ sơ huấn luyện viên.', 'success'); setAdding(false); profiles.refresh(); });
   }
 
-  return <main className="space-y-5">
+  return <div className="min-w-0 space-y-5">
     <h1 className="text-2xl font-semibold">Huấn luyện viên</h1>
     {account.role === 'admin' && <DataPanel {...branches}>
       <SelectInput label="Chi nhánh" value={branch} onChange={event => {
-        setChoice(event.target.value); setSelection(''); setAdding(false);
+        controls.onChange(0); setChoice(event.target.value); setSelection(''); setSavedCoachId(""); setAdding(false);
       }} options={(branches.data ?? []).map(item => ({ value: item.branchId, label: item.name }))} />
     </DataPanel>}
     <Notice error={save.error} />
     <DataPanel {...profiles}>
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {!!profiles.data?.length && <SelectInput label="HLV" value={coach?.coachId ?? ''}
-          onChange={event => { setSelection(event.target.value); setAdding(false); }}
-          options={profiles.data.map(row => ({ value: row.coachId, label: row.name }))} />}
+          onChange={event => { setSelection(event.target.value); setSavedCoachId(""); setAdding(false); }}
+          options={visibleCoaches.map(row => ({ value: row.coachId, label: row.name }))} />}
         {admin && branch && <Button variant="secondary" onClick={() => setAdding(true)}>Thêm HLV</Button>}
         {!profiles.data?.length && !adding && <p>Chi nhánh chưa có hồ sơ HLV.</p>}
       </div>
+      <Pagination {...controls} disabled={save.pending} onChange={next => { controls.onChange(next); setSelection(""); setSavedCoachId(""); setAdding(false); save.reset(); }} />
       {admin && (adding || coach) && <form key={adding ? 'new' : coach?.coachId} onSubmit={saveProfile}
-        className="card-surface grid gap-3 p-4 sm:grid-cols-3">
+        className="card-surface grid items-end gap-4 p-4 sm:grid-cols-3">
         <TextInput label="Tên HLV" name="name" defaultValue={adding ? '' : coach?.name} maxLength={160} required />
         <TextInput label="Giá giờ" name="hourlyPrice" type="number" min={0} step="0.0001"
           defaultValue={adding ? '' : coach?.hourlyPrice} required />
@@ -67,12 +76,13 @@ function Coaches({ account, admin }: { account: Account; admin: boolean }) {
       </form>}
       {!adding && coach && <Availability key={branch + ':' + coach.coachId} coach={coach} branch={branch} refresh={profiles.refresh} />}
     </DataPanel>
-  </main>;
+  </div>;
 }
 
 /** Sửa và lưu danh sách khung khả dụng theo tuần. */
 function Availability({ coach, branch, refresh }: { coach: Profile; branch: string; refresh: () => void }) {
   const [slots, setSlots] = useState(coach.slots);
+  const { addToast } = useApp();
   const save = useWrite();
 
   /** Thay một khung giờ trong biểu mẫu trước khi lưu. */
@@ -83,12 +93,13 @@ function Availability({ coach, branch, refresh }: { coach: Profile; branch: stri
   /** Ghi toàn bộ khung khả dụng đã chỉnh sửa lên REST. */
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void save.write(() => api(opsBranch(branch) + '/coaches/' + coach.coachId + '/availability', 'PUT', { slots }), refresh);
+    void save.write(() => api(opsBranch(branch) + '/coaches/' + coach.coachId + '/availability', 'PUT', { slots }), () => { addToast('Đã lưu lịch khả dụng.', 'success'); refresh(); });
   }
 
   return <form onSubmit={submit} className="card-surface space-y-3 p-4">
     <h2 className="font-semibold">Lịch khả dụng của {coach.name}</h2>
-    {slots.map((slot, index) => <div key={index} className="flex flex-wrap items-end gap-3">
+    {slots.length === 0 && <p className="text-sm text-ink-secondary">Chưa cấu hình giờ khả dụng.</p>}
+    {slots.map((slot, index) => <div key={index} className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <SelectInput label="Ngày" value={String(slot.isoWeekday)} options={weekdays.map((label, day) => ({ label, value: String(day + 1) }))}
         onChange={event => update(index, { ...slot, isoWeekday: Number(event.target.value) })} />
       <TextInput label="Bắt đầu" type="time" value={slot.openTime} required onChange={event => update(index, { ...slot, openTime: event.target.value })} />

@@ -402,7 +402,7 @@ function AttachCoach({ booking, operator, onDone }: { booking: Booking; operator
         <TextInput label="Kết thúc" name="endTime" type="time" defaultValue={booking.slot.endTime} required />
       </div>
       <Notice error={save.error} />
-      {done && <p role="status">Đã lưu lượt thuê HLV.</p>}
+      {done && <div role="status" className="rounded-control border border-state-success-border bg-state-success-bg p-3 text-sm text-state-success">Đã lưu lượt thuê huấn luyện viên.</div>}
       <Button type="submit" loading={save.pending}>Đặt HLV</Button>
     </form>}
   </DataPanel>;

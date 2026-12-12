@@ -115,15 +115,6 @@ const PublishedTournamentDetailPage = lazy(() =>
 const ManageTournamentLifecyclePage = lazy(() =>
     import('./pages/TournamentLifecyclePages').then((m) => ({ default: m.ManageTournamentLifecyclePage }))
 );
-const TournamentsListPage = lazy(() =>
-    import('./pages/TournamentCoachReportPages').then((m) => ({ default: m.TournamentsListPage }))
-);
-const TournamentDetailPage = lazy(() =>
-    import('./pages/TournamentCoachReportPages').then((m) => ({ default: m.TournamentDetailPage }))
-);
-const ManageTournamentsPage = lazy(() =>
-    import('./pages/TournamentCoachReportPages').then((m) => ({ default: m.ManageTournamentsPage }))
-);
 const AdminCoachesPage = lazy(() =>
     import('./pages/LiveCoachesPage').then((m) => ({ default: m.LiveCoachesPage }))
 );
@@ -311,14 +302,6 @@ export const App: React.FC = () => {
                       path="/ops/tournaments"
                       element={<RequireRole allow={['Staff', 'Admin']}><ManageTournamentLifecyclePage /></RequireRole>}
                   />
-                  {import.meta.env.DEV && (
-                      <>
-                        <Route path="/demo/tournaments" element={<TournamentsListPage />} />
-                        <Route path="/demo/tournaments/:id" element={<TournamentDetailPage />} />
-                        <Route path="/demo/admin/tournaments" element={<ManageTournamentsPage adminMode />} />
-                        <Route path="/demo/ops/tournaments" element={<ManageTournamentsPage />} />
-                      </>
-                  )}
                   <Route
                       path="/admin/coaches"
                       element={<RequireRole allow={['Admin']}><AdminCoachesPage /></RequireRole>}

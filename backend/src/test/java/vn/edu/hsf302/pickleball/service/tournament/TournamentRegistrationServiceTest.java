@@ -67,6 +67,24 @@ class TournamentRegistrationServiceTest {
         verifyNoInteractions(tournaments, teams);
     }
 
+    /** Kiểm tra người gửi có thể đăng ký hộ hai hội viên khác. */
+    @Test
+    void registersTwoOtherCustomersByPhone() {
+        prepareOpenTournament();
+        when(teams.findCustomerIdByPhone("0901234567")).thenReturn(Optional.of(4L));
+        when(teams.findCustomerIdByPhone("0901234568")).thenReturn(Optional.of(5L));
+        when(teams.lockActiveCustomer(5L)).thenReturn(true);
+        var confirmed = new TeamRegistrationView(1, "confirmed");
+        when(teams.insertConfirmed(8L, 3L, 4L, "An", 5L, "Bình", "Đội đôi")).thenReturn(confirmed);
+        var proxy = new TeamRequest("Đội đôi", null, List.of(
+                new TeamRequest.Member("An", "090 123 4567"),
+                new TeamRequest.Member("Bình", "0901234568")));
+
+        assertThat(service.registerTeam(customer, 8L, proxy)).isEqualTo(confirmed);
+        when(teams.findSubmittedRegistration(8L, 3L)).thenReturn(Optional.of(confirmed));
+        assertThat(service.readOwnRegistration(customer, 8L)).isEqualTo(confirmed);
+    }
+
     /** Chuẩn bị một giải đang mở với hai tài khoản hợp lệ. */
     private void prepareOpenTournament() {
         var tournament = new Tournament(1L, 1L);
