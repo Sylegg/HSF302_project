@@ -1,0 +1,119 @@
+package vn.edu.hsf302.pickleball.service.payment;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Service;
+import vn.edu.hsf302.pickleball.dto.Actor;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentApi.ReconciliationView;
+import vn.edu.hsf302.pickleball.exception.ContractException;
+import vn.edu.hsf302.pickleball.repository.payment.PaymentLedgerStore;
+import vn.edu.hsf302.pickleball.repository.payment.PaymentLedgerStore.AttemptRow;
+import vn.edu.hsf302.pickleball.service.payment.PaymentSettlement.NoticeResult;
+import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway;
+import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.AttemptDescriptor;
+import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.Outcome;
+import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.VerifiedPaymentNotice;
+
+/** Callback intake, Admin recheck (UC-027) and the polling of pending attempts. Gateway calls stay outside transactions. */
+@Service
+public class OnlinePaymentService {
+    /** An attempt the provider does not know after this long is treated as abandoned. */
+    static final Duration ABANDONED_AFTER = Duration.ofMinutes(20);
+    /** Newest attempts are polled first; older ones are left to reconciliation so a backlog cannot starve them. */
+    static final Duration POLL_HORIZON = Duration.ofHours(24);
+    private static final Logger LOG = LoggerFactory.getLogger(OnlinePaymentService.class);
+
+    private final PaymentLedgerStore ledger;
+    private final PaymentSettlement settlement;
+    private final PaymentGateway gateway;
+
+    public OnlinePaymentService(PaymentLedgerStore ledger, PaymentSettlement settlement, PaymentGateway gateway) {
+        this.ledger = ledger;
+        this.settlement = settlement;
+        this.gateway = gateway;
+    }
+
+    public enum CallbackResult { APPLIED, DUPLICATE, RECONCILIATION_REQUIRED, FAILED_RECORDED, INVALID_SIGNATURE,
+        UNKNOWN_PROVIDER, ATTEMPT_NOT_FOUND, AMOUNT_MISMATCH }
+
+    public CallbackResult acceptCallback(String provider, Map<String, String> rawNotice) {
+        if (!gateway.enabled() || !gateway.scope().equals(provider)) return CallbackResult.UNKNOWN_PROVIDER;
+        VerifiedPaymentNotice notice = gateway.verify(rawNotice);
+        if (notice == null) return CallbackResult.INVALID_SIGNATURE;
+        var attempt = notice.attemptReference() == null ? null
+                : ledger.findAttemptByProviderReference(notice.attemptReference()).orElse(null);
+        if (attempt == null) {
+            settlement.accept(notice);
+            return CallbackResult.ATTEMPT_NOT_FOUND;
+        }
+        boolean amountMismatch = notice.outcome() == Outcome.SUCCEEDED && (notice.observedAmount() == null
+                || notice.observedAmount().compareTo(attempt.requestedAmount()) != 0);
+        NoticeResult result = settlement.accept(notice);
+        if (amountMismatch) return CallbackResult.AMOUNT_MISMATCH;
+        return switch (result) {
+            case APPLIED -> CallbackResult.APPLIED;
+            case DUPLICATE, IGNORED -> CallbackResult.DUPLICATE;
+            case RECONCILIATION_REQUIRED -> CallbackResult.RECONCILIATION_REQUIRED;
+            case FAILED_RECORDED -> CallbackResult.FAILED_RECORDED;
+        };
+    }
+
+    public ReconciliationView recheck(Actor actor, long transactionId) {
+        if (actor == null || !"admin".equals(actor.role())) {
+            throw new AccessDeniedException("Chỉ Admin được đối soát.");
+        }
+        var receipt = ledger.findTransaction(transactionId).orElseThrow(ContractException::notFound);
+        if (!"pending".equals(receipt.reconciliationStatus())) return settlement.view(receipt);
+        if (receipt.refund()) {
+            throw ContractException.stateConflict("Khoản hoàn chờ đối soát được kiểm tra qua record-result.");
+        }
+        if (receipt.providerScope() == null || receipt.attemptId() == null) {
+            throw ContractException.stateConflict("Khoản thu tại quầy không có nguồn cổng thanh toán để kiểm tra lại.");
+        }
+        if (!gateway.enabled() || !gateway.scope().equals(receipt.providerScope())) {
+            throw ContractException.temporarilyUnavailable();
+        }
+        AttemptRow attempt = ledger.findAttemptById(receipt.attemptId()).orElseThrow(ContractException::notFound);
+        VerifiedPaymentNotice lookup = gateway.query(descriptor(attempt));
+        return settlement.reconcile(transactionId, lookup);
+    }
+
+    /** Looks up pending attempts at the provider so payments complete even when the callback cannot reach us. */
+    public void pollPending(Duration minimumAge, int batch) {
+        if (!gateway.enabled()) return;
+        LocalDateTime now = ledger.nowUtc();
+        Instant nowInstant = now.toInstant(ZoneOffset.UTC);
+        for (AttemptRow attempt : ledger.pendingOnlineAttempts(now.minus(POLL_HORIZON), now.minus(minimumAge), batch)) {
+            try {
+                VerifiedPaymentNotice lookup = gateway.query(descriptor(attempt));
+                switch (lookup.outcome()) {
+                    case SUCCEEDED, FAILED -> {
+                        var result = settlement.accept(lookup);
+                        LOG.info("Attempt {} polled: {}", attempt.providerReference(), result);
+                    }
+                    case NOT_FOUND -> {
+                        if (attempt.requestedAt().plus(ABANDONED_AFTER).isBefore(nowInstant)) {
+                            settlement.accept(new VerifiedPaymentNotice(gateway.scope(), attempt.providerReference(),
+                                    null, Outcome.FAILED, null, null, null, lookup.evidenceRef()));
+                            LOG.info("Attempt {} abandoned at the provider; marked failed", attempt.providerReference());
+                        }
+                    }
+                    case UNKNOWN -> { }
+                }
+            } catch (RuntimeException error) {
+                LOG.warn("Could not poll attempt {}: {}", attempt.providerReference(), error.getMessage());
+            }
+        }
+    }
+
+    private static AttemptDescriptor descriptor(AttemptRow attempt) {
+        return new AttemptDescriptor(attempt.attemptId(), attempt.orderId(), attempt.providerReference(),
+                attempt.requestedAmount(), "VND", attempt.requestedAt(), attempt.requestedAt(), null);
+    }
+}
