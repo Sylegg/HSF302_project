@@ -55,6 +55,7 @@ class PaymentCollectionServiceTest {
         assertThatThrownBy(() -> PaymentCollectionService.currency("vnd")).isInstanceOf(ContractException.class);
         assertThatThrownBy(() -> PaymentCollectionService.reference(" ")).isInstanceOf(ContractException.class);
         assertThatThrownBy(() -> PaymentCollectionService.reference("x".repeat(201))).isInstanceOf(ContractException.class);
+        assertThatThrownBy(() -> PaymentCollectionService.reference("booking:cash:10")).isInstanceOf(ContractException.class);
     }
 
     @Test

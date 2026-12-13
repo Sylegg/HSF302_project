@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -40,6 +41,7 @@ import vn.edu.hsf302.pickleball.repository.booking.RecurringOccurrenceRepository
 import vn.edu.hsf302.pickleball.service.BookingRequestGuard;
 import vn.edu.hsf302.pickleball.service.CourtSchedule;
 import vn.edu.hsf302.pickleball.service.Pricing;
+import vn.edu.hsf302.pickleball.service.booking.port.CollectionLedgerPort;
 import vn.edu.hsf302.pickleball.service.booking.port.LoyaltyEventPort;
 import vn.edu.hsf302.pickleball.service.booking.port.OrderBookingPort;
 import vn.edu.hsf302.pickleball.service.coach.CoachSchedule;
@@ -76,13 +78,17 @@ public class BookingService {
     private final JdbcTemplate sql;
     private final boolean simulatedPayment;
     private final jakarta.persistence.EntityManager entityManager;
+    /** Resolved per call: the payment side depends on BookingService for its own locking. */
+    private final ObjectProvider<CollectionLedgerPort> collections;
 
     /** Khởi tạo luồng đặt sân và giữ HLV theo cùng giao dịch. */
     BookingService(BookingRepository bookings, BookingHistoryRepository histories, BookingPriceBlockRepository blocks,
                    RecurringOccurrenceRepository occurrences, CourtSchedule schedule, Pricing pricing,
                    BookingRequestGuard guard, OrderBookingPort orders, RefundPort refunds, LoyaltyEventPort loyalty,
                    BookingViews views, JdbcTemplate sql, jakarta.persistence.EntityManager entityManager, CoachSchedule coaches,
-                   @Value("${booking.simulated-payment.enabled:false}") boolean simulatedPayment) {
+                   @Value("${booking.simulated-payment.enabled:false}") boolean simulatedPayment,
+                   ObjectProvider<CollectionLedgerPort> collections) {
+        this.collections = collections;
         this.entityManager = entityManager;
         this.bookings = bookings;
         this.histories = histories;
@@ -351,6 +357,7 @@ public class BookingService {
         if (booking.getStatus() != BookingStatus.CONFIRMED || booking.getCollectionMode() != CollectionMode.AT_VENUE) {
             throw ContractException.conflict("STATE_CONFLICT", "Chỉ thu tại quầy cho Booking trả tại sân đã xác nhận.");
         }
+        collections.getObject().recordCollection(booking.getId(), "cash", null);
         confirmPaid(actor, locked, "Thu tiền tại quầy");
         return views.view(booking, actor, true);
     }
@@ -375,6 +382,7 @@ public class BookingService {
         if (expired > 0 || locked.allocationIds().isEmpty()) {
             throw ContractException.conflict("HOLD_EXPIRED", "Đã hết thời gian giữ sân. Vui lòng đặt lại.");
         }
+        collections.getObject().recordCollection(booking.getId(), "online", "simulated-payment");
         confirmPaid(actor, locked, "Thanh toán online (giả lập)");
         return views.view(booking, actor, true);
     }

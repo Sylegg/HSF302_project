@@ -222,6 +222,9 @@ public class PaymentCollectionService {
         if (value == null || value.isBlank() || value.length() > REFERENCE_MAX) {
             throw ContractException.invalidRequest("requestReference bắt buộc và tối đa 200 ký tự.");
         }
+        if (value.startsWith(CollectionLedgerAdapter.RESERVED_PREFIX)) {
+            throw ContractException.invalidRequest("requestReference không được bắt đầu bằng \"booking:\".");
+        }
         return value;
     }
 
