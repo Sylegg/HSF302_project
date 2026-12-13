@@ -22,7 +22,7 @@ class DevelopmentAccounts implements ApplicationRunner {
     private final String password;
 
     DevelopmentAccounts(JdbcTemplate jdbc, PasswordEncoder encoder,
-            @Value("${DEV_SAMPLE_PASSWORD:123123}") String password) {
+                        @Value("${DEV_SAMPLE_PASSWORD:CourtLine@2026}") String password) {
         this.jdbc = jdbc;
         this.encoder = encoder;
         this.password = password;
@@ -38,34 +38,41 @@ class DevelopmentAccounts implements ApplicationRunner {
         if (!"HSF302_Foundation_Dev".equals(database) && !"HSF302_Foundation_Test".equals(database)) {
             throw new IllegalStateException("Sample accounts require a dedicated foundation dev/test database");
         }
-        if (password.length() < 6 || password.getBytes(StandardCharsets.UTF_8).length > 72) {
-            throw new IllegalStateException("DEV_SAMPLE_PASSWORD must be 6 or more characters and at most 72 UTF-8 bytes");
+        if (password.length() < 12 || password.getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new IllegalStateException("DEV_SAMPLE_PASSWORD must be 12 or more characters and at most 72 UTF-8 bytes");
         }
         Long branchId = jdbc.queryForObject(
                 "SELECT MIN(branch_id) FROM dbo.branch WHERE name = N'Chi nhánh Demo'", Long.class);
         if (branchId == null) {
             throw new IllegalStateException("Development catalog seed is missing");
         }
-        upsertAccount("admin", null, "+12025550100", "admin@gmail.com");
-        upsertAccount("staff", branchId, "+12025550101", "staff@gmail.com");
-        upsertAccount("customer", null, "+12025550102", "customer@gmail.com");
+        insertAccount("admin", null, "CourtLine Admin", "+12025550100", "admin@example.invalid");
+        insertAccount("staff", branchId, "CourtLine Staff", "+12025550101", "staff@example.invalid");
+        insertAccount("customer", null, "CourtLine Customer", "+12025550102", "customer@example.invalid");
+        insertAccount("customer", null, "CourtLine Partner", "+12025550103", "partner@example.invalid");
+
+        insertAccount("admin", null, "Quản trị viên CourtLine", "0900000001", "admin@courtline.vn");
+        insertAccount("staff", branchId, "Nhân viên CourtLine", "0900000002", "staff@courtline.vn");
+        insertAccount("customer", null, "Khách hàng CourtLine", "0900000003", "khach@courtline.vn");
     }
 
-    private void upsertAccount(String role, Long branchId, String phone, String email) {
-        String hash = encoder.encode(password);
-        int updated = jdbc.update("""
-                UPDATE dbo.account SET email_normalized = ?, password_hash = ?, account_status = 'active'
-                WHERE phone_normalized = ?
-                """, email, hash, phone);
-        if (updated > 0) {
-            return;
-        }
+    private void insertAccount(String role, Long branchId, String name, String phone, String email) {
+        String encoded = encoder.encode(password);
         jdbc.update("""
-                INSERT dbo.account (role, staff_branch_id, phone_normalized, email_normalized,
-                                    password_hash, account_status)
-                SELECT ?, ?, ?, ?, ?, 'active'
+                INSERT dbo.account (role, staff_branch_id, display_name, phone_normalized, email_normalized,
+                                    password_hash, email_verified_at, account_status)
+                SELECT ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'customer' THEN SYSUTCDATETIME() ELSE NULL END, 'active'
                 WHERE NOT EXISTS (SELECT 1 FROM dbo.account WITH (UPDLOCK, HOLDLOCK)
                                   WHERE phone_normalized = ? OR email_normalized = ?)
-                """, role, branchId, phone, email, hash, phone, email);
+                """, role, branchId, name, phone, email, encoded, role, phone, email);
+        jdbc.update("""
+                UPDATE dbo.account
+                SET display_name=?,
+                    password_hash=?,
+                    account_status='active',
+                    email_verified_at=CASE WHEN role='customer'
+                        THEN COALESCE(email_verified_at,SYSUTCDATETIME()) ELSE email_verified_at END
+                WHERE role=? AND phone_normalized=? AND email_normalized=?
+                """, name, encoded, role, phone, email);
     }
 }

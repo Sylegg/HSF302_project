@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Award, CalendarDays, Plus, Users } from 'lucide-react';
 import { api, ApiError, apiMessage } from '../api/tv2';
-import type { Account, BranchOption, Page } from '../api/tv2';
+import type { Account, BranchOption, Court, Page } from '../api/tv2';
+import { useBranchScope } from '../context/BranchScope';
 import { Button, InlineBanner, SelectInput, Stepper, TextInput } from '../components/ui/Primitives';
-import { ConfirmModal, EmptyStateBox } from '../components/ui/Overlays';
-import { tv2DemoLoginPath, useOptionalFoundationSession } from '../context/foundationSessionContext';
+import { ConfirmModal, EmptyStateBox, Modal } from '../components/ui/Overlays';
+import { useOptionalFoundationSession } from '../context/foundationSessionContext';
 import { Access, DataPanel, useJson, useList, useWrite } from './tv2/Shared';
 
 type Status = 'draft' | 'registration_open' | 'registration_closed' | 'in_progress' | 'completed' | 'cancelled';
@@ -18,7 +19,10 @@ type Tournament = {
   registrationStart: string | null;
   registrationEnd: string | null;
   prizeDescription: string | null;
+  matches: Match[];
 };
+type Match = { matchNo: number; roundNo: number; teamNos: number[]; startsAt: string | null;
+  endsAt: string | null; status: string; winnerTeamNo: number | null; score: string | null };
 type Draft = { maxTeams: string; start: string; end: string; prize: string };
 type DraftRequest = { maxTeams: number; registrationStart: string | null; registrationEnd: string | null; prizeDescription: string | null };
 type PendingAction = { type: 'publish' | 'close-registration' | 'delete'; tournament: Tournament };
@@ -119,10 +123,13 @@ function DraftForm({ initial, onSave, onCancel, busy }: {
 }
 
 function Operations({ account, adminMode }: { account: Account; adminMode: boolean }) {
+  const { branchId } = useBranchScope();
+  return <BranchOperations key={branchId} account={account} adminMode={adminMode} />;
+}
+
+function BranchOperations({ account, adminMode }: { account: Account; adminMode: boolean }) {
   const admin = account.role === 'admin';
-  const branchOptions = useList<BranchOption>(admin ? '/admin/branches' : null);
-  const [selectedBranch, setSelectedBranch] = useState('');
-  const branchId = admin ? selectedBranch || branchOptions.data?.[0]?.branchId || '' : account.staffBranchId || '';
+  const { catalog: branchOptions, branchId, chooseBranch, nameOf } = useBranchScope();
   const path = branchId ? scope(adminMode ? 'admin' : 'ops', branchId) : null;
   const [page, setPage] = useState(0);
   const list = useJson<Page<Tournament>>(path ? `${path}?page=${page}&size=20` : null);
@@ -131,6 +138,7 @@ function Operations({ account, adminMode }: { account: Account; adminMode: boole
   const editable = adminMode && (selected?.status === 'draft' || selected?.status === 'registration_closed');
   const [editing, setEditing] = useState<'new' | Tournament | null>(null);
   const [action, setAction] = useState<PendingAction | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const { pending: busy, error: writeError, reset: resetWrite, write } = useWrite();
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -165,11 +173,10 @@ function Operations({ account, adminMode }: { account: Account; adminMode: boole
       <div className="grid gap-4 sm:grid-cols-2">
         {admin ? <DataPanel {...branchOptions}>
           <SelectInput label="Chi nhánh" value={branchId} disabled={busy}
-            options={(branchOptions.data ?? []).map(item => ({ value: item.branchId, label: item.name }))}
-            onChange={event => {
-              setSelectedBranch(event.target.value); setPage(0); setSelectedId(''); setEditing(null); clearFeedback();
-            }} />
-        </DataPanel> : <p className="text-sm font-semibold text-ink">Chi nhánh #{branchId || 'chưa được phân công'}</p>}
+            options={[...(!branchId ? [{ value: '', label: 'Chọn chi nhánh' }] : []),
+              ...(branchOptions.data ?? []).map(item => ({ value: item.branchId, label: item.name }))]}
+            onChange={event => chooseBranch(event.target.value)} />
+        </DataPanel> : <p className="text-sm font-semibold text-ink">{branchId ? nameOf(branchId) : 'Chưa được phân công chi nhánh'}</p>}
         <SelectInput label="Giải đấu" value={selected?.tournamentId ?? ''} disabled={busy || !selected}
           options={(list.data?.items ?? []).map(item => ({ value: item.tournamentId,
             label: `Giải #${item.tournamentId} · ${statusLabels[item.status]}` }))}
@@ -206,13 +213,14 @@ function Operations({ account, adminMode }: { account: Account; adminMode: boole
               {selected.status === 'registration_open' &&
                 <Button variant="secondary" disabled={busy} onClick={() => setAction({ type: 'close-registration', tournament: selected })}>Đóng đăng ký</Button>}
               {selected.status !== 'draft' && selected.status !== 'cancelled' &&
-                <Link className="text-sm font-semibold text-brand hover:underline" to={`/tournaments/${selected.tournamentId}`}>Xem trang giải</Link>}
+                <Button variant="secondary" disabled={busy} onClick={() => setPreviewId(selected.tournamentId)}>Xem chi tiết giải</Button>}
             </div>
           </div>
           {selected.status !== 'cancelled' && <Stepper
             steps={['Bản nháp', 'Mở đăng ký', 'Đóng đăng ký', 'Đang diễn ra', 'Kết thúc']}
             currentStep={statusSteps[selected.status]} />}
           <TournamentFacts tournament={selected} />
+          <ManagedBracket key={selected.tournamentId} tournament={selected} onChange={list.refresh} />
         </section>}
     </DataPanel>
     {action && <ConfirmModal open onClose={() => setAction(null)}
@@ -228,6 +236,7 @@ function Operations({ account, adminMode }: { account: Account; adminMode: boole
           actions[action.type].success
         );
       }} />}
+    {previewId && <PublishedTournamentDetailModal id={previewId} onClose={() => setPreviewId(null)} />}
   </div>;
 }
 
@@ -242,6 +251,101 @@ function TournamentFacts({ tournament }: { tournament: Tournament }) {
   </dl>;
 }
 
+/** Đọc nhánh từ REST và làm mới dữ liệu sau mỗi thao tác vận hành. */
+function ManagedBracket({ tournament, onChange }: { tournament: Tournament; onChange: () => void }) {
+  const ops = scope('ops', tournament.branchId);
+  const base = `${ops}/${tournament.tournamentId}`;
+  const detail = useJson<Tournament>(base);
+  const courts = useList<Court>(ops.replace(/\/tournaments$/, '/courts'));
+  const { pending, error, write } = useWrite();
+  const event = detail.data ?? tournament;
+
+  /** Gửi thao tác giải đấu với CSRF và tải lại nhánh đã lưu. */
+  function submit(path: string, payload?: unknown) {
+    void write(() => api(base + path, 'POST', payload), () => { detail.refresh(); onChange(); });
+  }
+
+  return <section className="space-y-4 border-t pt-4">
+    <div className="flex items-center justify-between gap-3">
+      <h3 className="font-semibold">Nhánh đấu</h3>
+      {event.status === 'registration_closed' && <Button disabled={pending} onClick={() => submit('/bracket')}>Xếp nhánh</Button>}
+    </div>
+    {error != null && <div role="alert"><InlineBanner tone="danger" title={apiMessage(error)} /></div>}
+    <DataPanel {...detail}>
+      <BracketRounds matches={event.matches} renderMatch={match => <MatchCard match={match}
+        courts={(courts.data ?? []).filter(court => court.courtStatus === 'active')}
+        pending={pending} submit={submit} />} />
+    </DataPanel>
+  </section>;
+}
+
+/** Nhóm trận theo vòng và cho phép cuộn ngang khi màn hình hẹp. */
+function BracketRounds({ matches, renderMatch }: { matches: Match[]; renderMatch: (match: Match) => React.ReactNode }) {
+  const rounds = [...new Set(matches.map(match => match.roundNo))].sort((a, b) => a - b);
+  if (!rounds.length) return <p className="text-sm text-ink-secondary">Giải chưa có nhánh đấu.</p>;
+
+  return <div tabIndex={0} role="region" aria-label="Nhánh đấu theo vòng"
+    className="overflow-x-auto rounded-card border border-line bg-surface-muted p-4 focus-visible:outline-brand">
+    <ol className="flex min-w-max items-stretch gap-4">
+      {rounds.map(round => <li key={round} className="w-[min(78vw,22rem)] space-y-3">
+        <h4 className="text-sm font-semibold text-ink">Vòng {round}</h4>
+        <ol className="space-y-3">{matches.filter(match => match.roundNo === round).map(match =>
+          <li key={match.matchNo}>{renderMatch(match)}</li>)}</ol>
+      </li>)}
+    </ol>
+  </div>;
+}
+
+/** Hiện trận, kết quả và các thao tác hợp lệ theo trạng thái máy chủ. */
+function MatchCard({ match, courts = [], pending, submit }: { match: Match; courts?: Court[]; pending?: boolean;
+  submit?: (path: string, payload: unknown) => void }) {
+  const path = `/matches/${match.matchNo}`;
+
+  /** Đọc khung giờ địa phương và sân từ biểu mẫu xếp lịch. */
+  function schedule(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    submit?.(path + '/schedule', Object.fromEntries(form));
+  }
+
+  /** Gửi điểm số và mã đội thắng đã chọn. */
+  function record(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    submit?.(path + '/result', { score: form.get('score'), winnerTeamNo: Number(form.get('winnerTeamNo')) });
+  }
+
+  return <article className="card-surface space-y-3 p-4 num-tabular">
+    <h5 className="font-semibold">Trận #{match.matchNo}</h5>
+    <ul className="divide-y divide-line rounded-control border border-line">
+      {match.teamNos.map(team => <li key={team} className={`px-3 py-2 text-sm ${team === match.winnerTeamNo ? 'bg-brand-soft font-semibold text-brand' : ''}`}>
+        Đội #{team}{team === match.winnerTeamNo && ' · Thắng'}
+      </li>)}
+      {match.teamNos.length < 2 && <li className="px-3 py-2 text-sm text-ink-secondary">Chờ đội vào vòng</li>}
+    </ul>
+    {match.startsAt && match.endsAt && <p className="text-sm text-ink-secondary">{dateTime.format(new Date(match.startsAt))} – {dateTime.format(new Date(match.endsAt))}</p>}
+    {match.score && <p className="text-sm">Điểm · {match.score}</p>}
+    {submit && match.teamNos.length === 2 && match.status === 'unscheduled' &&
+      <form className="flex flex-wrap items-end gap-2" onSubmit={schedule}>
+        <label className="grid gap-1">Sân<select name="courtId" required defaultValue="">
+          <option value="" disabled>Chọn sân</option>{courts.map(court => <option key={court.courtId} value={court.courtId}>{court.courtCode}</option>)}
+        </select></label>
+        <label className="grid gap-1">Ngày<input type="date" name="date" required /></label>
+        <label className="grid gap-1">Bắt đầu<input type="time" name="startTime" required /></label>
+        <label className="grid gap-1">Kết thúc<input type="time" name="endTime" required /></label>
+        <Button type="submit" disabled={pending}>Xếp lịch</Button>
+      </form>}
+    {submit && ['scheduled', 'in_play', 'result_recorded', 'finalized'].includes(match.status) &&
+      <form className="flex flex-wrap items-end gap-2" onSubmit={record}>
+        <label className="grid gap-1">Đội thắng<select name="winnerTeamNo" defaultValue={match.winnerTeamNo ?? ''} required>
+          <option value="" disabled>Chọn đội</option>{match.teamNos.map(team => <option key={team} value={team}>Đội #{team}</option>)}
+        </select></label>
+        <label className="grid gap-1">Điểm<input name="score" defaultValue={match.score ?? ''} maxLength={1000} required /></label>
+        <Button type="submit" disabled={pending}>Lưu kết quả</Button>
+      </form>}
+  </article>;
+}
+
 export function ManageTournamentLifecyclePage({ adminMode = false }: { adminMode?: boolean }) {
   return <Access roles={adminMode ? ['admin'] : ['admin', 'staff']}>
     {account => <Operations key={account.accountId + ':' + adminMode} account={account} adminMode={adminMode} />}
@@ -249,6 +353,8 @@ export function ManageTournamentLifecyclePage({ adminMode = false }: { adminMode
 }
 
 function PublishedList() {
+  const { id: detailId } = useParams<{ id?: string }>();
+  const navigate = useNavigate();
   const [page, setPage] = useState(0);
   const list = useJson<Page<Tournament>>(`/tournaments?page=${page}&size=20`);
   const branches = useList<BranchOption>('/branches');
@@ -287,7 +393,27 @@ function PublishedList() {
         <Button variant="secondary" disabled={(page + 1) * list.data.size >= list.data.totalItems} onClick={() => setPage(page + 1)}>Trang sau</Button>
       </div>}
     </DataPanel>
+    {detailId && <PublishedTournamentDetailModal id={detailId} branches={branches.data} onClose={() => navigate('/tournaments')} />}
   </div>;
+}
+
+export function PublishedTournamentHighlights({ branches }: { branches: BranchOption[] }) {
+  const published = useJson<Page<Tournament>>('/tournaments?page=0&size=2');
+  return <DataPanel {...published} empty={!published.data?.items.length}>
+    <div className="grid gap-6 md:grid-cols-2">
+      {published.data?.items.map(item => <article className="card-surface space-y-4 p-5" key={item.tournamentId}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-lg font-semibold">Giải #{item.tournamentId}</h3>
+          <Label status={item.status} />
+        </div>
+        <p className="text-sm text-ink-secondary">{branches.find(branch => branch.branchId === item.branchId)?.name
+          ?? `Chi nhánh #${item.branchId}`}</p>
+        <TournamentFacts tournament={item} />
+        <Link className="inline-flex text-sm font-semibold text-brand hover:underline"
+          to={`/tournaments/${item.tournamentId}`}>Xem chi tiết giải</Link>
+      </article>)}
+    </div>
+  </DataPanel>;
 }
 
 type TeamRegistration = { teamNo: number; registrationStatus: string };
@@ -362,45 +488,59 @@ function TeamRegistrationForm({ accountId, tournament }: { accountId: string; to
   </section>;
 }
 
-function PublishedDetail({ id, account }: { id: string; account: Account | null }) {
+/** Hiển thị hộp thoại Popup chi tiết và kết quả giải đã công bố từ máy chủ. */
+export function PublishedTournamentDetailModal({ id, branches, onClose }: {
+  id: string; branches?: BranchOption[]; onClose: () => void;
+}) {
+  const session = useOptionalFoundationSession();
+  const account = session?.account ?? null;
+  const { nameOf } = useBranchScope();
   const result = useJson<Tournament>(`/tournaments/${encodeURIComponent(id)}`);
   const tournament = result.data;
-  return <div className="mx-auto max-w-6xl space-y-5 px-4 py-8">
-    <Link className="text-sm font-semibold text-brand hover:underline" to="/tournaments">Quay lại danh sách giải</Link>
+  const branchName = tournament
+    ? branches?.find(branch => branch.branchId === tournament.branchId)?.name ?? nameOf(tournament.branchId)
+    : undefined;
+
+  return <Modal
+    open
+    onClose={onClose}
+    size="xl" height="tall"
+    title={`Giải Pickleball đôi #${id}`}
+    description={branchName}
+    footer={<Button variant="secondary" onClick={onClose}>Đóng</Button>}
+  >
     <DataPanel {...result}>
-      {tournament && <>
-        <header className="space-y-3 rounded-card bg-brand-deep p-6 text-white sm:p-8">
+      {tournament && <div className="space-y-5">
+        <header className="space-y-3 rounded-card bg-brand-deep p-6 text-white">
           <Label status={tournament.status} />
-          <h1 className="text-2xl font-bold sm:text-3xl">Giải Pickleball đôi #{tournament.tournamentId}</h1>
-          <p className="text-sm text-white/80">Chi nhánh #{tournament.branchId}</p>
+          <h3 className="text-xl font-bold sm:text-2xl">Giải Pickleball đôi #{tournament.tournamentId}</h3>
+          <p className="text-sm text-white/80">{branchName}</p>
         </header>
-        <section className="card-surface space-y-4 p-5"><h2 className="font-semibold">Thông tin giải</h2>
+        <section className="card-surface space-y-4 p-5"><h3 className="font-semibold">Thông tin giải</h3>
           <TournamentFacts tournament={tournament} /></section>
+        {tournament.matches.length > 0 && <section className="card-surface space-y-4 p-5">
+          <h3 className="font-semibold">Nhánh đấu và kết quả</h3>
+          <BracketRounds matches={tournament.matches} renderMatch={match => <MatchCard match={match} />} />
+        </section>}
         {account?.role === 'customer' ? (
           <TeamRegistrationForm key={id + ':' + account.accountId}
             accountId={account.accountId} tournament={tournament} />
         ) : !account ? (
           <section className="card-surface p-5 flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h2 className="font-semibold text-ink">Đăng ký tham gia giải đấu</h2>
+              <h3 className="font-semibold text-ink">Đăng ký tham gia giải đấu</h3>
               <p className="text-sm text-ink-secondary mt-0.5">Đăng nhập tài khoản hội viên để đăng ký đội đôi cho giải đấu này.</p>
             </div>
-            <Link to={tv2DemoLoginPath} state={{ fromTournament: true, registrationTournamentId: id }}>
+            <Link to="/login" state={{ registrationTournamentId: id }}>
               <Button variant="primary">Đăng nhập để đăng ký</Button>
             </Link>
           </section>
         ) : null}
-      </>}
+      </div>}
     </DataPanel>
-  </div>;
+  </Modal>;
 }
 
 export function PublishedTournamentListPage() {
   return <PublishedList />;
-}
-
-export function PublishedTournamentDetailPage() {
-  const { id = '' } = useParams();
-  const session = useOptionalFoundationSession();
-  return <PublishedDetail id={id} account={session?.account ?? null} />;
 }

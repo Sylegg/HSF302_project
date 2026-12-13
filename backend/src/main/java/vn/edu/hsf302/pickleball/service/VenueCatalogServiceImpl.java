@@ -37,7 +37,9 @@ class VenueCatalogServiceImpl implements VenueCatalogService {
 
     @Override
     public Optional<Offering> findAvailableOffering(long branchId, long offeringId) {
-        store.branch(branchId, false);
+        if (!"active".equals(store.branch(branchId, false))) {
+            return Optional.empty();
+        }
         return store.sql().query("SELECT " + OFFERING + " FROM " + AVAILABLE + " AND o.branch_service_offering_id=?",
                 VenueCatalogServiceImpl::offering, branchId, offeringId).stream().findFirst();
     }
@@ -67,10 +69,25 @@ class VenueCatalogServiceImpl implements VenueCatalogService {
     @Override
     public PageView<OfferingView> offerings(long branchId, PageQuery page) {
         store.branch(branchId, false);
-        return store.page(page, "branch_service_offering_id,branch_id,service_id,unit_price,availability_status",
-                "dbo.branch_service_offering WHERE branch_id=?", "branch_service_offering_id",
+        return readOfferings(branchId, page);
+    }
+
+    @Override
+    public PageView<OfferingView> operatingOfferings(long branchId, PageQuery page) {
+        if (!"active".equals(store.branch(branchId, false))) {
+            throw ContractException.stateConflict("Chi nhánh được chọn hiện không hoạt động.");
+        }
+        return readOfferings(branchId, page);
+    }
+
+    private PageView<OfferingView> readOfferings(long branchId, PageQuery page) {
+        return store.page(page, "o.branch_service_offering_id,o.branch_id,o.service_id,o.unit_price,"
+                        + "o.availability_status,s.name,s.service_kind,s.unit_label",
+                "dbo.branch_service_offering o JOIN dbo.service s ON s.service_id=o.service_id WHERE o.branch_id=?",
+                "o.branch_service_offering_id",
                 (r,i) -> new OfferingView(r.getString(1), r.getString(2), r.getString(3),
-                        r.getBigDecimal(4).toPlainString(), r.getString(5)), branchId);
+                        r.getBigDecimal(4).toPlainString(), r.getString(5), r.getString(6),
+                        r.getString(7), r.getString(8)), branchId);
     }
 
     @Override
@@ -89,8 +106,11 @@ class VenueCatalogServiceImpl implements VenueCatalogService {
                 INSERT dbo.branch_service_offering (branch_id,service_id,unit_price,availability_status)
                 OUTPUT INSERTED.branch_service_offering_id VALUES (?,?,?,?)
                 """, Long.class, branchId, serviceId, amount, status) : ids.getFirst();
+        var metadata = store.sql().queryForMap(
+                "SELECT name,service_kind,unit_label FROM dbo.service WHERE service_id=?", serviceId);
         return new OfferingView(Long.toString(offeringId), Long.toString(branchId), Long.toString(serviceId),
-                amount.toPlainString(), status);
+                amount.toPlainString(), status, (String) metadata.get("name"),
+                (String) metadata.get("service_kind"), (String) metadata.get("unit_label"));
     }
 
     private static Offering offering(ResultSet r, int i) throws SQLException {

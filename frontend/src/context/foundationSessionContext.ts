@@ -6,7 +6,7 @@ type Session = { account: Account | null; identifier: string | null; loading: bo
 
 export const SessionContext = createContext<{ session: Session; active: boolean } | null>(null);
 
-export const tv2DemoLoginPath = '/login';
+export const tv2DemoLoginPath = '/tv2/demo-login';
 
 export function useOptionalFoundationSession() {
   const context = useContext(SessionContext);

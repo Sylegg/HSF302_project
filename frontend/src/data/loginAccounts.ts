@@ -1,13 +1,12 @@
 import type { UserRole } from '../types/domain';
 
 /**
- * The three accounts that can sign in. Password for all of them is 123123.
+ * The three seeded dev accounts. Their password is CourtLine@2026.
  * `mockUserId` points at the matching record in mockData (profile, points, ...);
- * `backendIdentifier` is the Gmail address used by the Spring backend (dev profile)
- * so the live API pages share the same session.
+ * `backendIdentifier` uses the phone identifiers seeded by the Spring dev profile.
  */
 export interface LoginAccount {
-  email: 'admin@gmail.com' | 'staff@gmail.com' | 'customer@gmail.com';
+  email: string;
   password: string;
   role: Exclude<UserRole, 'Guest'>;
   label: string;
@@ -18,31 +17,31 @@ export interface LoginAccount {
 
 export const LOGIN_ACCOUNTS: LoginAccount[] = [
   {
-    email: 'admin@gmail.com',
-    password: '123123',
+    email: 'admin@courtline.vn',
+    password: 'CourtLine@2026',
     role: 'Admin',
     label: 'Admin',
     description: 'Quản trị toàn hệ thống',
     mockUserId: 'u-admin',
-    backendIdentifier: 'admin@gmail.com',
+    backendIdentifier: '0900000001',
   },
   {
-    email: 'staff@gmail.com',
-    password: '123123',
+    email: 'staff@courtline.vn',
+    password: 'CourtLine@2026',
     role: 'Staff',
     label: 'Staff',
     description: 'Nhân viên chi nhánh',
     mockUserId: 'u-staff-q1',
-    backendIdentifier: 'staff@gmail.com',
+    backendIdentifier: '0900000002',
   },
   {
-    email: 'customer@gmail.com',
-    password: '123123',
+    email: 'khach@courtline.vn',
+    password: 'CourtLine@2026',
     role: 'Customer',
     label: 'Customer',
     description: 'Khách hàng đặt sân',
     mockUserId: 'u-cust-1',
-    backendIdentifier: 'customer@gmail.com',
+    backendIdentifier: '0900000003',
   },
 ];
 

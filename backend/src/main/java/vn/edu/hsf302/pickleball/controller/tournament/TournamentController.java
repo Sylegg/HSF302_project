@@ -3,6 +3,9 @@ package vn.edu.hsf302.pickleball.controller.tournament;
 import static vn.edu.hsf302.pickleball.support.VenueValidation.id;
 import static vn.edu.hsf302.pickleball.support.VenueValidation.page;
 
+import java.time.LocalDate;
+import java.time.LocalTime;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -18,8 +21,12 @@ import org.springframework.web.bind.annotation.RestController;
 import vn.edu.hsf302.pickleball.config.AccountPrincipal;
 import vn.edu.hsf302.pickleball.dto.Actor;
 import vn.edu.hsf302.pickleball.dto.PageView;
+import vn.edu.hsf302.pickleball.dto.VenueSlot;
 import vn.edu.hsf302.pickleball.dto.tournament.TournamentRequest;
 import vn.edu.hsf302.pickleball.dto.tournament.TournamentView;
+import vn.edu.hsf302.pickleball.dto.tournament.TournamentView.MatchView;
+import vn.edu.hsf302.pickleball.exception.ContractException;
+import vn.edu.hsf302.pickleball.service.tournament.TournamentMatches;
 import vn.edu.hsf302.pickleball.service.tournament.TournamentService;
 
 @RestController
@@ -28,10 +35,12 @@ public class TournamentController {
     private static final String ADMIN = "/admin/branches/{branchId}/tournaments";
     private static final String OPS = "/ops/branches/{branchId}/tournaments";
     private final TournamentService service;
+    private final TournamentMatches matches;
 
     /** Khởi tạo controller quản lý giải đấu. */
-    public TournamentController(TournamentService service) {
+    public TournamentController(TournamentService service, TournamentMatches matches) {
         this.service = service;
+        this.matches = matches;
     }
 
     /** Liệt kê giải của chi nhánh cho Admin. */
@@ -92,7 +101,7 @@ public class TournamentController {
     TournamentView managed(@AuthenticationPrincipal AccountPrincipal principal,
             @PathVariable String branchId,
             @PathVariable String tournamentId) {
-        return service.readManaged(principal.actor(), id(branchId), id(tournamentId));
+        return withMatches(service.readManaged(principal.actor(), id(branchId), id(tournamentId)));
     }
 
     /** Đóng đăng ký giải đấu. */
@@ -103,6 +112,40 @@ public class TournamentController {
         return service.closeRegistration(principal.actor(), id(branchId), id(tournamentId));
     }
 
+    /** Xếp nhánh giải đã đóng đăng ký. */
+    @PostMapping(OPS + "/{tournamentId}/bracket")
+    TournamentView buildBracket(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
+            @PathVariable String tournamentId) {
+        matches.build(principal.actor(), id(branchId), id(tournamentId));
+        return managed(principal, branchId, tournamentId);
+    }
+
+    /** Xếp trận lên một sân và khung giờ địa phương. */
+    @PostMapping(OPS + "/{tournamentId}/matches/{matchNo}/schedule")
+    MatchView scheduleMatch(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
+            @PathVariable String tournamentId, @PathVariable int matchNo, @RequestBody ScheduleRequest request) {
+        if (request.date() == null || request.startTime() == null || request.endTime() == null) {
+            throw ContractException.validation("Cần ngày và đủ hai mốc giờ.");
+        }
+        return matches.schedule(principal.actor(), id(branchId), id(tournamentId), matchNo, id(request.courtId()),
+                new VenueSlot(request.date().atTime(request.startTime()), request.date().atTime(request.endTime())));
+    }
+
+    /** Ghi điểm và đội thắng của một trận. */
+    @PostMapping(OPS + "/{tournamentId}/matches/{matchNo}/result")
+    MatchView recordMatch(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
+            @PathVariable String tournamentId, @PathVariable int matchNo, @RequestBody ResultRequest request) {
+        return matches.record(principal.actor(), id(branchId), id(tournamentId), matchNo,
+                request.winnerTeamNo(), request.score());
+    }
+
+    /** Gắn nhánh đấu vào chi tiết giải đã được kiểm quyền. */
+    private TournamentView withMatches(TournamentView event) {
+        return new TournamentView(event.tournamentId(), event.branchId(), event.status(), event.maxTeams(),
+                event.registrationStart(), event.registrationEnd(), event.prizeDescription(), matches.read(id(event.tournamentId())));
+    }
+
+    /** Tạo ngữ cảnh khách khi đọc giải công khai. */
     private static Actor guestOrActor(AccountPrincipal principal) {
         return principal != null ? principal.actor() : new Actor(0L, "customer", null);
     }
@@ -119,7 +162,9 @@ public class TournamentController {
     @GetMapping("/tournaments/{tournamentId}")
     TournamentView publishedDetail(@AuthenticationPrincipal AccountPrincipal principal,
             @PathVariable String tournamentId) {
-        return service.readPublished(guestOrActor(principal), id(tournamentId));
+        return withMatches(service.readPublished(guestOrActor(principal), id(tournamentId)));
     }
 
+    record ScheduleRequest(String courtId, LocalDate date, LocalTime startTime, LocalTime endTime) {}
+    record ResultRequest(int winnerTeamNo, String score) {}
 }

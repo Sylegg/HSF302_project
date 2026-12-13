@@ -55,6 +55,12 @@ public class Tournament {
     /** Chuyển giải sang trạng thái đóng đăng ký. */
     public void closeRegistration() { status = "registration_closed"; }
 
+    /** Mở giai đoạn thi đấu sau khi đã sinh nhánh. */
+    public void startMatches() { status = "in_progress"; }
+
+    /** Kết thúc giải sau khi ghi kết quả chung kết. */
+    public void completeMatches() { status = "completed"; }
+
     /** Chuyển giải sang trạng thái đã hủy. */
     public void cancel() { status = "cancelled"; }
 

@@ -1,6 +1,7 @@
 # Java build outputs
 /backend/target/
 /backend/build/
+/target/
 *.class
 
 # Frontend dependencies and build output
@@ -19,6 +20,7 @@
 .env
 .env.*
 !.env.example
+/backend/.env
 *.log
 Thumbs.db
 .DS_Store

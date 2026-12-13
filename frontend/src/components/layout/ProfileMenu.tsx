@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { CalendarCheck, ChevronDown, LayoutDashboard, LogOut, Ticket, UserCircle2 } from 'lucide-react';
+import { CalendarCheck, ChevronDown, LayoutDashboard, LogOut, Receipt, Ticket, UserCircle2 } from 'lucide-react';
 import { apiMessage } from '../../api/tv2';
 import { useApp } from '../../context/AppContext';
 import { useAccountSession } from '../../context/foundationSessionContext';
@@ -97,13 +97,25 @@ export const ProfileMenu: React.FC = () => {
             <span className="w-12 h-12 rounded-full bg-lime-ball text-ink text-base font-bold flex items-center justify-center shrink-0">
               {initials}
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <p className="text-sm font-bold truncate">{currentUser.name}</p>
               <p className="text-xs text-white/75 truncate">{currentUser.email}</p>
-              <span className="inline-block mt-1.5 px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold">
-                {ROLE_LABEL[role]}
-                {role === 'Staff' && branchName ? ` · ${branchName}` : ''}
-              </span>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className="inline-block px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold">
+                  {ROLE_LABEL[role]}
+                  {role === 'Staff' && branchName ? ` · ${branchName}` : ''}
+                </span>
+                {!isOps && (
+                  <Link
+                    to="/loyalty"
+                    onClick={() => setOpen(false)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold transition-colors duration-150 num-tabular"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-lime-ball shrink-0" aria-hidden="true" />
+                    <span>{formatNumber(currentUser.loyaltyPoints)} điểm</span>
+                  </Link>
+                )}
+              </div>
             </div>
           </div>
 
@@ -120,10 +132,15 @@ export const ProfileMenu: React.FC = () => {
                 <Link to="/bookings" role="menuitem" className={itemClass}>
                   <CalendarCheck className="w-4 h-4 text-ink-secondary" aria-hidden="true" /> Lịch đặt của tôi
                 </Link>
+                <Link to="/orders" role="menuitem" className={itemClass}>
+                  <Receipt className="w-4 h-4 text-ink-secondary" aria-hidden="true" /> Order & Biên lai
+                </Link>
                 <Link to="/loyalty" role="menuitem" className={itemClass}>
                   <Ticket className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
                   <span className="flex-1">Điểm thưởng & Voucher</span>
-                  <span className="text-xs font-semibold text-brand num-tabular">{formatNumber(currentUser.loyaltyPoints)}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-brand-soft text-brand text-xs font-semibold num-tabular">
+                    {formatNumber(currentUser.loyaltyPoints)} điểm
+                  </span>
                 </Link>
               </>
             )}

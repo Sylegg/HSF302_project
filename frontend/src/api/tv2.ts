@@ -9,6 +9,15 @@ export class ApiError extends Error {
 
 export function apiMessage(error: unknown) {
   if (!(error instanceof ApiError)) return 'Không kết nối được máy chủ. Vui lòng thử lại.';
+  if (error.problem?.code === 'ACCOUNT_PENDING_VERIFICATION') {
+    return 'Tài khoản chưa xác minh OTP. Vui lòng xác minh email trước khi đăng nhập.';
+  }
+  if (error.problem?.code === 'ACCOUNT_LOCKED') {
+    return 'Tài khoản đã bị khóa. Vui lòng liên hệ Quản trị viên để được hỗ trợ.';
+  }
+  if (error.problem?.code === 'INVALID_CREDENTIALS') {
+    return 'Số điện thoại/email hoặc mật khẩu không chính xác.';
+  }
   const fields = error.problem?.fieldErrors?.map(({ field, message }) => `${field}: ${message}`).join(' ');
   if (fields) return fields;
   if (error.status === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
@@ -17,6 +26,11 @@ export function apiMessage(error: unknown) {
     return 'Backend chưa phản hồi. Vui lòng thử lại sau khi máy chủ sẵn sàng.';
   }
   return error.message;
+}
+
+export function apiFieldErrors(error: unknown): Record<string, string> {
+  if (!(error instanceof ApiError)) return {};
+  return Object.fromEntries((error.problem?.fieldErrors || []).map(({ field, message }) => [field, message]));
 }
 
 type Csrf = { headerName: string; token: string };
@@ -50,7 +64,15 @@ export async function api<T>(path: string, method: Method = 'GET', data?: unknow
 export type Id = string;
 export type Money = string;
 export type Page<T> = {items: T[]; page: number; size: number; totalItems: number};
-export type Account = {accountId: Id; role: 'admin' | 'staff' | 'customer'; staffBranchId?: Id};
+export type Account = {
+  accountId: Id;
+  displayName: string;
+  email: string;
+  phone: string;
+  role: 'admin' | 'staff' | 'customer';
+  branchId?: Id;
+  staffBranchId?: Id;
+};
 export type BranchOption = {branchId: Id; name: string};
 export type Active = 'active' | 'inactive';
 export type Hour = {isoWeekday: number; openTime: string; closeTime: string};
@@ -60,12 +82,31 @@ export type Court = {courtId: Id; branchId: Id; courtTypeId: Id; courtCode: stri
 export type PriceRule = {courtTypeId: Id; dayGroup: 'weekday' | 'weekend'; startTime: string; endTime: string;
   effectiveFrom: string; effectiveUntil?: string | null; blockPrice: Money};
 export type Price = {priceId: Id; branchId: Id; rule: PriceRule};
+export type PricingReadiness = {
+  operatingStatus: Active; from: string; through: string;
+  courtTypes: {courtTypeId: Id; name: string; activeCourtCount: number;
+    openGroups: PriceRule['dayGroup'][]; unpricedGroups: PriceRule['dayGroup'][]; bookableGroups: PriceRule['dayGroup'][];
+    gaps: {date: string; startTime: string; endTime: string; reason: 'missing' | 'overlap'}[];
+    outsideHours: {priceId: Id; date: string}[]; expiring: {priceId: Id; date: string}[]}[];
+};
 export type Service = {serviceId: Id; name: string; kind: 'rental' | 'sale'; unitLabel: string};
 export type Offering = {offeringId: Id; branchId: Id; serviceId: Id; unitPrice: Money;
-  availabilityStatus: 'available' | 'unavailable'};
+  availabilityStatus: 'available' | 'unavailable'; serviceName?: string; serviceKind?: 'rental' | 'sale';
+  unitLabel?: string};
 export type Maintenance = {maintenanceId: Id; courtIds: Id[]; startsAt: string; endsAt: string; status: string};
+export type ScheduleCourt = {courtId: Id; courtCode: string; courtTypeName: string; courtStatus: Active};
+export type ScheduleAllocation = {allocationId: Id; courtId: Id; startsAt: string; endsAt: string;
+  status: 'allocated' | 'in_use' | 'held'; holdExpiresAt: string | null; bookingId: Id | null;
+  maintenanceReason: string | null; tournamentId: Id | null; matchNo: number | null};
+export type CourtSchedule = {branchName: string; operatingStatus: Active; dayStartsAt: string; checkedAt: string;
+  hours: Hour[]; courts: ScheduleCourt[]; allocations: ScheduleAllocation[]};
 export type Availability = {branchId: Id; courtTypeId: Id; available: boolean; availableCourtCount: number;
-  checkedAt: string; quote?: {courtFee: Money; total: Money; currency: string} | null};
+  maxCourtsPerBooking: number; checkedAt: string; coachAvailable?: boolean | null;
+  quote?: {courtFee: Money; coachFee?: Money | null; total: Money; currency: string;
+    blocks: {startTime: string; endTime: string; courtCount: number; unitPrice: Money; amount: Money}[]} | null};
+export type DayAvailability = {hours: Hour[]; starts: DayStartOption[]; checkedAt: string};
+export type DayStartOption = {startTime: string; endTime: string; availableCourtCount: number;
+  status: 'available' | 'past' | 'busy' | 'unpriced'; pricePerCourt: Money | null};
 
 export async function list<T>(path: string, signal: AbortSignal): Promise<T[]> {
   const rows: T[] = [];
@@ -81,7 +122,8 @@ export const opsBranch = (id: Id) => '/ops/branches/' + encodeURIComponent(id);
 export const bookBranch = (id: Id) => '/branches/' + encodeURIComponent(id);
 
 export function quotePath(branch: Id, query: {courtTypeId: Id; date: string; startTime: string;
-  endTime: string; courtCount: string}) {
+  endTime: string; courtCount: string; capacityOnly?: 'true'; coachId?: Id;
+  coachStartTime?: string; coachEndTime?: string}) {
   return bookBranch(branch) + '/availability?' + new URLSearchParams(query);
 }
 

@@ -1,6 +1,13 @@
 spring:
   flyway:
     locations: classpath:db/migration,classpath:db/devseed
+
+server:
+  servlet:
+    session:
+      cookie:
+        secure: false
+
 booking:
   # Simulated online payment until the Payment module (TV4) is connected.
   simulated-payment:
