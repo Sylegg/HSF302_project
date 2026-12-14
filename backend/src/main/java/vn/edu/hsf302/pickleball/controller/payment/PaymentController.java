@@ -1,6 +1,7 @@
 package vn.edu.hsf302.pickleball.controller.payment;
 
 import jakarta.servlet.http.HttpServletRequest;
+import java.util.Map;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -20,6 +21,7 @@ import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.PaymentStatusVi
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.VenueCollectionRequest;
 import vn.edu.hsf302.pickleball.service.payment.OnlinePaymentService;
 import vn.edu.hsf302.pickleball.service.payment.PaymentCollectionService;
+import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway;
 
 /** UC-025 (Customer online payment) and UC-026 (collection at the venue by Staff/Admin). */
 @RestController
@@ -27,10 +29,18 @@ import vn.edu.hsf302.pickleball.service.payment.PaymentCollectionService;
 class PaymentController {
     private final PaymentCollectionService payments;
     private final OnlinePaymentService online;
+    private final PaymentGateway gateway;
 
-    PaymentController(PaymentCollectionService payments, OnlinePaymentService online) {
+    PaymentController(PaymentCollectionService payments, OnlinePaymentService online, PaymentGateway gateway) {
         this.payments = payments;
         this.online = online;
+        this.gateway = gateway;
+    }
+
+    /** Tells the booking form whether online checkout can start. Authentication is still required. */
+    @GetMapping("/payments/vnpay/config")
+    Map<String, Boolean> vnpayConfig() {
+        return Map.of("enabled", gateway.enabled());
     }
 
     /** 201 for a new attempt, 200 when the same requestReference is sent again. */

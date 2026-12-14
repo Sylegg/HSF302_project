@@ -67,6 +67,8 @@ export const bookingApi = {
 
 const ops = (branch: Id, id: Id, action: string) => `/ops/branches/${enc(branch)}/bookings/${enc(id)}/${action}`;
 export const staffApi = {
+  collect: (branch: Id, id: Id, channel: string, observedAmount: string, evidenceRef: string) =>
+    api<Booking>(ops(branch, id, 'collect'), 'POST', {channel, observedAmount, evidenceRef}),
   walkIn: (branch: Id, body: Record<string, unknown>) => api<Booking>(`/ops/branches/${enc(branch)}/walk-ins`, 'POST', body),
   action: (branch: Id, id: Id, action: 'collect' | 'check-in' | 'start-use' | 'check-out' | 'no-show') =>
     api<Booking>(ops(branch, id, action), 'POST'),

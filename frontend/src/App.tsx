@@ -265,7 +265,7 @@ export const App: React.FC = () => {
                   <Route path="/payment/result" element={<PaymentResultPage />} />
                   <Route
                       path="/orders/:id/payment"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><OnlinePaymentPage /></RequireRole>}
+                      element={<RequireRole allow={['Customer']}><OnlinePaymentPage /></RequireRole>}
                   />
                   <Route
                       path="/ops/orders/:id/collections"

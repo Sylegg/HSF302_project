@@ -76,7 +76,7 @@ public class BookingViews {
                 Long.toString(b.getCourtTypeId()), name("court_type", b.getCourtTypeId()), b.getRequestedCourtCount(),
                 new Slot(local.toLocalDate(), local.format(HH_MM), localEnd.format(HH_MM)),
                 instant(b.getStartsAt()), instant(b.getEndsAt()), b.getStatus().code(), b.getSourceKind().code(),
-                b.getCollectionMode().code(), money(b.getConfirmedTotal()), order.map(o -> o.currency()).orElse("VND"),
+                b.getCollectionMode().code(), money(order.map(o -> o.amountDue()).orElse(b.getConfirmedTotal())), order.map(o -> o.currency()).orElse("VND"),
                 order.map(o -> Long.toString(o.orderId())).orElse(null), order.map(o -> o.status()).orElse(null),
                 order.map(o -> o.collected()).orElse(false), codes, courts, holdExpiresAt,
                 id(b.getCustomerAccountId()), b.getWalkInName(), operator ? b.getWalkInPhone() : mask(b.getWalkInPhone()),

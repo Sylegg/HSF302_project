@@ -1324,6 +1324,11 @@ export const OrderDetailModal: React.FC<{
                   <StatusBadge status={order.paymentStatus} />
                 )}
               </div>
+              {isStaffOrAdmin && order.type !== 'main' && order.paymentStatus === 'unpaid' && !order.collectionUnverified && (
+                <Link className="text-brand font-semibold hover:underline" to={`/ops/orders/${order.id}/collections?branchId=${order.branchId}`}>
+                  Thu tiền dịch vụ
+                </Link>
+              )}
               {order.bookingId && (
                 <p className="text-xs text-ink-secondary num-tabular">
                   Liên kết Booking:{' '}

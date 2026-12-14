@@ -79,6 +79,11 @@ public class LoyaltyServiceImpl implements LoyaltyService {
     @Override
     public PageView<VoucherOfferView> listActiveOffers(Actor actor, PageQuery page) {
         requireCustomer(actor);
+        return publicOffers(page);
+    }
+
+    @Override
+    public PageView<VoucherOfferView> publicOffers(PageQuery page) {
         return pageView(offers.findByStatus(OfferStatus.ACTIVE, pageable(page)));
     }
 

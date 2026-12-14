@@ -349,6 +349,14 @@ public class BookingService {
 
     /** Staff records the court fee collected at the venue (BR-025: before check-in). */
     public BookingView collect(Actor actor, long branchId, long bookingId) {
+        return collect(actor, branchId, bookingId, null);
+    }
+
+    /**
+     * At-venue collection with the channel and evidence the front desk already verified.
+     * A missing body stays cash, matching the earlier collect call.
+     */
+    public BookingView collect(Actor actor, long branchId, long bookingId, CollectionRequest request) {
         requireOperator(actor, branchId);
         var locked = lock(bookingId, List.of());
         var booking = inBranch(locked.booking(), branchId);
@@ -357,8 +365,24 @@ public class BookingService {
         if (booking.getStatus() != BookingStatus.CONFIRMED || booking.getCollectionMode() != CollectionMode.AT_VENUE) {
             throw ContractException.conflict("STATE_CONFLICT", "Chỉ thu tại quầy cho Booking trả tại sân đã xác nhận.");
         }
-        collections.getObject().recordCollection(booking.getId(), "cash", null);
-        confirmPaid(actor, locked, "Thu tiền tại quầy");
+        String channel = "cash";
+        String evidence = null;
+        if (request != null) {
+            channel = request.channel() == null || request.channel().isBlank() ? "cash" : request.channel();
+            if (!"cash".equals(channel) && !"bank_transfer".equals(channel)) {
+                throw ContractException.validation("Chọn tiền mặt hoặc chuyển khoản.");
+            }
+            evidence = request.evidenceRef() == null ? "" : request.evidenceRef().strip();
+            if ("bank_transfer".equals(channel) && (evidence.isEmpty() || evidence.length() > 200)) {
+                throw ContractException.validation("Cần mã giao dịch chuyển khoản đã xác minh.");
+            }
+            if (request.observedAmount() == null || request.observedAmount().compareTo(order.amountDue()) != 0) {
+                throw ContractException.stateConflict("Số tiền thu phải bằng số tiền của đơn hiện tại.");
+            }
+            if (evidence.isEmpty()) evidence = null;
+        }
+        collections.getObject().recordCollection(booking.getId(), channel, evidence);
+        confirmPaid(actor, locked, "cash".equals(channel) ? "Thu tiền mặt tại quầy" : "Thu chuyển khoản tại quầy");
         return views.view(booking, actor, true);
     }
 

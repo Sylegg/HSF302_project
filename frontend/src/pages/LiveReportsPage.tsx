@@ -22,6 +22,7 @@ const allocationLabel: Record<string, string> = {
 
 /** Hiển thị trạng thái Booking và số lượt của từng trạng thái. */
 function BookingCounts({ counts }: { counts: Counts }) {
+  if (!Object.keys(counts).length) return <p>Chưa có lịch đặt sân hôm nay.</p>;
   return <>{Object.entries(counts).map(([status, count]) => <div key={status}>{STATUS_LABEL[status] ?? status} · {count}</div>)}</>;
 }
 
@@ -107,6 +108,7 @@ function LiveReports({ dashboard }: { dashboard: boolean }) {
       <div className="grid gap-4 sm:grid-cols-2 num-tabular">
       <section className="card-surface space-y-2 p-5"><h2 className="text-lg font-semibold">Booking hôm nay</h2><BookingCounts counts={result.bookingCountsByStatus} /></section>
       <section className="card-surface space-y-2 p-5"><h2 className="text-lg font-semibold">Thực thu hôm nay</h2>
+        {!Object.keys(result.netCashByCurrency).length && <p>Chưa có khoản thu đã xác minh.</p>}
         {Object.entries(result.netCashByCurrency).map(([currency, amount]) =>
           <p key={currency} className="text-2xl font-semibold text-brand">{amount.toLocaleString('vi-VN')} {currency}</p>)}
       </section>

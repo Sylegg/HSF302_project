@@ -21,7 +21,7 @@ type Tournament = {
   prizeDescription: string | null;
   matches: Match[];
 };
-type Match = { matchNo: number; roundNo: number; teamNos: number[]; startsAt: string | null;
+type Match = { courtCode?: string | null; matchNo: number; roundNo: number; teamNos: number[]; startsAt: string | null;
   endsAt: string | null; status: string; winnerTeamNo: number | null; score: string | null };
 type Draft = { maxTeams: string; start: string; end: string; prize: string };
 type DraftRequest = { maxTeams: number; registrationStart: string | null; registrationEnd: string | null; prizeDescription: string | null };
@@ -316,7 +316,7 @@ function MatchCard({ match, courts = [], pending, submit }: { match: Match; cour
   }
 
   return <article className="card-surface space-y-3 p-4 num-tabular">
-    <h5 className="font-semibold">Trận #{match.matchNo}</h5>
+    <h5 className="font-semibold">Trận #{match.matchNo}{match.courtCode && ' · Sân '+match.courtCode}</h5>
     <ul className="divide-y divide-line rounded-control border border-line">
       {match.teamNos.map(team => <li key={team} className={`px-3 py-2 text-sm ${team === match.winnerTeamNo ? 'bg-brand-soft font-semibold text-brand' : ''}`}>
         Đội #{team}{team === match.winnerTeamNo && ' · Thắng'}
@@ -325,7 +325,7 @@ function MatchCard({ match, courts = [], pending, submit }: { match: Match; cour
     </ul>
     {match.startsAt && match.endsAt && <p className="text-sm text-ink-secondary">{dateTime.format(new Date(match.startsAt))} – {dateTime.format(new Date(match.endsAt))}</p>}
     {match.score && <p className="text-sm">Điểm · {match.score}</p>}
-    {submit && match.teamNos.length === 2 && match.status === 'unscheduled' &&
+    {submit && match.teamNos.length === 2 && (match.status === 'unscheduled' || (match.status === 'scheduled' && match.startsAt && Date.parse(match.startsAt)>Date.now())) &&
       <form className="flex flex-wrap items-end gap-2" onSubmit={schedule}>
         <label className="grid gap-1">Sân<select name="courtId" required defaultValue="">
           <option value="" disabled>Chọn sân</option>{courts.map(court => <option key={court.courtId} value={court.courtId}>{court.courtCode}</option>)}
@@ -333,9 +333,9 @@ function MatchCard({ match, courts = [], pending, submit }: { match: Match; cour
         <label className="grid gap-1">Ngày<input type="date" name="date" required /></label>
         <label className="grid gap-1">Bắt đầu<input type="time" name="startTime" required /></label>
         <label className="grid gap-1">Kết thúc<input type="time" name="endTime" required /></label>
-        <Button type="submit" disabled={pending}>Xếp lịch</Button>
+        <Button type="submit" disabled={pending}>{match.status === 'scheduled' ? 'Đổi lịch' : 'Xếp lịch'}</Button>
       </form>}
-    {submit && ['scheduled', 'in_play', 'result_recorded', 'finalized'].includes(match.status) &&
+    {submit && (match.status !== 'scheduled' || (match.startsAt && Date.parse(match.startsAt)<=Date.now())) && ['scheduled', 'in_play', 'result_recorded', 'finalized'].includes(match.status) &&
       <form className="flex flex-wrap items-end gap-2" onSubmit={record}>
         <label className="grid gap-1">Đội thắng<select name="winnerTeamNo" defaultValue={match.winnerTeamNo ?? ''} required>
           <option value="" disabled>Chọn đội</option>{match.teamNos.map(team => <option key={team} value={team}>Đội #{team}</option>)}
