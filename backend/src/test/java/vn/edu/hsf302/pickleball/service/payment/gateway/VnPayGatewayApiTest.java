@@ -58,6 +58,12 @@ class VnPayGatewayApiTest {
     }
 
     @Test
+    void unsignedErrorReplyIsNotAPaymentResult() {
+        replyJson = "{\"vnp_ResponseCode\":\"99\",\"vnp_Message\":\"Unexpected error\"}";
+        assertThat(gateway.query(attempt()).outcome()).isEqualTo(Outcome.UNKNOWN);
+    }
+
+    @Test
     void tamperedQueryReplyIsIgnored() {
         var reply = signed(queryReply("00", "01", "00"));
         reply.put("vnp_Amount", "1");

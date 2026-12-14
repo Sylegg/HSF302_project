@@ -29,8 +29,6 @@ import vn.edu.hsf302.pickleball.support.VenueValidation;
  */
 @Service
 public class VoucherApplicationService {
-    private static final List<UsageStatus> EFFECTIVE = List.of(UsageStatus.HELD, UsageStatus.USED);
-
     private final BookingService bookings;
     private final PaymentLedgerStore ledger;
     private final LoyaltyStore store;
@@ -104,7 +102,7 @@ public class VoucherApplicationService {
 
         var now = store.nowUtc();
         if (voucher.isExpired(now)) throw ContractException.validation("Voucher đã hết hạn.");
-        if (!usages.findByVoucherIdInAndStatusIn(List.of(voucherId), EFFECTIVE).isEmpty()) {
+        if (!usages.findOccupying(List.of(voucherId)).isEmpty()) {
             throw ContractException.stateConflict("Voucher đang được giữ hoặc đã dùng cho Order khác.");
         }
         BigDecimal discount = voucher.getDiscountSnapshot();

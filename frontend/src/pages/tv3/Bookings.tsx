@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CalendarClock, CalendarPlus, Repeat } from 'lucide-react';
-import { applyMyVoucher } from '../../api/finance';
+import { applyMyVoucher, voucherUnusableReason } from '../../api/finance';
 import { api, ApiError, bookBranch, localDate, opsBranch, quotePath, vnd } from '../../api/tv2';
 import type { DayAvailability, Availability, BranchOption, CourtType } from '../../api/tv2';
 import { badgeKey, bookingApi, fmtDate, fmtDateTime, addMinutes, newRequestId, page, slotText,
@@ -88,9 +88,12 @@ function NewBookingForm() {
   const quote = useJson<Availability>(ready ? quotePath(branchId, { courtTypeId, date, startTime, endTime, courtCount,
     ...coachQuery(coach) }) : null);
   const total = Number(quote.data?.quote?.total ?? 0);
-  const vouchers = wallet.data?.vouchers.filter(item => item.status === 'available'
-    && Number(item.discountAmount) < total && offers.data?.some(offer =>
-      offer.voucherOfferId === item.voucherOfferId && Number(offer.minOrderAmount) <= total)) ?? [];
+  const voucherRows = (wallet.data?.vouchers ?? []).map(item => ({
+    item,
+    reason: total > 0 ? voucherUnusableReason(item, offers.data ?? [], total, true) : 'Chưa có tạm tính',
+  }));
+  const vouchers = total > 0 ? voucherRows.filter(row => !row.reason).map(row => row.item) : [];
+  const blockedVouchers = total > 0 ? voucherRows.filter(row => row.reason) : [];
   const selected = voucherChoice === undefined
     ? vouchers.find(item => item.voucherOfferId === params.get('offer'))
     : vouchers.find(item => item.voucherId === voucherChoice);
@@ -172,6 +175,13 @@ function NewBookingForm() {
             options={[{value:'',label:'Không dùng voucher'}, ...vouchers.map(item => ({
               value:item.voucherId,label:'#' + item.voucherId + ' · Giảm ' + vnd(item.discountAmount)
             }))]} />
+          {blockedVouchers.length > 0 && (
+            <ul className="text-sm text-ink-secondary space-y-1">
+              {blockedVouchers.map(row => (
+                <li key={row.item.voucherId}>#{row.item.voucherId} · Giảm {vnd(row.item.discountAmount)} · {row.reason}</li>
+              ))}
+            </ul>
+          )}
           {!selected && (voucherChoice ?? params.get('offer')) && !wallet.loading && !offers.loading &&
             <p role="status">Voucher đã chọn chưa có trong ví hoặc không áp dụng được cho đơn này.</p>}
           </fieldset>

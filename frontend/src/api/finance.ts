@@ -146,6 +146,27 @@ export function showMoney(value: MoneyValue | null | undefined) {
   return vnd(moneyApi(value));
 }
 
+/** Null when this voucher can be applied to an order of amountDue. */
+export function voucherUnusableReason(
+  voucher: { status: string; voucherOfferId: string; discountAmount: string },
+  offers: { voucherOfferId: string; minOrderAmount: string }[],
+  amountDue: number,
+  requireListedOffer = false,
+) {
+  if (voucher.status === 'used') return 'Đã dùng cho đơn trước';
+  if (voucher.status === 'held') return 'Đang giữ cho đơn khác';
+  if (voucher.status === 'expired') return 'Đã hết hạn';
+  if (voucher.status !== 'available') return 'Không còn dùng được';
+  const discount = Number(moneyApi(voucher.discountAmount));
+  if (!(amountDue > discount)) return 'Số phải trả sau giảm phải lớn hơn 0';
+  const offer = offers.find((item) => item.voucherOfferId === voucher.voucherOfferId);
+  if (!offer) return requireListedOffer ? 'Ưu đãi không còn mở cho đơn này' : null;
+  if (Number(moneyApi(offer.minOrderAmount)) > amountDue) {
+    return `Đơn chưa đạt ${showMoney(offer.minOrderAmount)}`;
+  }
+  return null;
+}
+
 export function showQty(value: MoneyValue) {
   return moneyApi(value);
 }

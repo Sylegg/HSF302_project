@@ -211,7 +211,13 @@ public class VnPayGateway implements PaymentGateway {
         if ("querydr".equals(reply.get("vnp_Command"))) {
             data = data + "|" + value(reply, "vnp_PromotionCode") + "|" + value(reply, "vnp_PromotionAmount");
         }
-        boolean trusted = VnPaySigner.sameHash(VnPaySigner.hmacSha512(hashSecret, data), reply.get("vnp_SecureHash"));
+        String received = reply.get("vnp_SecureHash");
+        if (received == null || received.isBlank()) {
+            LOG.warn("VNPay reply has no checksum (responseCode={}, message={})",
+                    value(reply, "vnp_ResponseCode"), value(reply, "vnp_Message"));
+            return false;
+        }
+        boolean trusted = VnPaySigner.sameHash(VnPaySigner.hmacSha512(hashSecret, data), received);
         if (!trusted) LOG.warn("VNPay reply {} rejected: checksum mismatch", reply.get("vnp_ResponseId"));
         return trusted;
     }

@@ -32,6 +32,7 @@ import {
   showQty,
   startOnlinePayment,
   syncMyPayment,
+  voucherUnusableReason,
 } from '../api/finance';
 import type {
   LoyaltyView,
@@ -172,6 +173,54 @@ function pageClass(ops: boolean) {
   return ops ? 'max-w-5xl space-y-6' : 'max-w-[1100px] mx-auto px-4 sm:px-6 py-8 space-y-6';
 }
 
+function includesText(value: string, query: string) {
+  return value.toLocaleLowerCase('vi').includes(query.trim().toLocaleLowerCase('vi'));
+}
+
+function ListControls({
+  query, onQuery, queryLabel, filter, onFilter, filters, sort, onSort, sorts,
+}: {
+  query: string;
+  onQuery: (value: string) => void;
+  queryLabel: string;
+  filter?: string;
+  onFilter?: (value: string) => void;
+  filters?: { value: string; label: string }[];
+  sort: string;
+  onSort: (value: string) => void;
+  sorts: { value: string; label: string }[];
+}) {
+  return (
+    <div className={`grid gap-3 ${filters ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+      <TextInput label={queryLabel} value={query} onChange={(event) => onQuery(event.target.value)} />
+      {filters && onFilter && (
+        <SelectInput label="Lọc" value={filter} onChange={(event) => onFilter(event.target.value)} options={filters} />
+      )}
+      <SelectInput label="Sắp xếp" value={sort} onChange={(event) => onSort(event.target.value)} options={sorts} />
+    </div>
+  );
+}
+
+const VOUCHER_TONE: Record<string, string> = {
+  available: 'bg-state-success-bg text-state-success',
+  held: 'bg-state-warning-bg text-state-warning',
+  used: 'bg-surface-muted text-ink-secondary',
+  expired: 'bg-state-danger-bg text-state-danger',
+  requested: 'bg-state-warning-bg text-state-warning',
+  approved: 'bg-state-success-bg text-state-success',
+  reconciliation: 'bg-state-warning-bg text-state-warning',
+  completed: 'bg-state-success-bg text-state-success',
+  rejected: 'bg-state-danger-bg text-state-danger',
+};
+
+function StatusPill({ status, labels }: { status: string; labels: Record<string, string> }) {
+  return (
+    <span className={`text-xs font-semibold px-2 py-1 rounded-full ${VOUCHER_TONE[status] ?? 'bg-surface-muted text-ink-secondary'}`}>
+      {labels[status] ?? status}
+    </span>
+  );
+}
+
 function discountOf(order: OrderView) {
   const gross = linesTotal(order.items);
   const due = Number(moneyApi(order.amountDue));
@@ -193,6 +242,7 @@ export function OnlinePaymentPage() {
     (row) => row?.attemptStatus === 'pending' && row.collectionStatus !== 'collected',
   );
   const loyalty = useJson<LoyaltyView>(role === 'customer' ? '/loyalty' : null);
+  const offers = useList<VoucherOfferView>(role === 'customer' ? '/loyalty/voucher-offers' : null);
   const pay = useWrite();
   const apply = useWrite();
   const [voucherId, setVoucherId] = useState('');
@@ -214,7 +264,15 @@ export function OnlinePaymentPage() {
   const saved = readOnlinePayment();
   const collected = status.data?.collectionStatus === 'collected' || order.data?.orderStatus === 'collected'
     || order.data?.orderStatus === 'completed';
-  const available = (loyalty.data?.vouchers ?? []).filter((voucher) => voucher.status === 'available');
+  const amountDue = Number(moneyApi(order.data?.amountDue));
+  const voucherRows = (loyalty.data?.vouchers ?? []).map((voucher) => ({
+    voucher,
+    reason: order.data ? voucherUnusableReason(voucher, offers.data ?? [], amountDue) : 'Chưa tải đơn',
+    title: offers.data?.find((offer) => offer.voucherOfferId === voucher.voucherOfferId)?.title,
+  }));
+  const applicable = voucherRows.filter((row) => !row.reason);
+  const blocked = voucherRows.filter((row) => row.reason);
+  const selectedVoucher = applicable.some((row) => row.voucher.voucherId === voucherId) ? voucherId : '';
   const holdEnds = status.data?.holdExpiresAt ? Date.parse(status.data.holdExpiresAt) : undefined;
 
   async function payNow() {
@@ -259,7 +317,7 @@ export function OnlinePaymentPage() {
         <h1 className="text-2xl sm:text-[28px] font-bold text-ink mt-1">Thanh toán trực tuyến</h1>
         <p className="text-sm text-ink-secondary">Order #{id} · Dùng thẻ test VNPay sandbox. Số thẻ chỉ nhập trên trang của VNPay.</p>
       </div>
-      <DataPanel {...order} refresh={() => { order.refresh(); status.refresh(); loyalty.refresh(); }}>
+      <DataPanel {...order} refresh={() => { order.refresh(); status.refresh(); loyalty.refresh(); offers.refresh(); }}>
         {order.data && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <section className="lg:col-span-7 space-y-4">
@@ -296,21 +354,21 @@ export function OnlinePaymentPage() {
               {!collected && status.data?.attemptStatus !== 'pending' && (
                 <div className="card-surface p-6 space-y-3">
                   <h2 className="text-base font-semibold">Áp voucher</h2>
-                  <p className="text-sm text-ink-secondary">Chỉ voucher còn hạn, thuộc tài khoản của bạn, và đơn đang chờ thu.</p>
+                  <p className="text-sm text-ink-secondary">Chỉ voucher còn hạn, chưa dùng, và đơn đạt mức tối thiểu mới chọn được.</p>
                   <Notice error={apply.error} />
-                  {available.length === 0 ? (
-                    <p className="text-sm text-ink-secondary">Bạn chưa có voucher có thể dùng. Đổi điểm tại mục Điểm thưởng.</p>
+                  {applicable.length === 0 ? (
+                    <p className="text-sm text-ink-secondary">Không có voucher áp dụng được cho đơn này.</p>
                   ) : (
                     <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
                       <div className="flex-1">
-                        <SelectInput label="Voucher" value={voucherId} onChange={(e) => setVoucherId(e.target.value)}
-                          options={[{ value: '', label: 'Chọn voucher' }, ...available.map((voucher) => ({
-                            value: voucher.voucherId,
-                            label: `Giảm ${showMoney(voucher.discountAmount)} · hạn ${fmtDateTime(voucher.expiresAt)}`,
+                        <SelectInput label="Voucher dùng được" value={selectedVoucher} onChange={(e) => setVoucherId(e.target.value)}
+                          options={[{ value: '', label: 'Chọn voucher' }, ...applicable.map((row) => ({
+                            value: row.voucher.voucherId,
+                            label: `${row.title ? `${row.title} · ` : ''}Giảm ${showMoney(row.voucher.discountAmount)} · hạn ${fmtDateTime(row.voucher.expiresAt)}`,
                           }))]} />
                       </div>
-                      <Button loading={apply.pending} disabled={!voucherId} onClick={() => {
-                        void apply.write(() => applyMyVoucher(id, voucherId), () => {
+                      <Button loading={apply.pending} disabled={!selectedVoucher} onClick={() => {
+                        void apply.write(() => applyMyVoucher(id, selectedVoucher), () => {
                           setVoucherId('');
                           order.refresh();
                           loyalty.refresh();
@@ -318,6 +376,16 @@ export function OnlinePaymentPage() {
                         });
                       }}>Áp dụng</Button>
                     </div>
+                  )}
+                  {blocked.length > 0 && (
+                    <ul className="space-y-2">
+                      {blocked.map((row) => (
+                        <li key={row.voucher.voucherId} className="rounded-control border border-line bg-surface-muted px-3 py-2 text-sm flex flex-wrap justify-between gap-2">
+                          <span>{row.title ? `${row.title} · ` : ''}Giảm {showMoney(row.voucher.discountAmount)} · #{row.voucher.voucherId}</span>
+                          <span className="text-ink-secondary">{row.reason}</span>
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </div>
               )}
@@ -659,6 +727,18 @@ export function AdminReconciliationPage() {
   const action = useWrite();
   const { addToast } = useApp();
   const [busyId, setBusyId] = useState('');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState('newest');
+  const visible = [...(rows.data ?? [])]
+    .filter((row) => !query.trim() || includesText(`${row.transactionId} ${row.orderId ?? ''}`, query))
+    .sort((a, b) => {
+      const amountA = Number(moneyApi(a.observedAmount));
+      const amountB = Number(moneyApi(b.observedAmount));
+      if (sort === 'amount-desc') return amountB - amountA;
+      if (sort === 'amount-asc') return amountA - amountB;
+      if (sort === 'oldest') return Number(a.transactionId) - Number(b.transactionId);
+      return Number(b.transactionId) - Number(a.transactionId);
+    });
 
   return (
     <div className="space-y-6">
@@ -670,8 +750,15 @@ export function AdminReconciliationPage() {
         <StatCard label="Đang chờ" value={String(rows.data?.length ?? '—')} icon={<RefreshCw className="w-5 h-5" />} tone="warning" />
       </div>
       <Notice error={action.error} />
+      <ListControls query={query} onQuery={setQuery} queryLabel="Tìm mã giao dịch hoặc Order"
+        sort={sort} onSort={setSort} sorts={[
+          { value: 'newest', label: 'Mã mới nhất' },
+          { value: 'oldest', label: 'Mã cũ nhất' },
+          { value: 'amount-desc', label: 'Số tiền giảm dần' },
+          { value: 'amount-asc', label: 'Số tiền tăng dần' },
+        ]} />
       <DataPanel {...rows}>
-        {rows.data?.length ? <div className="card-surface overflow-x-auto">
+        {visible.length ? <div className="card-surface overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-surface-muted text-xs text-ink-secondary">
               <tr>
@@ -683,7 +770,7 @@ export function AdminReconciliationPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {rows.data?.map((row) => (
+              {visible.map((row) => (
                 <tr key={row.transactionId}>
                   <td className="py-3 px-4 num-tabular">#{row.transactionId}</td>
                   <td className="py-3 px-4 num-tabular">{row.orderId ? `#${row.orderId}` : '—'}</td>
@@ -704,7 +791,8 @@ export function AdminReconciliationPage() {
             </tbody>
           </table>
         </div> : (
-          <EmptyStateBox title="Không có giao dịch chờ đối soát" description="Khi tiền về lệch số, hết hạn giữ sân hoặc biên lai chưa được xác minh, giao dịch sẽ xuất hiện tại đây." />
+          <EmptyStateBox title={rows.data?.length ? 'Không khớp bộ lọc' : 'Không có giao dịch chờ đối soát'}
+            description={rows.data?.length ? 'Thử mã giao dịch hoặc Order khác.' : 'Khi tiền về lệch số, hết hạn giữ sân hoặc biên lai chưa được xác minh, giao dịch sẽ xuất hiện tại đây.'} />
         )}
       </DataPanel>
     </div>
@@ -722,10 +810,22 @@ export function AdminRefundsPage() {
   const [reason, setReason] = useState('');
   const [amount, setAmount] = useState('');
   const [tab, setTab] = useState('all');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState('newest');
   const [evidence, setEvidence] = useState<Record<string, string>>({});
 
   const parsed = amount.trim() ? parseMoneyDraft(amount, false) : null;
-  const filtered = (rows.data ?? []).filter((row) => tab === 'all' || row.outcome === tab);
+  const filtered = (rows.data ?? [])
+    .filter((row) => tab === 'all' || row.outcome === tab)
+    .filter((row) => !query.trim() || includesText(`${row.refundId} ${row.orderId ?? ''}`, query))
+    .sort((a, b) => {
+      const amountA = Number(moneyApi(a.requestedAmount));
+      const amountB = Number(moneyApi(b.requestedAmount));
+      if (sort === 'amount-desc') return amountB - amountA;
+      if (sort === 'amount-asc') return amountA - amountB;
+      if (sort === 'oldest') return Number(a.refundId) - Number(b.refundId);
+      return Number(b.refundId) - Number(a.refundId);
+    });
 
   function create() {
     if (!/^\d+$/.test(orderId.trim()) || !reason.trim() || (parsed && 'error' in parsed)) return;
@@ -765,6 +865,13 @@ export function AdminRefundsPage() {
         { id: 'reconciliation', label: 'Đối soát', count: rows.data?.filter((row) => row.outcome === 'reconciliation').length },
         { id: 'completed', label: 'Đã hoàn', count: rows.data?.filter((row) => row.outcome === 'completed').length },
       ]} />
+      <ListControls query={query} onQuery={setQuery} queryLabel="Tìm mã hoàn hoặc Order"
+        sort={sort} onSort={setSort} sorts={[
+          { value: 'newest', label: 'Mã mới nhất' },
+          { value: 'oldest', label: 'Mã cũ nhất' },
+          { value: 'amount-desc', label: 'Số tiền giảm dần' },
+          { value: 'amount-asc', label: 'Số tiền tăng dần' },
+        ]} />
       <DataPanel {...rows}>
         <div className="space-y-3">
           {filtered.length === 0 && (
@@ -783,7 +890,7 @@ export function AdminRefundsPage() {
                       {row.completedAmount ? ` · Đã hoàn ${showMoney(row.completedAmount)}` : ''} {row.currency ?? ''}
                     </p>
                   </div>
-                  <span className="text-sm font-semibold">{REFUND_OUTCOME[row.outcome] ?? row.outcome}</span>
+                  <StatusPill status={row.outcome} labels={REFUND_OUTCOME} />
                 </div>
                 {open && (
                   <div className="grid sm:grid-cols-[1fr_auto] gap-3 items-end">
@@ -833,6 +940,15 @@ export function CustomerLoyaltyPage() {
   const redeem = useWrite();
   const [tab, setTab] = useState('offers');
   const [picked, setPicked] = useState<VoucherOfferView | null>(null);
+  const [offerQuery, setOfferQuery] = useState('');
+  const [offerFit, setOfferFit] = useState('all');
+  const [offerSort, setOfferSort] = useState('points-asc');
+  const [voucherQuery, setVoucherQuery] = useState('');
+  const [voucherFilter, setVoucherFilter] = useState('all');
+  const [voucherSort, setVoucherSort] = useState('usable');
+  const [ledgerQuery, setLedgerQuery] = useState('');
+  const [ledgerKind, setLedgerKind] = useState('all');
+  const [ledgerSort, setLedgerSort] = useState('newest');
   const requestId = useRef('');
 
   if (session?.loading) return <div className={pageClass(false)}><SkeletonPageBlock /></div>;
@@ -842,6 +958,34 @@ export function CustomerLoyaltyPage() {
   }
 
   const balance = loyalty.data?.pointsBalance ?? 0;
+  const usableVouchers = loyalty.data?.vouchers.filter((voucher) => voucher.status === 'available').length ?? 0;
+  const visibleOffers = [...(offers.data ?? [])]
+    .filter((offer) => !offerQuery.trim() || includesText(offer.title, offerQuery))
+    .filter((offer) => offerFit === 'all' || (offerFit === 'enough' ? balance >= offer.pointsCost : balance < offer.pointsCost))
+    .sort((a, b) => {
+      if (offerSort === 'points-desc') return b.pointsCost - a.pointsCost;
+      if (offerSort === 'discount-desc') return Number(moneyApi(b.discountAmount)) - Number(moneyApi(a.discountAmount));
+      if (offerSort === 'min-asc') return Number(moneyApi(a.minOrderAmount)) - Number(moneyApi(b.minOrderAmount));
+      return a.pointsCost - b.pointsCost;
+    });
+  const voucherRank: Record<string, number> = { available: 0, held: 1, used: 2, expired: 3 };
+  const visibleVouchers = [...(loyalty.data?.vouchers ?? [])]
+    .filter((voucher) => voucherFilter === 'all' || voucher.status === voucherFilter)
+    .filter((voucher) => !voucherQuery.trim() || includesText(`${voucher.voucherId} ${showMoney(voucher.discountAmount)}`, voucherQuery))
+    .sort((a, b) => {
+      if (voucherSort === 'expiry-desc') return b.expiresAt.localeCompare(a.expiresAt);
+      if (voucherSort === 'discount-desc') return Number(moneyApi(b.discountAmount)) - Number(moneyApi(a.discountAmount));
+      if (voucherSort === 'expiry-asc') return a.expiresAt.localeCompare(b.expiresAt);
+      return (voucherRank[a.status] ?? 9) - (voucherRank[b.status] ?? 9) || a.expiresAt.localeCompare(b.expiresAt);
+    });
+  const visibleLedger = [...(loyalty.data?.ledger ?? [])]
+    .filter((entry) => ledgerKind === 'all' || entry.kind === ledgerKind)
+    .filter((entry) => !ledgerQuery.trim() || includesText(POINT_KIND[entry.kind] ?? entry.kind, ledgerQuery))
+    .sort((a, b) => {
+      if (ledgerSort === 'oldest') return a.recordedAt.localeCompare(b.recordedAt);
+      if (ledgerSort === 'points-desc') return Math.abs(b.points) - Math.abs(a.points);
+      return b.recordedAt.localeCompare(a.recordedAt);
+    });
 
   return (
     <div className={pageClass(false)}>
@@ -854,7 +998,7 @@ export function CustomerLoyaltyPage() {
           <div className="space-y-6">
             <div className="grid sm:grid-cols-3 gap-4">
               <StatCard label="Điểm hiện có" value={String(balance)} icon={<Award className="w-5 h-5" />} tone="brand" />
-              <StatCard label="Voucher của bạn" value={String(loyalty.data.vouchers.length)} icon={<Ticket className="w-5 h-5" />} />
+              <StatCard label="Voucher dùng được" value={String(usableVouchers)} icon={<Ticket className="w-5 h-5" />} />
               <StatCard label="Ưu đãi đang mở" value={String(offers.data?.length ?? 0)} />
             </div>
             <Notice error={redeem.error} />
@@ -866,15 +1010,28 @@ export function CustomerLoyaltyPage() {
             {tab === 'offers' && (
               offers.loading ? <p className="text-sm text-ink-secondary">Đang tải ưu đãi…</p>
               : offers.error ? <Notice error={offers.error} retry={offers.refresh} />
-              : offers.data?.length ? (
+              : <>
+                <ListControls query={offerQuery} onQuery={setOfferQuery} queryLabel="Tìm tên ưu đãi"
+                  filter={offerFit} onFilter={setOfferFit} filters={[
+                    { value: 'all', label: 'Mọi ưu đãi' },
+                    { value: 'enough', label: 'Đủ điểm' },
+                    { value: 'short', label: 'Chưa đủ điểm' },
+                  ]}
+                  sort={offerSort} onSort={setOfferSort} sorts={[
+                    { value: 'points-asc', label: 'Điểm thấp đến cao' },
+                    { value: 'points-desc', label: 'Điểm cao đến thấp' },
+                    { value: 'discount-desc', label: 'Giảm nhiều nhất' },
+                    { value: 'min-asc', label: 'Đơn tối thiểu thấp nhất' },
+                  ]} />
+                {visibleOffers.length ? (
                 <div className="grid sm:grid-cols-2 gap-4">
-                  {offers.data.map((offer) => {
+                  {visibleOffers.map((offer) => {
                     const enough = balance >= offer.pointsCost;
                     return (
                       <article key={offer.voucherOfferId} className="card-surface p-5 space-y-3">
                         <h2 className="font-semibold">{offer.title}</h2>
                         <p className="text-sm num-tabular">Giảm {showMoney(offer.discountAmount)} · đơn từ {showMoney(offer.minOrderAmount)}</p>
-                        <p className="text-sm text-ink-secondary">{offer.pointsCost} điểm</p>
+                        <p className="text-sm text-ink-secondary">{offer.pointsCost} điểm · bạn có {balance}</p>
                         <Button disabled={!enough} loading={redeem.pending} onClick={() => {
                           requestId.current = newRequestId();
                           setPicked(offer);
@@ -883,37 +1040,74 @@ export function CustomerLoyaltyPage() {
                     );
                   })}
                 </div>
-              ) : <EmptyStateBox title="Chưa có ưu đãi" description="Khi quản trị mở chương trình đổi điểm, ưu đãi sẽ hiện tại đây." />
+                ) : <EmptyStateBox title={offers.data?.length ? 'Không khớp bộ lọc' : 'Chưa có ưu đãi'}
+                  description={offers.data?.length ? 'Đổi từ khóa, mức điểm hoặc cách sắp xếp.' : 'Khi quản trị mở chương trình đổi điểm, ưu đãi sẽ hiện tại đây.'} />}
+              </>
             )}
             {tab === 'vouchers' && (
               loyalty.data.vouchers.length ? (
                 <div className="space-y-3">
-                  {loyalty.data.vouchers.map((voucher) => (
+                  <ListControls query={voucherQuery} onQuery={setVoucherQuery} queryLabel="Tìm mã voucher"
+                    filter={voucherFilter} onFilter={setVoucherFilter} filters={[
+                      { value: 'all', label: 'Mọi trạng thái' },
+                      { value: 'available', label: 'Có thể dùng' },
+                      { value: 'held', label: 'Đang giữ' },
+                      { value: 'used', label: 'Đã dùng' },
+                      { value: 'expired', label: 'Hết hạn' },
+                    ]}
+                    sort={voucherSort} onSort={setVoucherSort} sorts={[
+                      { value: 'usable', label: 'Dùng được trước' },
+                      { value: 'expiry-asc', label: 'Sắp hết hạn' },
+                      { value: 'expiry-desc', label: 'Hạn xa nhất' },
+                      { value: 'discount-desc', label: 'Giảm nhiều nhất' },
+                    ]} />
+                  {visibleVouchers.length ? visibleVouchers.map((voucher) => {
+                    const offer = offers.data?.find((item) => item.voucherOfferId === voucher.voucherOfferId);
+                    return (
                     <article key={voucher.voucherId} className="card-surface p-4 flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <p className="font-semibold num-tabular">Giảm {showMoney(voucher.discountAmount)}</p>
+                        <p className="font-semibold">{offer?.title ?? `Voucher #${voucher.voucherId}`}</p>
+                        <p className="text-sm num-tabular">Giảm {showMoney(voucher.discountAmount)}
+                          {offer ? ` · đơn từ ${showMoney(offer.minOrderAmount)}` : ''}</p>
                         <p className="text-sm text-ink-secondary">Hạn {fmtDateTime(voucher.expiresAt)} · mã #{voucher.voucherId}</p>
                       </div>
-                      <span className="text-sm font-semibold">{VOUCHER_STATUS[voucher.status] ?? voucher.status}</span>
+                      <StatusPill status={voucher.status} labels={VOUCHER_STATUS} />
                     </article>
-                  ))}
+                    );
+                  }) : <EmptyStateBox title="Không khớp bộ lọc" description="Chọn trạng thái khác hoặc xóa từ khóa." />}
                 </div>
-              ) : <EmptyStateBox title="Bạn chưa có voucher" description="Đổi điểm ở tab Đổi điểm. Voucher được áp khi thanh toán đơn sân online." />
+              ) : <EmptyStateBox title="Bạn chưa có voucher" description="Đổi điểm ở tab Đổi điểm. Voucher đã dùng không được chọn lại khi thanh toán." />
             )}
             {tab === 'history' && (
               loyalty.data.ledger.length ? (
-                <div className="card-surface divide-y divide-line">
-                  {loyalty.data.ledger.map((entry) => (
-                    <div key={entry.pointTransactionId} className="px-4 py-3 flex items-center justify-between gap-3 text-sm">
-                      <div>
-                        <p className="font-medium">{POINT_KIND[entry.kind] ?? entry.kind}</p>
-                        <p className="text-ink-secondary">{fmtDateTime(entry.recordedAt)}</p>
+                <div className="space-y-3">
+                  <ListControls query={ledgerQuery} onQuery={setLedgerQuery} queryLabel="Tìm loại giao dịch"
+                    filter={ledgerKind} onFilter={setLedgerKind} filters={[
+                      { value: 'all', label: 'Mọi loại' },
+                      { value: 'award', label: 'Cộng điểm' },
+                      { value: 'redemption', label: 'Đổi voucher' },
+                      { value: 'refund_adjustment', label: 'Điều chỉnh khi hoàn tiền' },
+                    ]}
+                    sort={ledgerSort} onSort={setLedgerSort} sorts={[
+                      { value: 'newest', label: 'Mới nhất' },
+                      { value: 'oldest', label: 'Cũ nhất' },
+                      { value: 'points-desc', label: 'Số điểm lớn nhất' },
+                    ]} />
+                  {visibleLedger.length ? (
+                  <div className="card-surface divide-y divide-line">
+                    {visibleLedger.map((entry) => (
+                      <div key={entry.pointTransactionId} className="px-4 py-3 flex items-center justify-between gap-3 text-sm">
+                        <div>
+                          <p className="font-medium">{POINT_KIND[entry.kind] ?? entry.kind}</p>
+                          <p className="text-ink-secondary">{fmtDateTime(entry.recordedAt)}</p>
+                        </div>
+                        <span className={`font-semibold num-tabular ${entry.points < 0 ? 'text-state-danger' : 'text-state-success'}`}>
+                          {entry.points > 0 ? `+${entry.points}` : entry.points}
+                        </span>
                       </div>
-                      <span className={`font-semibold num-tabular ${entry.points < 0 ? 'text-state-danger' : 'text-state-success'}`}>
-                        {entry.points > 0 ? `+${entry.points}` : entry.points}
-                      </span>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
+                  ) : <EmptyStateBox title="Không khớp bộ lọc" description="Chọn loại giao dịch khác hoặc xóa từ khóa." />}
                 </div>
               ) : <EmptyStateBox title="Chưa có giao dịch điểm" description="Điểm được cộng sau khi buổi chơi hoàn tất và đơn đã thu." />
             )}
@@ -949,12 +1143,24 @@ export function AdminVoucherOffersPage() {
   const [discount, setDiscount] = useState('');
   const [minimum, setMinimum] = useState('');
   const [active, setActive] = useState(true);
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [sort, setSort] = useState('open-first');
 
   const discountParsed = parseMoneyDraft(discount, false);
   const minimumParsed = minimum.trim() ? parseMoneyDraft(minimum, true) : { amount: '0' as const };
   const pointsCost = Number(points);
   const valid = title.trim().length > 0 && title.trim().length <= 160 && Number.isInteger(pointsCost) && pointsCost > 0
     && 'amount' in discountParsed && 'amount' in minimumParsed;
+  const visibleOffers = [...(rows.data ?? [])]
+    .filter((offer) => !query.trim() || includesText(offer.title, query))
+    .filter((offer) => statusFilter === 'all' || (statusFilter === 'open' ? offer.active : !offer.active))
+    .sort((a, b) => {
+      if (sort === 'points-asc') return a.pointsCost - b.pointsCost;
+      if (sort === 'discount-desc') return Number(moneyApi(b.discountAmount)) - Number(moneyApi(a.discountAmount));
+      if (sort === 'title') return a.title.localeCompare(b.title, 'vi');
+      return Number(b.active) - Number(a.active) || a.pointsCost - b.pointsCost;
+    });
 
   function fill(offer?: VoucherOfferView) {
     setEditing(offer?.voucherOfferId ?? null);
@@ -1009,12 +1215,26 @@ export function AdminVoucherOffersPage() {
           <Button loading={save.pending} disabled={!valid} onClick={submit}>{editing ? 'Lưu ưu đãi' : 'Tạo ưu đãi'}</Button>
         </div>
       </section>
+      <ListControls query={query} onQuery={setQuery} queryLabel="Tìm tên ưu đãi"
+        filter={statusFilter} onFilter={setStatusFilter} filters={[
+          { value: 'all', label: 'Mọi trạng thái' },
+          { value: 'open', label: 'Đang mở' },
+          { value: 'closed', label: 'Đã đóng' },
+        ]}
+        sort={sort} onSort={setSort} sorts={[
+          { value: 'open-first', label: 'Đang mở trước' },
+          { value: 'points-asc', label: 'Điểm thấp đến cao' },
+          { value: 'discount-desc', label: 'Giảm nhiều nhất' },
+          { value: 'title', label: 'Tên A–Z' },
+        ]} />
       <DataPanel {...rows}>
         {!rows.data?.length ? (
           <EmptyStateBox title="Chưa có ưu đãi" description="Tạo ưu đãi ở biểu mẫu phía trên. Khách chỉ đổi được ưu đãi đang mở." />
+        ) : !visibleOffers.length ? (
+          <EmptyStateBox title="Không khớp bộ lọc" description="Đổi từ khóa hoặc trạng thái." />
         ) : (
         <div className="space-y-3">
-          {rows.data.map((offer) => (
+          {visibleOffers.map((offer) => (
             <article key={offer.voucherOfferId} className="card-surface p-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="font-semibold">{offer.title}</p>
