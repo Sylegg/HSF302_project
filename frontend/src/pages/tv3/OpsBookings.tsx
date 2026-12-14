@@ -1,3 +1,4 @@
+import { bookingCode, seriesCode } from '../../utils/format';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { UserPlus } from 'lucide-react';
@@ -90,7 +91,7 @@ function BranchDay({ branchId }: { branchId: string }) {
         <Table headings={['Chuỗi', 'Loại sân', 'Kỳ đặt', 'Trạng thái']}>
           {series.data?.map(item => <tr key={item.seriesId}>
             <Cell><button type="button" className="font-semibold text-brand hover:underline"
-              onClick={() => setDetailSeriesId(item.seriesId)}>#{item.seriesId}</button></Cell>
+              onClick={() => setDetailSeriesId(item.seriesId)}>{seriesCode(item.seriesId)}</button></Cell>
             <Cell>{item.courtTypeName}</Cell>
             <Cell>{fmtDate(item.periodStart)} – {fmtDate(item.periodEnd)}</Cell>
             <Cell><BookingStatusBadge status={item.status} /></Cell>
@@ -119,7 +120,7 @@ function BranchDay({ branchId }: { branchId: string }) {
               onClick={() => setDetailBookingId(b.bookingId)}
               className="text-brand font-semibold hover:underline cursor-pointer"
             >
-              #{b.bookingId}
+              {bookingCode(b.bookingId)}
             </button>
             {b.seriesId && (
               <button
@@ -127,7 +128,7 @@ function BranchDay({ branchId }: { branchId: string }) {
                 onClick={() => setDetailSeriesId(b.seriesId!)}
                 className="block text-xs text-ink-secondary hover:text-brand hover:underline cursor-pointer"
               >
-                Định kỳ #{b.seriesId}
+                Định kỳ {seriesCode(b.seriesId)}
               </button>
             )}
           </Cell>
@@ -162,7 +163,7 @@ function BranchDay({ branchId }: { branchId: string }) {
         </tr>; })}
       </Table>
     </DataPanel>
-    {pending?.action === 'collect' && <Modal open title={'Thu tiền Booking #' + pending.booking.bookingId}
+    {pending?.action === 'collect' && <Modal open title={'Thu tiền Booking ' + bookingCode(pending.booking.bookingId)}
       onClose={() => setPending(undefined)}>
       <div className="space-y-4">
         <p>Số tiền cần thu <strong>{vnd(pending.booking.total ?? '0')}</strong></p>
@@ -177,7 +178,7 @@ function BranchDay({ branchId }: { branchId: string }) {
     </Modal>}
     <ConfirmModal open={!!pending && pending.action !== 'collect'} onClose={() => setPending(undefined)} danger={pending?.action === 'cancel' || pending?.action === 'no-show'}
       title={pending ? ACTION_TEXT[pending.action][0] : ''} confirmLabel={pending ? ACTION_TEXT[pending.action][0] : ''}
-      description={pending ? `#${pending.booking.bookingId} · ${pending.booking.slot.startTime}–${pending.booking.slot.endTime} ${fmtDate(pending.booking.slot.date)}. ${ACTION_TEXT[pending.action][1]}` : ''}
+      description={pending ? `${bookingCode(pending.booking.bookingId)} · ${pending.booking.slot.startTime}–${pending.booking.slot.endTime} ${fmtDate(pending.booking.slot.date)}. ${ACTION_TEXT[pending.action][1]}` : ''}
       onConfirm={() => pending && run(pending)} />
     {walkIn && (!walkInLink || !courts.loading) && <WalkInModal branchId={branchId} date={date}
       initialTime={walkInLink ? params.get('startTime') ?? undefined : undefined}
@@ -277,7 +278,7 @@ function ReplaceCourtModal({ branchId, booking, courts, onClose, onDone }: {
   const options = courts.filter(c => c.courtTypeId === booking.courtTypeId && c.courtStatus === 'active' && !used.has(c.courtId));
   const [to, setTo] = useState(options[0]?.courtId ?? '');
   const save = useWrite();
-  return <Modal open onClose={onClose} title={`Đổi sân cho booking #${booking.bookingId}`}
+  return <Modal open onClose={onClose} title={`Đổi sân cho booking ${bookingCode(booking.bookingId)}`}
     description="Sân thay thế phải cùng loại và trống trong khung giờ còn lại."
     footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button>
       <Button loading={save.pending} disabled={!from || !to}

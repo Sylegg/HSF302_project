@@ -1279,7 +1279,7 @@ export const OpsMaintenancePage: React.FC = () => {
 
     if (conflicts.length > 0) {
       setConflict409Bookings(conflicts);
-      addToast('Lỗi 409: Khung bảo trì trùng với Booking đã xác nhận', 'error');
+      addToast('Thời gian bảo trì trùng với lịch đặt sân đã xác nhận.', 'error');
       return;
     }
 
@@ -1306,7 +1306,7 @@ export const OpsMaintenancePage: React.FC = () => {
             Lịch Bảo trì Sân — {branch.name}
           </h1>
           <p className="text-sm text-ink-secondary mt-1">
-            Khóa một hoặc nhiều sân theo khung giờ bảo dưỡng. Hệ thống tự động chặn lưu (lỗi 409) nếu trùng Booking của khách.
+            Khóa một hoặc nhiều sân theo khung giờ bảo dưỡng. Chọn thời gian không trùng lịch đặt sân của khách.
           </p>
         </div>
 
@@ -1336,9 +1336,6 @@ export const OpsMaintenancePage: React.FC = () => {
                   );
                 })}
               </div>
-              <p className="text-[11px] text-ink-secondary">
-                Gợi ý test 409: Chọn sân <strong>Q1-04</strong> khung <strong>18:00–19:30</strong> ngày hôm nay (đang có BK-2612-001) rồi bấm Lưu.
-              </p>
             </div>
 
             <div>
@@ -1392,7 +1389,7 @@ export const OpsMaintenancePage: React.FC = () => {
                 className="p-4 rounded-control bg-state-danger-bg border border-state-danger-border text-xs space-y-2"
               >
                 <p className="font-bold text-state-danger">
-                  409 Conflict — Không thể lưu do trùng {conflict409Bookings.length} Booking đã có:
+                  Thời gian bảo trì trùng với {conflict409Bookings.length} lịch đặt sân.
                 </p>
                 <ul className="space-y-1 text-ink list-disc pl-4 num-tabular">
                   {conflict409Bookings.map((bk) => (

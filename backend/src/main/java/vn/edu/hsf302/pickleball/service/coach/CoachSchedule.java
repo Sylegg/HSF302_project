@@ -17,10 +17,11 @@ import vn.edu.hsf302.pickleball.entity.booking.Booking;
 import vn.edu.hsf302.pickleball.entity.booking.BookingStatus;
 import vn.edu.hsf302.pickleball.exception.ContractException;
 import vn.edu.hsf302.pickleball.repository.booking.BookingRepository;
+import vn.edu.hsf302.pickleball.service.CoachQuoteReader;
 import vn.edu.hsf302.pickleball.service.CourtSchedule;
 
 @Service
-public class CoachSchedule {
+public class CoachSchedule implements CoachQuoteReader {
     private final JdbcTemplate jdbc;
     private final BookingRepository bookings;
     private final CourtSchedule courts;
@@ -33,6 +34,24 @@ public class CoachSchedule {
         this.bookings = bookings;
         this.courts = courts;
         this.entities = entities;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Result quote(long branchId, long coachId, VenueSlot slot) {
+        var prices = jdbc.queryForList("""
+                SELECT current_hourly_price FROM dbo.coach
+                WHERE coach_id = ? AND branch_id = ? AND coach_status = 'active'
+                """, BigDecimal.class, coachId, branchId);
+        if (prices.isEmpty()) return new Result(false, BigDecimal.ZERO);
+        var now = jdbc.queryForObject("SELECT SYSUTCDATETIME()", LocalDateTime.class);
+        if (!available(coachId, slot, now, 0)) return new Result(false, BigDecimal.ZERO);
+        return new Result(true, fee(prices.getFirst(), slot));
+    }
+
+    private static BigDecimal fee(BigDecimal hourly, VenueSlot slot) {
+        long blocks = Duration.between(slot.start(), slot.end()).toMinutes() / 30;
+        return hourly.multiply(BigDecimal.valueOf(blocks)).divide(BigDecimal.valueOf(2), 4, RoundingMode.HALF_UP);
     }
 
     /** Khóa hồ sơ để các luồng thay lịch và giữ chỗ dùng cùng điểm tranh chấp. */
@@ -65,8 +84,7 @@ public class CoachSchedule {
             throw ContractException.stateConflict("Khoảng thuê không còn hợp lệ trong Booking.");
         }
         requireAvailable(coach, slot, now, 0);
-        long blocks = Duration.between(slot.start(), slot.end()).toMinutes() / 30;
-        BigDecimal fee = hourly.multiply(BigDecimal.valueOf(blocks)).divide(BigDecimal.valueOf(2), 4, RoundingMode.HALF_UP);
+        BigDecimal fee = fee(hourly, slot);
         long id = jdbc.queryForObject("""
                 INSERT dbo.coach_reservation (coach_id, booking_id, starts_at, ends_at, reservation_status,
                     hold_expires_at, hourly_price_snapshot, confirmed_fee)
@@ -78,19 +96,24 @@ public class CoachSchedule {
 
     /** Kiểm giờ làm việc và lượt thuê giao nhau, bỏ qua lượt đang dời. */
     private void requireAvailable(long coach, VenueSlot slot, LocalDateTime now, long excluded) {
+        if (!available(coach, slot, now, excluded)) {
+            throw ContractException.stateConflict("HLV không khả dụng trong khoảng giờ đã chọn.");
+        }
+    }
+
+    private boolean available(long coach, VenueSlot slot, LocalDateTime now, long excluded) {
         var available = jdbc.queryForList("""
                 SELECT coach_availability_id FROM dbo.coach_availability
-                WHERE coach_id = ? AND weekday = ? AND starts_at <= ? AND ends_at >= ?
+                WHERE coach_id = ? AND weekday = ?
+                  AND starts_at <= CONVERT(time(0), ?) AND ends_at >= CONVERT(time(0), ?)
                 """, Long.class, coach, slot.start().getDayOfWeek().getValue(),
-                java.sql.Time.valueOf(slot.start().toLocalTime()), java.sql.Time.valueOf(slot.end().toLocalTime()));
+                slot.start().toLocalTime().toString(), slot.end().toLocalTime().toString());
         var conflicts = jdbc.queryForList("""
                 SELECT coach_reservation_id FROM dbo.coach_reservation
                 WHERE coach_id = ? AND starts_at < ? AND ends_at > ? AND coach_reservation_id <> ?
                   AND (reservation_status = 'confirmed' OR (reservation_status = 'held' AND hold_expires_at > ?))
                 """, Long.class, coach, slot.utcEnd(), slot.utcStart(), excluded, now);
-        if (available.isEmpty() || !conflicts.isEmpty()) {
-            throw ContractException.stateConflict("HLV không khả dụng trong khoảng giờ đã chọn.");
-        }
+        return !available.isEmpty() && conflicts.isEmpty();
     }
 
     /** Thêm dòng phí HLV vào Order đã được khóa trong giao dịch hiện tại. */

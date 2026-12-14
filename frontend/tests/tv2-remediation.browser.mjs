@@ -166,8 +166,8 @@ test('hold expiry refresh retries after an error and keeps the Booking drawer an
   }, async page => {
     try {
       await page.goto(`${origin}/ops/schedule`);
-      await page.getByRole('button', {name:/Booking #5/}).first().click();
-      const drawer = page.getByRole('dialog', {name:'Booking #5'});
+      await page.getByRole('button', {name:/Booking BK-000005/}).first().click();
+      const drawer = page.getByRole('dialog', {name:'Booking BK-000005'});
       await drawer.waitFor();
       watchRefresh = true;
       await page.getByText('Đang hiển thị lịch từ lần kiểm tra gần nhất.', {exact:true}).waitFor();
@@ -179,7 +179,7 @@ test('hold expiry refresh retries after an error and keeps the Booking drawer an
       release();
       await drawer.getByText('Đang trên sân', {exact:true}).waitFor();
       assert.equal(await drawer.isVisible(), true);
-      assert.equal(await page.getByRole('button', {name:/Booking #6/}).count(), 0);
+      assert.equal(await page.getByRole('button', {name:/Booking BK-000006/}).count(), 0);
       const contextDate = new URL(page.url()).searchParams.get('date') ?? nextDate(0);
       await drawer.getByRole('button', {name:'Xử lý Check-in / Check-out'}).click();
       await page.waitForURL('**/ops/bookings?**');
@@ -217,7 +217,7 @@ test('TV3 check-in and handover are separate actions in the branch booking list'
     await page.goto(origin + '/ops/bookings');
     await page.getByRole('button',{name:'Check-in',exact:true}).click();
     await page.getByRole('dialog',{name:'Check-in'}).getByRole('button',{name:'Check-in',exact:true}).click();
-    const row = page.getByRole('row').filter({hasText:'#17'});
+    const row = page.getByRole('row').filter({hasText:'BK-000017'});
     await row.getByText('Đã check-in',{exact:true}).waitFor();
     await row.getByRole('button',{name:'Bàn giao sân',exact:true}).click();
     await page.getByRole('dialog',{name:'Bàn giao sân'}).getByRole('button',{name:'Bàn giao sân',exact:true}).click();
@@ -443,7 +443,9 @@ test('Booking rechecks coach and voucher after a concurrent court reservation', 
     }
     if (path.endsWith('/bookings') && route.request().method()==='POST') {
       attempts.push(route.request().postDataJSON());
-      return route.fulfill({status:409,contentType:'application/problem+json',body:JSON.stringify({code:'SCHEDULE_CONFLICT'})});
+      const problem = attempts.length === 1 ? {code:'SCHEDULE_CONFLICT'} :
+        {code:'STATE_CONFLICT',detail:'HLV không khả dụng trong khoảng giờ đã chọn.'};
+      return route.fulfill({status:409,contentType:'application/problem+json',body:JSON.stringify(problem)});
     }
     return route.fulfill({status:404});
   }, async page => {
@@ -457,6 +459,10 @@ test('Booking rechecks coach and voucher after a concurrent court reservation', 
       await page.getByRole('button',{name:'Hoàn tất đặt sân'}).click();
       await page.getByRole('button',{name:'Xác nhận đặt sân'}).waitFor();
       const body = attempts.at(-1);
+      const reason = attempts.length === 1 ? 'Khung giờ này vừa có người đặt. Vui lòng chọn giờ khác.'
+        : 'HLV không khả dụng trong khoảng giờ đã chọn.';
+      await page.getByText(reason, {exact:true}).waitFor();
+      assert.doesNotMatch(await page.locator('body').innerText(), /HTTP\s*\d{3}|\b409\b/);
       assert.equal(body.voucherId,'5');
       assert.equal(body.expectedTotal,'130000');
       assert.equal(body.collectionMode,'at_venue');

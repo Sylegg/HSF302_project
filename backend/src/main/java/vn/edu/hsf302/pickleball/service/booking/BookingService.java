@@ -251,6 +251,11 @@ public class BookingService {
         }
         var before = booking.getStatus();
         boolean paid = orders.find(bookingId(booking)).map(OrderBookingPort.OrderInfo::collected).orElse(false);
+        if (paid && booking.getCollectionMode() == CollectionMode.AT_VENUE
+                && actor != null && "customer".equals(actor.role())) {
+            throw ContractException.conflict("VENUE_PAYMENT_COLLECTED",
+                    "Nhân viên đã xác nhận thu tiền tại sân. Vui lòng liên hệ quầy nếu cần hủy lịch.");
+        }
         boolean fullRefund = booking.qualifiesForFullRefund(now);
         transition(booking::cancel);
         coaches.transition(booking.getId(), "held", "cancelled");

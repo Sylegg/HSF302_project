@@ -1,3 +1,4 @@
+import { bookingCode, seriesCode } from '../../utils/format';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CalendarClock, CalendarPlus, Repeat } from 'lucide-react';
@@ -342,9 +343,13 @@ function BookingList({ status, tabId }: { status: string; tabId: string }) {
         onAction={tabId === 'upcoming' ? () => navigate('/bookings/new') : undefined}
       />
     ) : (
-      <Table headings={['Mã', 'Khung giờ', 'Chi nhánh / loại sân', 'Sân', 'Tổng tiền', 'Trạng thái', '']}>
-        {sorted.map(b => <tr key={b.bookingId} className="hover:bg-surface-muted/40 transition-colors">
-          <Cell><span className="font-semibold text-ink num-tabular">#{b.bookingId}</span></Cell>
+      <Table headings={['STT', 'Mã đặt sân', 'Khung giờ', 'Chi nhánh / loại sân', 'Sân', 'Tổng tiền', 'Trạng thái', '']}>
+        {sorted.map((b, index) => <tr key={b.bookingId} className="hover:bg-surface-muted/40 transition-colors">
+          <Cell>{index + 1}</Cell>
+          <Cell>
+            <span className="font-semibold text-ink num-tabular whitespace-nowrap">{bookingCode(b.bookingId)}</span>
+            {b.seriesId && <span className="block text-xs text-ink-secondary whitespace-nowrap">Định kỳ · {seriesCode(b.seriesId)}</span>}
+          </Cell>
           <Cell><span className="font-medium text-ink num-tabular">{slotText(b.slot)}</span></Cell>
           <Cell>
             <span className="font-medium text-ink">{b.branchName}</span>
@@ -393,9 +398,10 @@ function MySeries() {
         onAction={() => navigate('/recurring/new')}
       />
     ) : (
-      <Table headings={['Mã', 'Giai đoạn', 'Chi nhánh', 'Số buổi', 'Tổng', 'Trạng thái', '']}>
-        {list.map(s => <tr key={s.seriesId} className="hover:bg-surface-muted/40 transition-colors">
-          <Cell><span className="font-semibold text-ink num-tabular">#{s.seriesId}</span></Cell>
+      <Table headings={['STT', 'Mã lịch', 'Giai đoạn', 'Chi nhánh', 'Số buổi', 'Tổng', 'Trạng thái', '']}>
+        {list.map((s, index) => <tr key={s.seriesId} className="hover:bg-surface-muted/40 transition-colors">
+          <Cell>{index + 1}</Cell>
+          <Cell><span className="font-semibold text-ink num-tabular whitespace-nowrap">{seriesCode(s.seriesId)}</span></Cell>
           <Cell><span className="num-tabular">{fmtDate(s.periodStart)} → {fmtDate(s.periodEnd)}</span></Cell>
           <Cell>
             <span className="font-medium text-ink">{s.branchName}</span>
@@ -423,6 +429,24 @@ const EVENT_LABEL: Record<string, string> = {
   collected: 'Thu tiền tại quầy', refund_requested: 'Yêu cầu hoàn tiền',
 };
 
+// The dev proxy returns a bare 500 while Spring is restarting.
+async function loadBookingDetail(path: string, signal: AbortSignal): Promise<Booking> {
+  const delays = [1000, 2000, 4000];
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await api<Booking>(path, 'GET', undefined, signal);
+    } catch (error) {
+      const proxyFailure = error instanceof ApiError && !error.problem &&
+        [500, 502, 503, 504].includes(error.status);
+      if (signal.aborted || attempt >= delays.length || !(proxyFailure || error instanceof TypeError)) {
+        throw error;
+      }
+      await new Promise(resolve => window.setTimeout(resolve, delays[attempt]));
+    }
+  }
+}
+
 /** Đọc Booking trong hộp thoại Popup và hiển thị các thao tác có thể thực hiện trước buổi. */
 export function BookingDetailModal({
   bookingId: id,
@@ -446,13 +470,30 @@ export function BookingDetailModal({
   const b = booking.data;
   const role = useOptionalFoundationSession()?.account?.role;
   useEffect(() => {
-    if (b?.status !== 'held') return;
+    const waitingForCollection = role === 'customer' && b?.status === 'confirmed' &&
+      b.collectionMode === 'at_venue' && !b.paid;
+    if (b?.status !== 'held' && !waitingForCollection) return;
     const timer = window.setTimeout(booking.refresh, 10000);
-    return () => window.clearTimeout(timer);
-  }, [b, booking.refresh]);
+    window.addEventListener('focus', booking.refresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', booking.refresh);
+    };
+  }, [b, role, booking.refresh]);
   const operator = role === 'staff' || role === 'admin';
   const future = b ? Date.parse(b.startsAt) > Date.now() : false;
-  const cancellable = !!b && future && ['requested', 'held', 'confirmed'].includes(b.status);
+  const active = !!b && future && ['requested', 'held', 'confirmed'].includes(b.status);
+  const collectedAtVenue = !operator && b?.collectionMode === 'at_venue' && b.paid;
+  const cancellable = active && !collectedAtVenue;
+  useEffect(() => {
+    if (collectedAtVenue) setCancelOpen(false);
+  }, [collectedAtVenue]);
+  useEffect(() => {
+    if (action.error instanceof ApiError && action.error.problem?.code === 'VENUE_PAYMENT_COLLECTED') {
+      setCancelOpen(false);
+      booking.refresh();
+    }
+  }, [action.error, booking.refresh]);
   const refreshAll = () => {
     booking.refresh();
     onChanged?.();
@@ -464,7 +505,7 @@ export function BookingDetailModal({
       open
       onClose={onClose}
       size="xl" height="tall"
-      title={`Chi tiết Booking #${id}`}
+      title={`Chi tiết đặt sân ${bookingCode(id)}`}
       description={b ? `${b.branchName} · ${b.courtTypeName} · ${slotText(b.slot)}` : undefined}
       footer={<Button variant="secondary" onClick={onClose}>Đóng</Button>}
     >
@@ -487,7 +528,7 @@ export function BookingDetailModal({
               <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
                 <Info label="Sân">{b.courtCodes.join(', ') || (b.status === 'held' ? 'Phân sân sau khi thanh toán' : '—')}</Info>
                 <Info label="Hình thức">{b.collectionMode === 'online' ? 'Thanh toán online' : 'Trả tại sân'}</Info>
-                <Info label="Tổng tiền">{b.total ? vnd(b.total) : '—'} {b.paid ? '(đã thanh toán)' : '(chưa thanh toán)'}</Info>
+                <Info label="Đơn chính">{b.total ? vnd(b.total) : '—'} {b.paid ? '(đã thanh toán)' : '(chưa thanh toán)'}</Info>
                 <Info label="Đơn hàng">
                   {b.orderId ? (
                     <Link
@@ -507,10 +548,10 @@ export function BookingDetailModal({
                         onClick={() => onOpenSeries(b.seriesId!)}
                         className="text-brand font-semibold hover:underline cursor-pointer"
                       >
-                        #{b.seriesId}
+                        {seriesCode(b.seriesId)}
                       </button>
                     ) : (
-                      <Link className="text-brand font-semibold hover:underline" to={'/recurring/' + b.seriesId}>#{b.seriesId}</Link>
+                      <Link className="text-brand font-semibold hover:underline" to={'/recurring/' + b.seriesId}>{seriesCode(b.seriesId)}</Link>
                     )}
                   </Info>
                 )}
@@ -521,11 +562,13 @@ export function BookingDetailModal({
             </section>
             {future && b.status === 'confirmed' &&
               <AttachCoach key={b.bookingId} booking={b} operator={operator} onDone={refreshAll} />}
-            {!!b.priceBlocks?.length && <section className="space-y-2"><h3 className="font-semibold">Chi tiết giá (block 30 phút)</h3>
-              <Table headings={['Giờ', 'Số sân', 'Đơn giá', 'Thành tiền']}>
+            {(!!b.priceBlocks?.length || b.priceSummary) && <section className="space-y-2"><h3 className="font-semibold">Chi tiết giá</h3>
+              {!!b.priceBlocks?.length && <Table headings={['Giờ', 'Số sân', 'Đơn giá / 30 phút', 'Thành tiền']}>
                 {b.priceBlocks.map(p => <tr key={p.startsAt}><Cell>{p.localTime}</Cell><Cell>{p.courtQuantity}</Cell>
                   <Cell>{vnd(p.unitPrice)}</Cell><Cell>{vnd(p.amount)}</Cell></tr>)}
-              </Table></section>}
+              </Table>}
+              <BookingPriceSummary booking={b} />
+            </section>}
             {!!b.history?.length && <section className="card-surface p-5 space-y-3"><h3 className="font-semibold">Lịch sử</h3>
               <Timeline items={b.history.map(h => ({ time: fmtDateTime(h.happenedAt), title: EVENT_LABEL[h.eventKind] ?? h.eventKind,
                 subtitle: [h.statusBefore && h.statusAfter && h.statusBefore !== h.statusAfter
@@ -554,16 +597,18 @@ export function BookingDetailModal({
             {cancellable && ['held', 'confirmed'].includes(b.status) && <Button fullWidth variant="secondary"
               onClick={() => setMoveOpen(true)}>Đổi lịch</Button>}
             {cancellable && <Button fullWidth variant="danger" onClick={() => setCancelOpen(true)}>Hủy booking</Button>}
-            {!cancellable && b.status !== 'held' && <p className="text-sm text-ink-secondary">Không còn thao tác khả dụng cho booking này.</p>}
-            <p className="text-xs text-ink-secondary">Hủy trước giờ chơi ít nhất 24 giờ được hoàn 100% (nếu đã thanh toán).</p>
+            {!active && b.status !== 'held' && <p className="text-sm text-ink-secondary">Không còn thao tác khả dụng cho booking này.</p>}
+            {active && <p className="text-xs text-ink-secondary">{collectedAtVenue
+              ? 'Đã thu tiền tại sân. Vui lòng liên hệ quầy nếu cần hủy lịch.'
+              : 'Hủy trước giờ chơi ít nhất 24 giờ được hoàn 100% (nếu đã thanh toán).'}</p>}
           </aside>
         </div>}
       </DataPanel>
     </Modal>
     {b && (
-      <ConfirmModal open={cancelOpen} onClose={() => setCancelOpen(false)} danger title="Hủy booking?"
+      <ConfirmModal open={cancelOpen && cancellable} onClose={() => setCancelOpen(false)} danger title="Hủy booking?"
         confirmLabel="Hủy booking" cancelLabel="Giữ lại"
-        description={`Booking #${b.bookingId} — ${slotText(b.slot)}.`}
+        description={`Booking ${bookingCode(b.bookingId)} — ${slotText(b.slot)}.`}
         consequenceNote={b.paid ? (b.fullRefundEligible ? 'Bạn đủ điều kiện hoàn 100% số tiền đã thanh toán.'
           : 'Hủy trong vòng 24 giờ trước giờ chơi: không được hoàn tiền.') : 'Sân sẽ được trả lại ngay.'}
         onConfirm={() => run(() => bookingApi.cancel(b.bookingId, reason))}>
@@ -602,6 +647,28 @@ function AttachCoach({ booking, operator, onDone }: { booking: Booking; operator
       <Button type="submit" loading={save.pending}>Đặt HLV</Button>
     </form>}
   </DataPanel>;
+}
+
+function BookingPriceSummary({ booking }: { booking: Booking }) {
+  const summary = booking.priceSummary;
+  const rows = summary ? [
+    ['Tiền sân', summary.courtFee],
+    ['Thuê huấn luyện viên', summary.coachFee],
+    ['Thuê dụng cụ', summary.rentals],
+    ['Mua hàng', summary.sales],
+    ['Giảm voucher', '-' + summary.voucherDiscount],
+  ] : [];
+  const total = summary?.total ?? booking.total;
+  if (total == null) return null;
+  return <dl className="card-surface space-y-2 p-4 text-sm num-tabular">
+    {rows.filter(([, amount]) => Number(amount) !== 0).map(([label, amount]) =>
+      <div key={label} className="flex justify-between gap-3">
+        <dt>{label}</dt><dd>{vnd(amount)}</dd>
+      </div>)}
+    <div className={'flex justify-between gap-3 text-base font-bold text-brand' + (summary ? ' border-t border-line pt-3' : '')}>
+      <dt>{summary ? 'Tổng cộng' : 'Tổng đơn chính'}</dt><dd>{vnd(total)}</dd>
+    </div>
+  </dl>;
 }
 
 function Info({ label, children }: { label: string; children: React.ReactNode }) {

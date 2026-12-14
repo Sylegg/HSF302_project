@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { bookingCode, seriesCode } from '../../utils/format';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CalendarClock, CheckCircle2, Plus, Repeat, Search, Trash2 } from 'lucide-react';
-import { bookBranch, localDate, vnd } from '../../api/tv2';
+import { ApiError, bookBranch, localDate, vnd } from '../../api/tv2';
 import type { BranchOption, CourtType } from '../../api/tv2';
 import { addDays, addMinutes, bookingApi, fmtDate, isoWeekday, slotText, WEEKDAYS } from '../../api/tv3';
 import type { OccurrenceChoice, PreviewOccurrence, RecurringRequest, Series, SeriesPreview, Slot, WeeklySlot } from '../../api/tv3';
@@ -397,13 +398,22 @@ export function RecurringSeriesDetailModal({
   const [target, setTarget] = useState<{ occurrenceId?: string; label: string }>();
   const s = series.data;
   const active = s && (s.status === 'confirmed' || s.status === 'requested');
+  const customer = useOptionalFoundationSession()?.account?.role === 'customer';
+  const paidUpcoming = customer && s?.occurrences.some(o => o.paid && o.status === 'scheduled' &&
+    o.actualSlot && Date.parse(`${o.actualSlot.date}T${o.actualSlot.startTime}+07:00`) > Date.now());
+  useEffect(() => {
+    if (action.error instanceof ApiError && action.error.problem?.code === 'VENUE_PAYMENT_COLLECTED') {
+      setTarget(undefined);
+      series.refresh();
+    }
+  }, [action.error, series.refresh]);
 
   return <>
     <Modal
       open
       onClose={onClose}
       size="xl" height="tall"
-      title={`Chi tiết Lịch định kỳ #${seriesId}`}
+      title={`Chi tiết lịch định kỳ ${seriesCode(seriesId)}`}
       description={s ? `${s.branchName} · ${s.courtTypeName} · ${fmtDate(s.periodStart)} → ${fmtDate(s.periodEnd)}` : undefined}
       footer={<Button variant="secondary" onClick={onClose}>Đóng</Button>}
     >
@@ -418,7 +428,10 @@ export function RecurringSeriesDetailModal({
             </div>
             <div className="flex flex-col items-end gap-3">
               <StatusBadge status={s.status} />
-              {active && <Button variant="danger" size="sm" onClick={() => setTarget({ label: 'toàn bộ các buổi còn lại của chuỗi' })}>
+              {active && paidUpcoming && <p className="max-w-xs text-sm text-ink-secondary">
+                Có buổi đã thu tiền tại sân. Bạn có thể hủy riêng từng buổi chưa thanh toán.
+              </p>}
+              {active && !paidUpcoming && <Button variant="danger" size="sm" onClick={() => setTarget({ label: 'toàn bộ các buổi còn lại của chuỗi' })}>
                 Hủy cả chuỗi</Button>}
             </div>
           </section>
@@ -437,16 +450,16 @@ export function RecurringSeriesDetailModal({
                         onClick={() => onOpenBooking(o.bookingId!)}
                         className="text-brand font-semibold hover:underline cursor-pointer"
                       >
-                        #{o.bookingId}
+                        {bookingCode(o.bookingId)}
                       </button>
                     ) : (
-                      <Link className="text-brand font-semibold hover:underline" to={'/bookings/' + o.bookingId}>#{o.bookingId}</Link>
+                      <Link className="text-brand font-semibold hover:underline" to={'/bookings/' + o.bookingId}>{bookingCode(o.bookingId)}</Link>
                     )
                   ) : '—'}
                 </Cell>
                 <Cell>{o.total ? vnd(o.total) : '—'}{o.paid && <span className="block text-xs text-state-success">Đã thanh toán</span>}</Cell>
                 <Cell>{o.bookingStatus ? <BookingStatusBadge status={o.bookingStatus} /> : <StatusBadge status={o.status} customLabel={OCC_LABEL[o.status]} />}</Cell>
-                <Cell>{o.status === 'scheduled' && future && o.bookingStatus !== 'checked_in' &&
+                <Cell>{o.status === 'scheduled' && future && o.bookingStatus !== 'checked_in' && !(customer && o.paid) &&
                   <Button size="sm" variant="secondary" onClick={() => setTarget({ occurrenceId: o.occurrenceId,
                     label: `buổi ${slotText(o.actualSlot ?? o.originalSlot)}` })}>Hủy buổi</Button>}</Cell>
               </tr>;
@@ -458,7 +471,8 @@ export function RecurringSeriesDetailModal({
     {s && (
       <ConfirmModal open={!!target} onClose={() => setTarget(undefined)} danger title="Xác nhận hủy"
         description={`Bạn sắp hủy ${target?.label ?? ''}.`} confirmLabel="Hủy" cancelLabel="Giữ lại"
-        consequenceNote="Hủy trước giờ chơi ít nhất 24 giờ được hoàn 100% với buổi đã thanh toán."
+        consequenceNote={customer ? 'Khung giờ đã hủy sẽ được mở lại cho người khác đặt.'
+          : 'Hủy trước giờ chơi ít nhất 24 giờ được hoàn 100% với buổi đã thanh toán.'}
         onConfirm={() => action.write(() => target?.occurrenceId
           ? bookingApi.cancelOccurrence(s.seriesId, target.occurrenceId) : bookingApi.cancelSeries(s.seriesId),
           () => { series.refresh(); onChanged?.(); })} />

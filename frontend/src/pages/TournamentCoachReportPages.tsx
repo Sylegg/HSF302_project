@@ -359,7 +359,7 @@ export const TournamentDetailModal: React.FC<{ id: string; onClose: () => void }
   const demoAccount = session?.account;
   const member = (import.meta.env.DEV || demoAccount)
     ? demoAccount?.role === 'customer' && session?.identifier
-      ? { accountId: demoAccount.accountId, name: 'Customer demo', phone: session.identifier }
+      ? { accountId: demoAccount.accountId, name: demoAccount.displayName || 'Khách hàng', phone: session.identifier }
       : null
     : role === 'Customer' && currentUser
       ? { accountId: currentUser.id, name: currentUser.name, phone: currentUser.phone }
@@ -802,7 +802,7 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
     );
     if (bkConflict) {
       setSchedConflict409(
-        `409 Conflict: Sân ${schedCourtCode} khung ${schedTime} đang có Booking ${bkConflict.code} (${bkConflict.customerName}).`
+        `Sân ${schedCourtCode} khung ${schedTime} đang có Booking ${bkConflict.code} (${bkConflict.customerName}).`
       );
       return;
     }
@@ -816,7 +816,7 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
     );
     if (mntConflict) {
       setSchedConflict409(
-        `409 Conflict: Sân ${schedCourtCode} đang có lịch bảo trì (${mntConflict.reason}).`
+        `Sân ${schedCourtCode} đang có lịch bảo trì (${mntConflict.reason}).`
       );
       return;
     }
@@ -912,7 +912,7 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
             <p className="text-sm text-ink-secondary mt-1">
               {adminMode
                 ? 'Tạo giải đôi theo chi nhánh, công bố mở cổng đăng ký và theo dõi vòng đời 5 giai đoạn.'
-                : 'Duyệt đội đăng ký, xếp nhánh tự động có BYE, gán lịch sân (kiểm tra 409) và nhập kết quả.'}
+                : 'Duyệt đội đăng ký, xếp nhánh tự động có BYE, gán lịch sân (kiểm tra trùng lịch) và nhập kết quả.'}
             </p>
           </div>
           {adminMode && (
@@ -1309,7 +1309,7 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
             options={generateHalfHourSlots('08:00', '20:30').map((s) => ({ value: s, label: s }))}
           />
           {schedConflict409 && (
-            <InlineBanner tone="danger" title="Không thể xếp sân (Lỗi 409)" description={schedConflict409} />
+            <InlineBanner tone="danger" title="Không thể xếp sân" description={schedConflict409} />
           )}
         </Modal>
 

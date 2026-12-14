@@ -47,6 +47,9 @@ const statusSteps: Record<Exclude<Status, 'cancelled'>, number> = {
 const dateTime = new Intl.DateTimeFormat('vi-VN', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',
 });
+const registrationTime = new Intl.DateTimeFormat('vi-VN', {
+  dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Ho_Chi_Minh', hourCycle: 'h23',
+});
 
 function scope(role: 'admin' | 'ops', branchId: string) {
   return `/${role}/branches/${encodeURIComponent(branchId)}/tournaments`;
@@ -60,16 +63,20 @@ function Label({ status }: { status: Status }) {
 
 function RegistrationWindow({ tournament }: { tournament: Tournament }) {
   return tournament.registrationStart && tournament.registrationEnd
-    ? <>{dateTime.format(new Date(tournament.registrationStart))} – {dateTime.format(new Date(tournament.registrationEnd))}</>
+    ? <>{registrationTime.format(new Date(tournament.registrationStart))} – {registrationTime.format(new Date(tournament.registrationEnd))}</>
     : <>Chưa đặt mốc giờ</>;
 }
 
 function DemoLink({ to }: { to: string }) {
-  return import.meta.env.DEV ? <Link className="text-sm font-semibold text-brand hover:underline" to={to}>Xem giao diện demo</Link> : null;
+  return import.meta.env.DEV ? <Link className="text-sm font-semibold text-brand hover:underline" to={to}>Xem giao diện mẫu</Link> : null;
 }
 
 function toInput(value?: string | null) {
-  return value ? new Date(new Date(value).getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 23) : '';
+  return value ? new Date(Date.parse(value) + 7 * 60 * 60 * 1000).toISOString().slice(0, 19) : '';
+}
+
+function registrationInstant(value: string) {
+  return value ? new Date(value.slice(0, 19) + '+07:00').toISOString().replace('.000Z', 'Z') : null;
 }
 
 function initialDraft(initial?: Tournament): Draft {
@@ -94,20 +101,21 @@ function DraftForm({ initial, onSave, onCancel, busy }: {
       setError('Nhập số đội tối đa là số nguyên dương hợp lệ.');
       return;
     }
-    if (Boolean(draft.start) !== Boolean(draft.end) || (draft.start && draft.start >= draft.end)) {
+    const registrationStart = registrationInstant(draft.start);
+    const registrationEnd = registrationInstant(draft.end);
+    if (Boolean(registrationStart) !== Boolean(registrationEnd) ||
+        (registrationStart && registrationEnd && registrationStart >= registrationEnd)) {
       setError('Nhập đủ hai mốc đăng ký và chọn mốc mở trước mốc đóng.');
       return;
     }
-    const instant = (value: string) => value ? new Date(value + '+07:00').toISOString() : null;
-    await onSave({ maxTeams, registrationStart: instant(draft.start),
-      registrationEnd: instant(draft.end), prizeDescription: draft.prize.trim() || null });
+    await onSave({ maxTeams, registrationStart, registrationEnd, prizeDescription: draft.prize.trim() || null });
   }
   return <form onSubmit={submit} className="card-surface space-y-4 p-5">
     <h2 className="font-semibold text-ink">{initial ? `Cấu hình giải #${initial.tournamentId}` : 'Tạo bản nháp'}</h2>
     <div className="grid gap-4 sm:grid-cols-3">
       <TextInput label="Số đội tối đa" type="number" min={1} required value={draft.maxTeams} onChange={e => set('maxTeams', e.target.value)} />
-      <TextInput label="Mở đăng ký (UTC+7)" type="datetime-local" step="0.001" value={draft.start} onChange={e => set('start', e.target.value)} />
-      <TextInput label="Đóng đăng ký (UTC+7)" type="datetime-local" step="0.001" value={draft.end} onChange={e => set('end', e.target.value)} />
+      <TextInput label="Mở đăng ký (UTC+7)" type="datetime-local" step="1" value={draft.start} onChange={e => set('start', e.target.value.slice(0, 19))} />
+      <TextInput label="Đóng đăng ký (UTC+7)" type="datetime-local" step="1" value={draft.end} onChange={e => set('end', e.target.value.slice(0, 19))} />
     </div>
     <label className="block space-y-1">
       <span className="text-sm font-semibold text-ink">Mô tả giải thưởng</span>
