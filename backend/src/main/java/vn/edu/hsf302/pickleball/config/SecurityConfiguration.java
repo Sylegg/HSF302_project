@@ -93,7 +93,8 @@ public class SecurityConfiguration {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/auth/csrf", "/api/v1/foundation/summary",
                                 "/api/v1/rules", "/api/v1/branches", "/api/v1/branches/*/court-types",
-                                "/api/v1/branches/*/availability", "/api/v1/tournaments", "/api/v1/tournaments/*")
+                                "/api/v1/branches/*/bookable-coaches", "/api/v1/booking-offers",
+                                "/api/v1/payments/vnpay/ipn", "/api/v1/branches/*/availability", "/api/v1/tournaments", "/api/v1/tournaments/*")
                         .permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/register",
                                 "/api/v1/auth/register/verify", "/api/v1/auth/otp/resend",

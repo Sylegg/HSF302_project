@@ -16,7 +16,12 @@ import vn.edu.hsf302.pickleball.exception.ContractException;
 class JdbcOrderBookingPort implements OrderBookingPort {
     private final JdbcTemplate sql;
 
-    JdbcOrderBookingPort(JdbcTemplate sql) { this.sql = sql; }
+    private final vn.edu.hsf302.pickleball.service.loyalty.port.VoucherPaymentPort vouchers;
+
+    JdbcOrderBookingPort(JdbcTemplate sql, vn.edu.hsf302.pickleball.service.loyalty.port.VoucherPaymentPort vouchers) {
+        this.sql = sql;
+        this.vouchers = vouchers;
+    }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
@@ -54,6 +59,7 @@ class JdbcOrderBookingPort implements OrderBookingPort {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void cancelForBooking(long bookingId) {
+        find(bookingId).filter(order -> !order.collected()).ifPresent(order -> vouchers.releaseHeld(order.orderId()));
         sql.update("""
                 UPDATE dbo.orders SET order_status = 'cancelled'
                 WHERE booking_id = ? AND order_kind = 'principal' AND order_status IN ('draft', 'awaiting_collection')

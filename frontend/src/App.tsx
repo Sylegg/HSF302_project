@@ -261,7 +261,7 @@ export const App: React.FC = () => {
                   {/* TV4 Payments, Collections, Reconciliation, Refunds, Loyalty & Vouchers */}
                   <Route
                       path="/orders/:id/payment"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><OnlinePaymentPage /></RequireRole>}
+                      element={<RequireRole allow={['Customer']}><OnlinePaymentPage /></RequireRole>}
                   />
                   <Route
                       path="/ops/orders/:id/collections"
@@ -277,7 +277,7 @@ export const App: React.FC = () => {
                   />
                   <Route
                       path="/loyalty"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><CustomerLoyaltyPage /></RequireRole>}
+                      element={<RequireRole allow={['Customer']}><CustomerLoyaltyPage /></RequireRole>}
                   />
                   <Route
                       path="/admin/voucher-offers"

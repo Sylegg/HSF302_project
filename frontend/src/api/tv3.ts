@@ -53,7 +53,6 @@ export async function page<T>(path: string, signal: AbortSignal): Promise<T[]> {
 const enc = encodeURIComponent;
 export const bookingApi = {
   create: (body: Record<string, unknown>) => api<Booking>('/bookings', 'POST', body),
-  pay: (id: Id) => api<Booking>(`/bookings/${enc(id)}/pay`, 'POST'),
   cancel: (id: Id, reason?: string) => api<Booking>(`/bookings/${enc(id)}/cancel`, 'POST', { reason: reason || null }),
   reschedule: (id: Id, slot: Slot) => api<Booking>(`/bookings/${enc(id)}/reschedule`, 'POST', slot),
   previewSeries: (body: RecurringRequest) => api<SeriesPreview>('/recurring-series/preview', 'POST', body),
@@ -67,6 +66,8 @@ export const bookingApi = {
 
 const ops = (branch: Id, id: Id, action: string) => `/ops/branches/${enc(branch)}/bookings/${enc(id)}/${action}`;
 export const staffApi = {
+  collect: (branch: Id, id: Id, channel: string, observedAmount: string, evidenceRef: string) =>
+    api<Booking>(ops(branch, id, 'collect'), 'POST', {channel, observedAmount, evidenceRef}),
   walkIn: (branch: Id, body: Record<string, unknown>) => api<Booking>(`/ops/branches/${enc(branch)}/walk-ins`, 'POST', body),
   action: (branch: Id, id: Id, action: 'collect' | 'check-in' | 'start-use' | 'check-out' | 'no-show') =>
     api<Booking>(ops(branch, id, action), 'POST'),

@@ -55,10 +55,10 @@ class StaffBookingController {
 
     @PostMapping("/bookings/{bookingId}/collect")
     BookingView collect(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
-                        @PathVariable String bookingId) {
+                        @PathVariable String bookingId, @RequestBody(required = false) CollectionRequest request) {
         long branch = id(branchId);
         long booking = id(bookingId);
-        return retry.run(() -> bookings.collect(principal.actor(), branch, booking));
+        return retry.run(() -> bookings.collect(principal.actor(), branch, booking, request));
     }
 
     @PostMapping("/bookings/{bookingId}/check-in")

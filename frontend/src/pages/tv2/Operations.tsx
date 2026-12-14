@@ -12,6 +12,7 @@ import { bookingSelectionSearch } from '../../utils/bookingSelection';
 import { Access, BranchSelect, Cell, VenueDataPanel as DataPanel, Heading, VenueNotice as Notice, Table,
   submit, useJson, useList, useWrite } from './Shared';
 import { isVenueDate, onHalfHour, VenueDateInput, venueDate, VenueTimeInput } from './Fields';
+import { CoachPicker, coachQuery, noCoach, OtherTimes } from './BookingOptions';
 import { bookingThrough, latestCapacity, selectCourtQuantity } from './availabilityState';
 
 type QuoteInput = {courtTypeId:string; date:string; startTime:string; endTime:string; courtCount:string};
@@ -45,7 +46,11 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
     date:localDate(),startTime:'08:00',endTime:'09:00',courtCount:'1',courtTypeId:'',...initial,
   });
   const branchControl = branchSlot?.(selection);
+  const [coach, setCoach] = useState(noCoach);
+  const [offer, setOffer] = useState('');
   const [quoteRequested, setQuoteRequested] = useState(false);
+  const offers = useList<{voucherOfferId:string; title:string; discountAmount:string; minOrderAmount:string}>(
+    canBook && quoteRequested ? '/booking-offers' : null);
   const [capacitySelection, setCapacitySelection] = useState(0);
   const [quoteSample, setQuoteSample] = useState<{selection: number; data: Availability}>();
   const [now, setNow] = useState(Date.now);
@@ -73,7 +78,7 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
   const rememberedSample = quoteSample?.selection === capacitySelection ? quoteSample.data : undefined;
   const capacitySample = latestCapacity(capacity.data, rememberedSample);
   const path = slot && !capacity.loading && capacity.data && capacitySample && capacitySample.availableCourtCount > 0 && quoteRequested
-    ? quotePath(branchId, {...slot, courtCount:selection.courtCount}) : null;
+    ? quotePath(branchId, {...slot, courtCount:selection.courtCount, ...coachQuery(coach)}) : null;
   const quote = useJson<Availability>(path, capacitySelection);
   const latest = latestCapacity(capacitySample, quote.data);
   const {maxCount, count} = selectCourtQuantity(latest, selection.courtCount);
@@ -96,6 +101,7 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
   function change(update: Partial<QuoteInput>) {
     setNow(Date.now());
     if (update.courtTypeId !== undefined || windowFields.some(field => update[field] !== undefined)) {
+      setCoach(noCoach);
       setCapacitySelection(value => value + 1);
     }
     setSelection(value => ({...value, courtCount: '1', ...update}));
@@ -128,7 +134,14 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
   });
   const goToBooking = (path: string) => {
     if (slotStarted(selection.date, selection.startTime, Date.now())) setNow(Date.now());
-    else navigate(`${path}?${bookingParams}`);
+    else {
+      const params = new URLSearchParams(bookingParams);
+      if (path === '/bookings/new') {
+        if (coach.coachId) Object.entries(coachQuery(coach)).forEach(([key,value]) => params.set(key,value));
+        if (offer) params.set('offer',offer);
+      }
+      navigate(path + '?' + params);
+    }
   };
 
   return <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -227,6 +240,12 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
             </DataPanel>
           </section>
         )}
+        {canBook && grid.data && latest && latest.availableCourtCount < Number(selection.courtCount) &&
+          <OtherTimes starts={grid.data.starts} start={selection.startTime} quantity={Number(selection.courtCount)}
+            choose={option => {
+              change({startTime:option.startTime,endTime:option.endTime,courtCount:selection.courtCount});
+              setQuoteRequested(true);
+            }} />}
         {slotError && <p role="alert" className="text-sm text-state-warning">{slotError}</p>}
         <Notice error={capacity.error} retry={capacity.refresh} role={role}/>
         {slot && <div className="flex flex-wrap gap-2 items-center">
@@ -289,6 +308,8 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
           </div>
         )}
 
+        {canBook && slot && quoteRequested && <CoachPicker branch={branchId} start={slot.startTime}
+          end={slot.endTime} choice={coach} change={setCoach} />}
         {quote.loading && <p role="status" className="text-sm text-ink-secondary">Đang kiểm tra sân và biểu giá…</p>}
         <Notice error={quote.error} retry={quote.refresh} role={role}/>
 
@@ -296,7 +317,7 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
           <div className="space-y-4">
             <InlineBanner
               tone={quote.data.available ? 'success' : 'warning'}
-              title={quote.data.available ? 'Có sân theo yêu cầu' : 'Không đủ sân trống'}
+              title={quote.data.available ? 'Có sân theo yêu cầu' : quote.data.coachAvailable === false ? 'HLV không rảnh trong giờ đã chọn' : 'Không đủ sân trống'}
               description={`Số sân trống khả dụng: ${quote.data.availableCourtCount}`}
             />
 
@@ -314,8 +335,16 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
                   <span>Phí thuê sân</span>
                   <span className="font-medium text-ink">{vnd(quote.data.quote.courtFee)}</span>
                 </div>
+                {quote.data.quote.coachFee && <p>Phí HLV {vnd(quote.data.quote.coachFee)}</p>}
+                {canBook && !!offers.data?.length && <>
+                  <SelectInput label="Ưu đãi dự kiến" value={offer} onChange={event => setOffer(event.target.value)}
+                    options={[{value:'',label:'Không chọn ưu đãi'}, ...offers.data.map(item => ({
+                      value:item.voucherOfferId, label:item.title + ' · giảm ' + vnd(item.discountAmount) + ' từ ' + vnd(item.minOrderAmount)
+                    }))]} />
+                  {offer && <p className="text-sm">Kiểm tra voucher trong ví tại bước xác nhận.</p>}
+                </>}
                 <div className="flex items-baseline justify-between">
-                  <span className="text-sm font-medium text-ink-secondary">Tổng phí sân tạm tính</span>
+                  <span className="text-sm font-medium text-ink-secondary">Tổng tạm tính</span>
                   <span className="text-2xl font-bold text-brand num-tabular">{vnd(quote.data.quote.total)}</span>
                 </div>
               </div>
