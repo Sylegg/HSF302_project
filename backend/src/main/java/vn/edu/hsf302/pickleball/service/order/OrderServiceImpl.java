@@ -117,7 +117,9 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
     public OrderPayableSnapshot getPayableSnapshot(Long orderId) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(ContractException::notFound);
-        ensureServicesReadyForCollection(orderId);
+        if (!"additional".equals(order.getOrderKind())) {
+            ensureServicesReadyForCollection(orderId);
+        }
         return new OrderPayableSnapshot(
                 order.getId(),
                 order.getBranchId(),
@@ -136,6 +138,9 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
                 .orElseThrow(ContractException::notFound);
         if (!"awaiting_collection".equals(order.getOrderStatus())) {
             throw ContractException.stateConflict("Order is not awaiting collection.");
+        }
+        if ("additional".equals(order.getOrderKind())) {
+            acceptRequestedServices(orderId);
         }
         ensureServicesReadyForCollection(orderId);
         order.markCollected();
@@ -175,7 +180,14 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
         Order order = alreadyCollected ? orderRepository.save(Order.additionalForBooking(
                 principal.getBranchId(), principal.getBookingId(), principal.getCustomerAccountId(),
                 actorAccountId, BigDecimal.ZERO, principal.getCurrency(), LocalDateTime.now())) : principal;
-        saveServiceItems(order, order.getBranchId(), requests);
+        List<OrderItem> added = saveServiceItems(order, order.getBranchId(), requests);
+        if (alreadyCollected) {
+            LocalDateTime now = LocalDateTime.now();
+            for (OrderItem item : added) {
+                item.confirmAvailability(null, now);
+            }
+            orderItemRepository.saveAll(added);
+        }
         List<OrderItem> items = orderItemRepository.findByOrderIdOrderByIdAsc(order.getId());
         return toView(order, items);
     }
@@ -517,6 +529,20 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
                 orderId, "pending", List.of("rental", "sale"))) {
             throw ContractException.stateConflict("Cần xác nhận khả dụng của dịch vụ trước khi thu tiền.");
         }
+    }
+
+    /** Amenities added after the court is paid already come from an available offering, so collection can proceed. */
+    private void acceptRequestedServices(Long orderId) {
+        List<OrderItem> pending = orderItemRepository.findByOrderIdOrderByIdAsc(orderId).stream()
+                .filter(item -> "pending".equals(item.getFulfillmentStatus())
+                        && ("rental".equals(item.getItemKind()) || "sale".equals(item.getItemKind())))
+                .toList();
+        if (pending.isEmpty()) return;
+        LocalDateTime now = LocalDateTime.now();
+        for (OrderItem item : pending) {
+            item.confirmAvailability(null, now);
+        }
+        orderItemRepository.saveAll(pending);
     }
 
     private OrderItem findOrderItem(Long orderId, Long itemId) {

@@ -64,6 +64,11 @@ public class VnPayGateway implements PaymentGateway {
 
     @Override
     public String start(AttemptDescriptor attempt) {
+        return start(attempt, null);
+    }
+
+    @Override
+    public String start(AttemptDescriptor attempt, String bankCode) {
         var params = new LinkedHashMap<String, String>();
         params.put("vnp_Version", VERSION);
         params.put("vnp_Command", "pay");
@@ -78,6 +83,7 @@ public class VnPayGateway implements PaymentGateway {
         params.put("vnp_IpAddr", attempt.clientIp() == null || attempt.clientIp().isBlank() ? SERVER_IP : attempt.clientIp());
         params.put("vnp_CreateDate", stamp(attempt.requestedAt()));
         params.put("vnp_ExpireDate", stamp(attempt.expiresAt()));
+        if (bankCode != null && !bankCode.isBlank()) params.put("vnp_BankCode", bankCode);
         return payUrl + "?" + VnPaySigner.signedQuery(hashSecret, params);
     }
 

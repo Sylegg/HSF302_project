@@ -84,6 +84,26 @@ public class OnlinePaymentService {
         return settlement.reconcile(transactionId, lookup);
     }
 
+    /**
+     * Asks the provider about this order's latest pending online attempt. A return to the browser does not reach
+     * the delayed poll, and localhost usually never receives IPN, so a refresh can credit the order immediately.
+     */
+    public void syncPending(long orderId) {
+        if (!gateway.enabled()) return;
+        AttemptRow attempt = ledger.latestAttempt(orderId).orElse(null);
+        if (attempt == null || !"online".equals(attempt.channel()) || !"pending".equals(attempt.status())) return;
+        if (attempt.providerReference() == null) return;
+        try {
+            VerifiedPaymentNotice lookup = gateway.query(descriptor(attempt));
+            if (lookup.outcome() == Outcome.SUCCEEDED || lookup.outcome() == Outcome.FAILED) {
+                var result = settlement.accept(lookup);
+                LOG.info("Attempt {} synced on read: {}", attempt.providerReference(), result);
+            }
+        } catch (RuntimeException error) {
+            LOG.warn("Could not sync attempt {}: {}", attempt.providerReference(), error.getMessage());
+        }
+    }
+
     /** Looks up pending attempts at the provider so payments complete even when the callback cannot reach us. */
     public void pollPending(Duration minimumAge, int batch) {
         if (!gateway.enabled()) return;

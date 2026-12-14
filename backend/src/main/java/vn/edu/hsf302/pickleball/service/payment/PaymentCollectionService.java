@@ -69,6 +69,7 @@ public class PaymentCollectionService {
         }
         if (!gateway.enabled()) throw ContractException.temporarilyUnavailable();
         if (request == null) throw ContractException.invalidRequest("Thiếu nội dung yêu cầu thanh toán.");
+        String bankCode = sandboxCard(request.bankCode());
         String reference = reference(request.requestReference());
         OrderRow order = ledger.findOrder(orderId).orElseThrow(ContractException::notFound);
         if (!Objects.equals(order.customerAccountId(), actor.accountId())) throw ContractException.notFound();
@@ -81,7 +82,7 @@ public class PaymentCollectionService {
         if (previous.isPresent()) {
             AttemptRow attempt = previous.get();
             if (!PaymentChannel.ONLINE.code().equals(attempt.channel())) throw ContractException.idempotencyConflict();
-            return new Started(startView(attempt, order, hold, clientIp), false);
+            return new Started(startView(attempt, order, hold, clientIp, bankCode), false);
         }
 
         if (!order.awaitingCollection() || ledger.collectionOf(orderId).isPresent()) {
@@ -108,7 +109,7 @@ public class PaymentCollectionService {
         long attemptId = ledger.insertAttempt(orderId, PaymentChannel.ONLINE.code(), order.amountDue(), reference, "pending");
         ledger.setProviderReference(attemptId, referencePrefix + attemptId);
         AttemptRow attempt = ledger.findAttemptById(attemptId).orElseThrow();
-        return new Started(startView(attempt, order, hold, clientIp), true);
+        return new Started(startView(attempt, order, hold, clientIp, bankCode), true);
     }
 
     @Transactional(readOnly = true)
@@ -189,7 +190,7 @@ public class PaymentCollectionService {
     // ------------------------------------------------------------------ helpers
 
     private PaymentStartView startView(AttemptRow attempt, OrderRow order, PaymentLedgerStore.HoldState hold,
-                                       String clientIp) {
+                                       String clientIp, String bankCode) {
         String redirect = null;
         if ("pending".equals(attempt.status()) && attempt.providerReference() != null) {
             Instant expires = attempt.requestedAt().plus(ONLINE_WINDOW);
@@ -198,7 +199,7 @@ public class PaymentCollectionService {
             }
             redirect = gateway.start(new AttemptDescriptor(attempt.attemptId(), order.orderId(),
                     attempt.providerReference(), attempt.requestedAmount(), order.currency(), attempt.requestedAt(),
-                    expires, clientIp));
+                    expires, clientIp), bankCode);
         }
         return new PaymentStartView(Long.toString(attempt.attemptId()), Long.toString(order.orderId()),
                 attempt.status(), redirect);
@@ -216,6 +217,17 @@ public class PaymentCollectionService {
                 || ("staff".equals(actor.role()) && branchId.equals(actor.staffBranchId()));
         if (!operator) throw new AccessDeniedException("Không có quyền thao tác ở chi nhánh này.");
         if (order.branchId() != branchId) throw ContractException.notFound();
+    }
+
+    /** VNPay sandbox card methods. NCB opens the domestic test card; INTCARD opens international test cards. */
+    static String sandboxCard(String value) {
+        if (value == null || value.isBlank()) return null;
+        String code = value.strip();
+        return switch (code) {
+            case "NCB", "VNBANK", "INTCARD" -> code;
+            default -> throw ContractException.validation(
+                    "Chỉ dùng thẻ sandbox VNPay: NCB (ATM nội địa), VNBANK hoặc INTCARD (thẻ quốc tế).");
+        };
     }
 
     static String reference(String value) {

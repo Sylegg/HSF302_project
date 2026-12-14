@@ -16,6 +16,14 @@ public interface PaymentGateway {
     /** Builds the signed redirect URL for a stored attempt. */
     String start(AttemptDescriptor attempt);
 
+    /**
+     * Same redirect, with a VNPay method code such as NCB or INTCARD so the sandbox opens that card form.
+     * A blank code leaves the method choice on the provider page.
+     */
+    default String start(AttemptDescriptor attempt, String bankCode) {
+        return start(attempt);
+    }
+
     /** Returns a notice only when the provider signature is valid; otherwise null. */
     VerifiedPaymentNotice verify(Map<String, String> rawNotice);
 

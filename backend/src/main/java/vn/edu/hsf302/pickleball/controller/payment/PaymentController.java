@@ -10,12 +10,15 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.hsf302.pickleball.config.AccountPrincipal;
+import vn.edu.hsf302.pickleball.dto.Actor;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.PaymentAttemptRequest;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.PaymentStartView;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.PaymentStatusView;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.VenueCollectionRequest;
+import vn.edu.hsf302.pickleball.service.payment.OnlinePaymentService;
 import vn.edu.hsf302.pickleball.service.payment.PaymentCollectionService;
 
 /** UC-025 (Customer online payment) and UC-026 (collection at the venue by Staff/Admin). */
@@ -23,9 +26,11 @@ import vn.edu.hsf302.pickleball.service.payment.PaymentCollectionService;
 @RequestMapping("/api/v1")
 class PaymentController {
     private final PaymentCollectionService payments;
+    private final OnlinePaymentService online;
 
-    PaymentController(PaymentCollectionService payments) {
+    PaymentController(PaymentCollectionService payments, OnlinePaymentService online) {
         this.payments = payments;
+        this.online = online;
     }
 
     /** 201 for a new attempt, 200 when the same requestReference is sent again. */
@@ -40,14 +45,18 @@ class PaymentController {
 
     @GetMapping("/orders/{orderId}/payment-status")
     ResponseEntity<PaymentStatusView> status(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
-                                             @PathVariable long orderId) {
+                                             @PathVariable long orderId,
+                                             @RequestParam(name = "sync", defaultValue = "false") boolean sync) {
+        if (sync) refreshFromProvider(principal.actor(), null, orderId);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(payments.readStatus(principal.actor(), null, orderId));
     }
 
     @GetMapping("/ops/branches/{branchId}/orders/{orderId}/payment-status")
     ResponseEntity<PaymentStatusView> branchStatus(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
-                                                   @PathVariable long branchId, @PathVariable long orderId) {
+                                                   @PathVariable long branchId, @PathVariable long orderId,
+                                                   @RequestParam(name = "sync", defaultValue = "false") boolean sync) {
+        if (sync) refreshFromProvider(principal.actor(), branchId, orderId);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(payments.readStatus(principal.actor(), branchId, orderId));
     }
@@ -58,5 +67,11 @@ class PaymentController {
                                               @RequestBody VenueCollectionRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(payments.recordVenueCollection(principal.actor(), branchId, orderId, request));
+    }
+
+    /** Authorize first, then ask VNPay. A gateway failure still leaves the ledger read available to the caller. */
+    private void refreshFromProvider(Actor actor, Long branchId, long orderId) {
+        payments.readStatus(actor, branchId, orderId);
+        online.syncPending(orderId);
     }
 }

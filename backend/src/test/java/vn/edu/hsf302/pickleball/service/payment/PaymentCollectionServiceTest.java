@@ -27,7 +27,7 @@ class PaymentCollectionServiceTest {
 
     @Test
     void onlyCustomersStartOnlinePayments() {
-        assertThatThrownBy(() -> service.startOnline(new Actor(1, "staff", 1L), 10, new PaymentAttemptRequest("r"), null))
+        assertThatThrownBy(() -> service.startOnline(new Actor(1, "staff", 1L), 10, new PaymentAttemptRequest("r", null), null))
                 .isInstanceOf(AccessDeniedException.class);
         verifyNoInteractions(ledger);
     }
@@ -35,7 +35,7 @@ class PaymentCollectionServiceTest {
     @Test
     void disabledGatewayIsTemporarilyUnavailable() {
         when(gateway.enabled()).thenReturn(false);
-        assertThatThrownBy(() -> service.startOnline(new Actor(9, "customer", null), 10, new PaymentAttemptRequest("r"), null))
+        assertThatThrownBy(() -> service.startOnline(new Actor(9, "customer", null), 10, new PaymentAttemptRequest("r", null), null))
                 .isInstanceOfSatisfying(ContractException.class,
                         error -> assertThat(error.code()).isEqualTo("TEMPORARILY_UNAVAILABLE"));
         verifyNoInteractions(ledger);

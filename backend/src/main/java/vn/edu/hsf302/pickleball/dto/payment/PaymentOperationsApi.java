@@ -6,7 +6,8 @@ import java.time.Instant;
 public final class PaymentOperationsApi {
     private PaymentOperationsApi() {}
 
-    public record PaymentAttemptRequest(String requestReference) {}
+    /** bankCode selects a VNPay sandbox card method: NCB, VNBANK or INTCARD. Blank leaves the choice on VNPay. */
+    public record PaymentAttemptRequest(String requestReference, String bankCode) {}
 
     public record PaymentStartView(String attemptId, String orderId, String attemptStatus, String redirectUrl) {}
 

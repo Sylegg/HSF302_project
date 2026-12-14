@@ -385,6 +385,30 @@ class OrderServiceTest {
         assertEquals(8L, created.createdByAccountId());
         assertEquals(new BigDecimal("50000.0000"), created.amountDue());
         assertEquals(new BigDecimal("300000.0000"), principal.getAmountDue());
+        assertEquals("confirmed", created.items().get(0).fulfillmentStatus());
+    }
+
+    @Test
+    void addedServicesAfterPaymentCanBeCollectedWithoutASecondConfirmation() {
+        Order additional = Order.additionalForBooking(
+                1L, 99L, 7L, 7L, new BigDecimal("30000"), "VND", LocalDateTime.now());
+        ReflectionTestUtils.setField(additional, "id", 500L);
+        OrderItem rental = OrderItem.serviceOffering(500L, "rental", 100L, BigDecimal.ONE, new BigDecimal("20000"));
+        ReflectionTestUtils.setField(rental, "id", 600L);
+        when(orderRepository.findById(500L)).thenReturn(Optional.of(additional));
+        when(orderRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(additional));
+        when(orderItemRepository.findByOrderIdOrderByIdAsc(500L)).thenReturn(List.of(rental));
+        when(orderItemRepository.existsByOrderIdAndFulfillmentStatusAndItemKindIn(
+                500L, "pending", List.of("rental", "sale")))
+                .thenAnswer(call -> "pending".equals(rental.getFulfillmentStatus()));
+        when(orderItemRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertEquals("additional", service.getPayableSnapshot(500L).orderKind());
+        service.markOrderCollected(500L);
+
+        assertEquals("confirmed", rental.getFulfillmentStatus());
+        assertEquals("collected", additional.getOrderStatus());
     }
 
     @Test

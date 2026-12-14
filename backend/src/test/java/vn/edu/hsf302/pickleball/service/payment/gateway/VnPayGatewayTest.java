@@ -53,6 +53,21 @@ class VnPayGatewayTest {
                 .containsEntry("vnp_TmnCode", "TMN01").containsEntry("vnp_CreateDate", "20261213100000")
                 .containsEntry("vnp_ExpireDate", "20261213101500").containsEntry("vnp_IpAddr", "10.0.0.5");
         assertThat(VnPaySigner.verify(SECRET, params)).isTrue();
+        assertThat(params).doesNotContainKey("vnp_BankCode");
+    }
+
+    @Test
+    void startOpensTheSandboxCardFormWhenABankCodeIsChosen() {
+        Instant requested = Instant.parse("2026-12-13T03:00:00Z");
+        var attempt = new AttemptDescriptor(7, 42, "HSF7", new BigDecimal("150000.0000"), "VND",
+                requested, requested.plusSeconds(900), "10.0.0.5");
+        Map<String, String> domestic = parse(URI.create(gateway.start(attempt, "NCB")).getRawQuery());
+        Map<String, String> international = parse(URI.create(gateway.start(attempt, "INTCARD")).getRawQuery());
+
+        assertThat(domestic).containsEntry("vnp_BankCode", "NCB");
+        assertThat(international).containsEntry("vnp_BankCode", "INTCARD");
+        assertThat(VnPaySigner.verify(SECRET, domestic)).isTrue();
+        assertThat(VnPaySigner.verify(SECRET, international)).isTrue();
     }
 
     @Test
