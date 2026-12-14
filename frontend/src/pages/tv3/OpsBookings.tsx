@@ -44,6 +44,8 @@ function BranchDay({ branchId }: { branchId: string }) {
   const action = useWrite();
   const [pending, setPending] = useState<Pending>();
   const [walkIn, setWalkIn] = useState(walkInLink);
+  const [channel, setChannel] = useState('cash');
+  const [evidence, setEvidence] = useState('');
   const [replace, setReplace] = useState<Booking>();
   const [detailBookingId, setDetailBookingId] = useState<string | undefined>(
     () => (scopedLink && (params.get('detailBookingId') || params.get('bookingId'))) || undefined);
@@ -61,7 +63,13 @@ function BranchDay({ branchId }: { branchId: string }) {
 
   const run = (p: Pending) => action.write(() => p.action === 'cancel'
     ? bookingApi.cancel(p.booking.bookingId, 'Nhân viên hủy tại quầy')
-    : staffApi.action(branchId, p.booking.bookingId, p.action), () => { rows.refresh(); series.refresh(); });
+    : p.action === 'collect'
+      ? staffApi.collect(branchId, p.booking.bookingId, channel, p.booking.total ?? '', evidence.trim())
+      : staffApi.action(branchId, p.booking.bookingId, p.action), () => {
+        setPending(undefined);
+        rows.refresh();
+        series.refresh();
+      });
 
   return <div className="space-y-5">
     <div className="flex flex-wrap items-end justify-between gap-3">
@@ -132,7 +140,11 @@ function BranchDay({ branchId }: { branchId: string }) {
           <Cell><div className="flex flex-wrap gap-1.5">
             <Button size="sm" variant="secondary" onClick={() => setDetailBookingId(b.bookingId)}>Chi tiết</Button>
             {b.status === 'confirmed' && b.collectionMode === 'at_venue' && !b.paid &&
-              <Button size="sm" variant="secondary" onClick={() => setPending({ booking: b, action: 'collect' })}>Thu tiền</Button>}
+              <Button size="sm" variant="secondary" onClick={() => {
+                setChannel('cash');
+                setEvidence('');
+                setPending({booking:b, action:'collect'});
+              }}>Thu tiền</Button>}
             {b.status === 'confirmed' && b.paid && inCheckInWindow &&
               <Button size="sm" onClick={() => setPending({ booking: b, action: 'check-in' })}>Check-in</Button>}
             {b.status === 'checked_in' && !courtInUse && start <= now && now < end &&
@@ -147,7 +159,20 @@ function BranchDay({ branchId }: { branchId: string }) {
         </tr>; })}
       </Table>
     </DataPanel>
-    <ConfirmModal open={!!pending} onClose={() => setPending(undefined)} danger={pending?.action === 'cancel' || pending?.action === 'no-show'}
+    {pending?.action === 'collect' && <Modal open title={'Thu tiền Booking #' + pending.booking.bookingId}
+      onClose={() => setPending(undefined)}>
+      <div className="space-y-4">
+        <p>Số tiền cần thu <strong>{vnd(pending.booking.total ?? '0')}</strong></p>
+        <SelectInput label="Hình thức thu" value={channel} onChange={e => setChannel(e.target.value)}
+          options={[{value:'cash', label:'Tiền mặt'}, {value:'bank_transfer', label:'Chuyển khoản đã xác minh'}]} />
+        {channel === 'bank_transfer' && <TextInput label="Mã giao dịch ngân hàng" value={evidence} maxLength={200}
+          onChange={e => setEvidence(e.target.value)} />}
+        <Notice error={action.error} />
+        <Button loading={action.pending} disabled={!pending.booking.total || (channel === 'bank_transfer' && !evidence.trim())}
+          onClick={() => run(pending)}>Xác nhận đã thu đủ</Button>
+      </div>
+    </Modal>}
+    <ConfirmModal open={!!pending && pending.action !== 'collect'} onClose={() => setPending(undefined)} danger={pending?.action === 'cancel' || pending?.action === 'no-show'}
       title={pending ? ACTION_TEXT[pending.action][0] : ''} confirmLabel={pending ? ACTION_TEXT[pending.action][0] : ''}
       description={pending ? `#${pending.booking.bookingId} · ${pending.booking.slot.startTime}–${pending.booking.slot.endTime} ${fmtDate(pending.booking.slot.date)}. ${ACTION_TEXT[pending.action][1]}` : ''}
       onConfirm={() => pending && run(pending)} />

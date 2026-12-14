@@ -24,6 +24,7 @@ import vn.edu.hsf302.pickleball.repository.order.OrderRepository;
 import vn.edu.hsf302.pickleball.repository.payment.PaymentAttemptRepository;
 import vn.edu.hsf302.pickleball.repository.venue.BranchRepository;
 import vn.edu.hsf302.pickleball.service.ServiceCatalog;
+import vn.edu.hsf302.pickleball.service.payment.BookingRewards;
 
 @Service
 public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPaymentPort {
@@ -37,6 +38,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
     private final ServiceCatalog serviceCatalog;
     private final OrderReceiptRepository orderReceipts;
     private final PaymentAttemptRepository paymentAttempts;
+    private final BookingRewards rewards;
 
     public OrderServiceImpl(
             OrderRepository orderRepository,
@@ -44,7 +46,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
             BranchRepository branchRepository,
             ServiceCatalog serviceCatalog,
             OrderReceiptRepository orderReceipts,
-            PaymentAttemptRepository paymentAttempts
+            PaymentAttemptRepository paymentAttempts, BookingRewards rewards
     ) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
@@ -52,6 +54,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
         this.serviceCatalog = serviceCatalog;
         this.orderReceipts = orderReceipts;
         this.paymentAttempts = paymentAttempts;
+        this.rewards = rewards;
     }
 
     @Override
@@ -488,6 +491,8 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
                 });
         if (allDone) {
             order.markCompleted(now);
+            orderRepository.flush();
+            rewards.award(order.getId());
         }
     }
 

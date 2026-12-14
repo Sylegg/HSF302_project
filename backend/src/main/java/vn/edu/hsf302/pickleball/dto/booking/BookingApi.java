@@ -16,7 +16,16 @@ public final class BookingApi {
 
     public record BookingRequest(String branchId, String courtTypeId, LocalDate date, String startTime,
                                  String endTime, Integer courtCount, String collectionMode, String bookingRequestId,
-                                 CoachSlotRequest coachSlot) {}
+                                 CoachSlotRequest coachSlot, String voucherId, java.math.BigDecimal expectedTotal) {
+        public BookingRequest(String branchId, String courtTypeId, LocalDate date, String startTime,
+                              String endTime, Integer courtCount, String collectionMode, String bookingRequestId,
+                              CoachSlotRequest coachSlot) {
+            this(branchId, courtTypeId, date, startTime, endTime, courtCount, collectionMode,
+                    bookingRequestId, coachSlot, null, null);
+        }
+    }
+
+    public record CollectionRequest(String channel, String evidenceRef, java.math.BigDecimal observedAmount) {}
 
     public record CoachSlotRequest(String coachId, LocalTime startTime, LocalTime endTime) {}
 

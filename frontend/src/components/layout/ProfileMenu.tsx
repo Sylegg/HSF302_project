@@ -4,7 +4,7 @@ import { CalendarCheck, ChevronDown, LayoutDashboard, LogOut, Receipt, Ticket, U
 import { apiMessage } from '../../api/tv2';
 import { useApp } from '../../context/AppContext';
 import { useAccountSession } from '../../context/foundationSessionContext';
-import { formatNumber } from '../../utils/format';
+import { useJson } from '../../pages/tv2/Shared';
 
 const ROLE_LABEL = { Admin: 'Quản trị viên', Staff: 'Nhân viên', Customer: 'Khách hàng' } as const;
 
@@ -45,6 +45,8 @@ export const ProfileMenu: React.FC = () => {
   const { signOut, pending } = useSignOut();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const wallet = useJson<{pointsBalance:number}>(role === 'Customer' && open ? '/loyalty' : null, currentUser?.id);
+  const balance = wallet.data ? wallet.data.pointsBalance.toLocaleString('vi-VN') + ' điểm' : 'Ví điểm';
 
   useEffect(() => {
     if (!open) return;
@@ -112,7 +114,7 @@ export const ProfileMenu: React.FC = () => {
                     className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold transition-colors duration-150 num-tabular"
                   >
                     <span className="w-1.5 h-1.5 rounded-full bg-lime-ball shrink-0" aria-hidden="true" />
-                    <span>{formatNumber(currentUser.loyaltyPoints)} điểm</span>
+                    <span>{balance}</span>
                   </Link>
                 )}
               </div>
@@ -139,7 +141,7 @@ export const ProfileMenu: React.FC = () => {
                   <Ticket className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
                   <span className="flex-1">Điểm thưởng & Voucher</span>
                   <span className="px-2 py-0.5 rounded-full bg-brand-soft text-brand text-xs font-semibold num-tabular">
-                    {formatNumber(currentUser.loyaltyPoints)} điểm
+                    {balance}
                   </span>
                 </Link>
               </>

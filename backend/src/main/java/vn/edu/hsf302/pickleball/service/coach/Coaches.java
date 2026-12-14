@@ -43,7 +43,9 @@ public class Coaches {
             throw ContractException.notFound();
         }
         return jdbc.query("""
-                SELECT coach_id, name FROM dbo.coach WHERE branch_id = ? AND coach_status = 'active'
+                SELECT coach_id, name FROM dbo.coach c WHERE c.branch_id = ? AND coach_status = 'active'
+                  AND EXISTS (SELECT 1 FROM dbo.branch b WHERE b.branch_id = c.branch_id
+                              AND b.operating_status = 'active')
                 ORDER BY name, coach_id
                 """, (row, index) -> new CoachOption(Long.toString(row.getLong(1)), row.getString(2)), branch);
     }

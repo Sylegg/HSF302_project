@@ -55,7 +55,7 @@ class OrderServiceTest {
         receipts = mock(OrderReceiptRepository.class);
         attempts = mock(PaymentAttemptRepository.class);
         service = new OrderServiceImpl(orderRepository, orderItemRepository, branchRepository, serviceCatalog,
-                receipts, attempts);
+                receipts, attempts, mock(vn.edu.hsf302.pickleball.service.payment.BookingRewards.class));
     }
 
     @Test
