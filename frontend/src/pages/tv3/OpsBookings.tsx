@@ -1,6 +1,6 @@
 import { bookingCode, seriesCode } from '../../utils/format';
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { UserPlus } from 'lucide-react';
 import { localDate, opsBranch, quotePath, vnd } from '../../api/tv2';
 import type { Availability, Court, CourtType } from '../../api/tv2';
@@ -35,6 +35,7 @@ const ACTION_TEXT: Record<Pending['action'], [string, string]> = {
 };
 
 function BranchDay({ branchId }: { branchId: string }) {
+  const navigate = useNavigate();
   const [params] = useSearchParams();
   const requestedBranch = params.get('branchId');
   const scopedLink = !requestedBranch || requestedBranch === branchId;
@@ -146,6 +147,8 @@ function BranchDay({ branchId }: { branchId: string }) {
                 setEvidence('');
                 setPending({booking:b, action:'collect'});
               }}>Thu tiền</Button>}
+            {b.status === 'checked_in' && b.collectionMode === 'at_venue' && !b.paid && b.orderId &&
+              <Button size="sm" variant="secondary" onClick={() => navigate(`/ops/orders/${b.orderId}/collections?branchId=${encodeURIComponent(branchId)}`)}>Thu tiền</Button>}
             {b.status === 'confirmed' && b.paid && inCheckInWindow &&
               <Button size="sm" onClick={() => setPending({ booking: b, action: 'check-in' })}>Check-in</Button>}
             {b.status === 'checked_in' && !courtInUse && start <= now && now < end &&

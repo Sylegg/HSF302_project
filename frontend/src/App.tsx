@@ -84,6 +84,9 @@ const OpsOfferingsPage = lazy(() =>
 const OnlinePaymentPage = lazy(() =>
     import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.OnlinePaymentPage }))
 );
+const PaymentResultPage = lazy(() =>
+    import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.PaymentResultPage }))
+);
 const OnsiteCollectionPage = lazy(() =>
     import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.OnsiteCollectionPage }))
 );
@@ -259,6 +262,7 @@ export const App: React.FC = () => {
                   />
 
                   {/* TV4 Payments, Collections, Reconciliation, Refunds, Loyalty & Vouchers */}
+                  <Route path="/payment/result" element={<PaymentResultPage />} />
                   <Route
                       path="/orders/:id/payment"
                       element={<RequireRole allow={['Customer']}><OnlinePaymentPage /></RequireRole>}

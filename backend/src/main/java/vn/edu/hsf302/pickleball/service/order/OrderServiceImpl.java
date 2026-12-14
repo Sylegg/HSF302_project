@@ -24,7 +24,7 @@ import vn.edu.hsf302.pickleball.repository.order.OrderRepository;
 import vn.edu.hsf302.pickleball.repository.payment.PaymentAttemptRepository;
 import vn.edu.hsf302.pickleball.repository.venue.BranchRepository;
 import vn.edu.hsf302.pickleball.service.ServiceCatalog;
-import vn.edu.hsf302.pickleball.service.payment.BookingRewards;
+import vn.edu.hsf302.pickleball.service.loyalty.LoyaltyEffects;
 
 @Service
 public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPaymentPort {
@@ -38,7 +38,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
     private final ServiceCatalog serviceCatalog;
     private final OrderReceiptRepository orderReceipts;
     private final PaymentAttemptRepository paymentAttempts;
-    private final BookingRewards rewards;
+    private final LoyaltyEffects loyaltyEffects;
 
     public OrderServiceImpl(
             OrderRepository orderRepository,
@@ -46,7 +46,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
             BranchRepository branchRepository,
             ServiceCatalog serviceCatalog,
             OrderReceiptRepository orderReceipts,
-            PaymentAttemptRepository paymentAttempts, BookingRewards rewards
+            PaymentAttemptRepository paymentAttempts, LoyaltyEffects loyaltyEffects
     ) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
@@ -54,7 +54,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
         this.serviceCatalog = serviceCatalog;
         this.orderReceipts = orderReceipts;
         this.paymentAttempts = paymentAttempts;
-        this.rewards = rewards;
+        this.loyaltyEffects = loyaltyEffects;
     }
 
     @Override
@@ -120,7 +120,9 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
     public OrderPayableSnapshot getPayableSnapshot(Long orderId) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(ContractException::notFound);
-        ensureServicesReadyForCollection(orderId);
+        if (!"additional".equals(order.getOrderKind())) {
+            ensureServicesReadyForCollection(orderId);
+        }
         return new OrderPayableSnapshot(
                 order.getId(),
                 order.getBranchId(),
@@ -139,6 +141,9 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
                 .orElseThrow(ContractException::notFound);
         if (!"awaiting_collection".equals(order.getOrderStatus())) {
             throw ContractException.stateConflict("Order is not awaiting collection.");
+        }
+        if ("additional".equals(order.getOrderKind())) {
+            acceptRequestedServices(orderId);
         }
         ensureServicesReadyForCollection(orderId);
         order.markCollected();
@@ -178,7 +183,14 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
         Order order = alreadyCollected ? orderRepository.save(Order.additionalForBooking(
                 principal.getBranchId(), principal.getBookingId(), principal.getCustomerAccountId(),
                 actorAccountId, BigDecimal.ZERO, principal.getCurrency(), LocalDateTime.now())) : principal;
-        saveServiceItems(order, order.getBranchId(), requests);
+        List<OrderItem> added = saveServiceItems(order, order.getBranchId(), requests);
+        if (alreadyCollected) {
+            LocalDateTime now = LocalDateTime.now();
+            for (OrderItem item : added) {
+                item.confirmAvailability(null, now);
+            }
+            orderItemRepository.saveAll(added);
+        }
         List<OrderItem> items = orderItemRepository.findByOrderIdOrderByIdAsc(order.getId());
         return toView(order, items);
     }
@@ -492,7 +504,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
         if (allDone) {
             order.markCompleted(now);
             orderRepository.flush();
-            rewards.award(order.getId());
+            loyaltyEffects.awardIfEligible(order.getId());
         }
     }
 
@@ -522,6 +534,20 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
                 orderId, "pending", List.of("rental", "sale"))) {
             throw ContractException.stateConflict("Cần xác nhận khả dụng của dịch vụ trước khi thu tiền.");
         }
+    }
+
+    /** Amenities added after the court is paid already come from an available offering, so collection can proceed. */
+    private void acceptRequestedServices(Long orderId) {
+        List<OrderItem> pending = orderItemRepository.findByOrderIdOrderByIdAsc(orderId).stream()
+                .filter(item -> "pending".equals(item.getFulfillmentStatus())
+                        && ("rental".equals(item.getItemKind()) || "sale".equals(item.getItemKind())))
+                .toList();
+        if (pending.isEmpty()) return;
+        LocalDateTime now = LocalDateTime.now();
+        for (OrderItem item : pending) {
+            item.confirmAvailability(null, now);
+        }
+        orderItemRepository.saveAll(pending);
     }
 
     private OrderItem findOrderItem(Long orderId, Long itemId) {

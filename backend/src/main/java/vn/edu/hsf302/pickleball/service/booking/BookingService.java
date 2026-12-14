@@ -11,8 +11,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
-import vn.edu.hsf302.pickleball.service.payment.BookingLedger;
-import vn.edu.hsf302.pickleball.service.payment.Vnpay;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -41,6 +41,7 @@ import vn.edu.hsf302.pickleball.repository.booking.RecurringOccurrenceRepository
 import vn.edu.hsf302.pickleball.service.BookingRequestGuard;
 import vn.edu.hsf302.pickleball.service.CourtSchedule;
 import vn.edu.hsf302.pickleball.service.Pricing;
+import vn.edu.hsf302.pickleball.service.booking.port.CollectionLedgerPort;
 import vn.edu.hsf302.pickleball.service.booking.port.LoyaltyEventPort;
 import vn.edu.hsf302.pickleball.service.booking.port.OrderBookingPort;
 import vn.edu.hsf302.pickleball.service.coach.CoachSchedule;
@@ -75,16 +76,19 @@ public class BookingService {
     private final LoyaltyEventPort loyalty;
     private final BookingViews views;
     private final JdbcTemplate sql;
-    private final BookingLedger ledger;
-    private final Vnpay gateway;
+    private final boolean simulatedPayment;
     private final jakarta.persistence.EntityManager entityManager;
+    /** Resolved per call: the payment side depends on BookingService for its own locking. */
+    private final ObjectProvider<CollectionLedgerPort> collections;
 
     /** Khởi tạo luồng đặt sân và giữ HLV theo cùng giao dịch. */
     BookingService(BookingRepository bookings, BookingHistoryRepository histories, BookingPriceBlockRepository blocks,
                    RecurringOccurrenceRepository occurrences, CourtSchedule schedule, Pricing pricing,
                    BookingRequestGuard guard, OrderBookingPort orders, RefundPort refunds, LoyaltyEventPort loyalty,
                    BookingViews views, JdbcTemplate sql, jakarta.persistence.EntityManager entityManager, CoachSchedule coaches,
-                   BookingLedger ledger, Vnpay gateway) {
+                   @Value("${booking.simulated-payment.enabled:false}") boolean simulatedPayment,
+                   ObjectProvider<CollectionLedgerPort> collections) {
+        this.collections = collections;
         this.entityManager = entityManager;
         this.bookings = bookings;
         this.histories = histories;
@@ -99,8 +103,7 @@ public class BookingService {
         this.loyalty = loyalty;
         this.views = views;
         this.sql = sql;
-        this.ledger = ledger;
-        this.gateway = gateway;
+        this.simulatedPayment = simulatedPayment;
     }
 
     // =============================================================================================
@@ -124,24 +127,7 @@ public class BookingService {
         var coachId = coach == null ? null : vn.edu.hsf302.pickleball.support.VenueValidation.id(coach.coachId());
         var draft = new Draft(branchId, typeId, slot, count, SourceKind.ONLINE, mode, actor.accountId(), null, null, null,
                 coachId, coachSlot);
-        Long voucherId = request.voucherId() == null ? null :
-                vn.edu.hsf302.pickleball.support.VenueValidation.id(request.voucherId());
-        long id = guard.execute(actor.accountId(), requestId, draft.payload().withVoucher(voucherId), () -> {
-            if (mode == CollectionMode.ONLINE && !gateway.enabled()) {
-                throw ContractException.stateConflict("Chưa cấu hình VNPay. Vui lòng chọn trả tại sân.");
-            }
-            long created = insert(actor, draft, null);
-            var booking = bookings.findById(created).orElseThrow();
-            var order = orders.find(created).orElseThrow();
-            if (voucherId != null) {
-                var discounted = ledger.hold(order.orderId(), actor.accountId(), voucherId, order.amountDue());
-                booking.priceTotal(discounted);
-            }
-            if (request.expectedTotal() != null && booking.getConfirmedTotal().compareTo(request.expectedTotal()) != 0) {
-                throw ContractException.conflict("PRICE_CHANGED", "Giá đã thay đổi. Vui lòng xác nhận báo giá mới.");
-            }
-            return created;
-        });
+        long id = guard.execute(actor.accountId(), requestId, draft.payload(), () -> insert(actor, draft, null));
         return views.view(bookings.findById(id).orElseThrow(), actor, true);
     }
 
@@ -325,11 +311,7 @@ public class BookingService {
                 SELECT MIN(hold_expires_at) FROM dbo.court_allocation WHERE booking_id = ? AND allocation_status = 'held'
                 """, LocalDateTime.class, booking.getId()) : null;
         var quote = pricing.quote(booking.getBranchId(), booking.getCourtTypeId(), slot, booking.getRequestedCourtCount());
-        var discount = ledger.discount(bookingId);
-        var total = quote.total().add(coaches.principalFee(bookingId)).subtract(discount);
-        if (discount.signum() > 0 && total.compareTo(booking.getConfirmedTotal()) != 0) {
-            throw ContractException.stateConflict("Đơn đã áp voucher chỉ đổi sang khung giờ cùng giá.");
-        }
+        var total = quote.total().add(coaches.principalFee(bookingId));
         boolean paid = orders.find(booking.getId()).map(OrderBookingPort.OrderInfo::collected).orElse(false);
         if (paid && total.compareTo(booking.getConfirmedTotal()) != 0) {
             String consequence = booking.qualifiesForFullRefund(now)
@@ -362,10 +344,7 @@ public class BookingService {
                 .interval(startsBefore, endsBefore, booking.getStartsAt(), booking.getEndsAt())
                 .price(priceBefore, total));
         saveBlocks(booking.getId(), history.getId(), quote);
-        if (!paid) {
-            orders.updateAmount(booking.getId(), quote.total());
-            if (discount.signum() > 0) ledger.subtractDiscount(orders.find(bookingId).orElseThrow().orderId(), discount);
-        }
+        if (!paid) orders.updateAmount(booking.getId(), quote.total());
         return views.view(booking, actor, true);
     }
 
@@ -378,6 +357,10 @@ public class BookingService {
         return collect(actor, branchId, bookingId, null);
     }
 
+    /**
+     * At-venue collection with the channel and evidence the front desk already verified.
+     * A missing body stays cash, matching the earlier collect call.
+     */
     public BookingView collect(Actor actor, long branchId, long bookingId, CollectionRequest request) {
         requireOperator(actor, branchId);
         var locked = lock(bookingId, List.of());
@@ -387,21 +370,57 @@ public class BookingService {
         if (booking.getStatus() != BookingStatus.CONFIRMED || booking.getCollectionMode() != CollectionMode.AT_VENUE) {
             throw ContractException.conflict("STATE_CONFLICT", "Chỉ thu tại quầy cho Booking trả tại sân đã xác nhận.");
         }
-        ledger.collectAtVenue(order, actor.accountId(), request);
-        confirmPaid(actor.accountId(), locked, "Thu tiền tại quầy");
+        String channel = "cash";
+        String evidence = null;
+        if (request != null) {
+            channel = request.channel() == null || request.channel().isBlank() ? "cash" : request.channel();
+            if (!"cash".equals(channel) && !"bank_transfer".equals(channel)) {
+                throw ContractException.validation("Chọn tiền mặt hoặc chuyển khoản.");
+            }
+            evidence = request.evidenceRef() == null ? "" : request.evidenceRef().strip();
+            if ("bank_transfer".equals(channel) && (evidence.isEmpty() || evidence.length() > 200)) {
+                throw ContractException.validation("Cần mã giao dịch chuyển khoản đã xác minh.");
+            }
+            if (request.observedAmount() == null || request.observedAmount().compareTo(order.amountDue()) != 0) {
+                throw ContractException.stateConflict("Số tiền thu phải bằng số tiền của đơn hiện tại.");
+            }
+            if (evidence.isEmpty()) evidence = null;
+        }
+        collections.getObject().recordCollection(booking.getId(), channel, evidence);
+        confirmPaid(actor, locked, "cash".equals(channel) ? "Thu tiền mặt tại quầy" : "Thu chuyển khoản tại quầy");
         return views.view(booking, actor, true);
     }
 
-    public void confirmOnline(Locked locked) {
-        confirmPaid(locked.booking().getCustomerAccountId(), locked, "VNPay đã xác minh thanh toán");
+    /**
+     * Simulated online payment for the customer's held Booking. Enabled only with
+     * booking.simulated-payment.enabled=true until the Payment module is connected.
+     */
+    public BookingView pay(Actor actor, long bookingId) {
+        if (!simulatedPayment) throw ContractException.temporarilyUnavailable();
+        var locked = lock(bookingId, List.of());
+        var booking = locked.booking();
+        requireAccess(actor, booking);
+        if (orders.find(booking.getId()).map(OrderBookingPort.OrderInfo::collected).orElse(false)) {
+            return views.view(booking, actor, true);
+        }
+        if (!booking.isHeld()) throw ContractException.conflict("STATE_CONFLICT", "Booking không ở trạng thái chờ thanh toán.");
+        Integer expired = sql.queryForObject("""
+                SELECT COUNT(*) FROM dbo.court_allocation
+                WHERE booking_id = ? AND allocation_status = 'held' AND hold_expires_at <= ?
+                """, Integer.class, booking.getId(), locked.decision().nowUtc());
+        if (expired > 0 || locked.allocationIds().isEmpty()) {
+            throw ContractException.conflict("HOLD_EXPIRED", "Đã hết thời gian giữ sân. Vui lòng đặt lại.");
+        }
+        collections.getObject().recordCollection(booking.getId(), "online", "simulated-payment");
+        confirmPaid(actor, locked, "Thanh toán online (giả lập)");
+        return views.view(booking, actor, true);
     }
 
     /** Xác nhận thu tiền và chuyển cả sân lẫn HLV sang trạng thái xác nhận. */
-    private void confirmPaid(long accountId, Locked locked, String reason) {
+    private void confirmPaid(Actor actor, Locked locked, String reason) {
         var booking = locked.booking();
         var now = locked.decision().nowUtc();
         orders.markCollected(booking.getId());
-        ledger.consume(orders.find(booking.getId()).orElseThrow().orderId());
         if (booking.isHeld()) {
             var before = booking.getStatus();
             transition(() -> booking.confirm(now));
@@ -410,10 +429,10 @@ public class BookingService {
                     UPDATE dbo.court_allocation SET allocation_status = 'allocated', hold_expires_at = NULL
                     WHERE booking_id = ? AND allocation_status = 'held'
                     """, booking.getId());
-            histories.save(new BookingHistory(booking.getId(), accountId, BookingEvents.CONFIRMED, now,
+            histories.save(new BookingHistory(booking.getId(), actor.accountId(), BookingEvents.CONFIRMED, now,
                     before, booking.getStatus(), reason));
         } else {
-            histories.save(new BookingHistory(booking.getId(), accountId, BookingEvents.COLLECTED, now,
+            histories.save(new BookingHistory(booking.getId(), actor.accountId(), BookingEvents.COLLECTED, now,
                     booking.getStatus(), booking.getStatus(), reason));
         }
     }

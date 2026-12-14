@@ -7,3 +7,8 @@ server:
     session:
       cookie:
         secure: false
+
+booking:
+  # Simulated online payment for local development when VNPay keys are absent.
+  simulated-payment:
+    enabled: true

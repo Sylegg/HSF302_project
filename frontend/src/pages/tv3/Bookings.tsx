@@ -2,6 +2,7 @@ import { bookingCode, seriesCode } from '../../utils/format';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CalendarClock, CalendarPlus, Repeat } from 'lucide-react';
+import { applyMyVoucher, voucherUnusableReason } from '../../api/finance';
 import { api, ApiError, bookBranch, localDate, opsBranch, quotePath, vnd } from '../../api/tv2';
 import type { DayAvailability, Availability, BranchOption, CourtType } from '../../api/tv2';
 import { badgeKey, bookingApi, fmtDate, fmtDateTime, addMinutes, newRequestId, page, slotText,
@@ -88,13 +89,17 @@ function NewBookingForm() {
   const quote = useJson<Availability>(ready ? quotePath(branchId, { courtTypeId, date, startTime, endTime, courtCount,
     ...coachQuery(coach) }) : null);
   const total = Number(quote.data?.quote?.total ?? 0);
-  const vouchers = wallet.data?.vouchers.filter(item => item.status === 'available'
-    && Number(item.discountAmount) < total && offers.data?.some(offer =>
-      offer.voucherOfferId === item.voucherOfferId && Number(offer.minOrderAmount) <= total)) ?? [];
+  const voucherRows = (wallet.data?.vouchers ?? []).map(item => ({
+    item,
+    reason: total > 0 ? voucherUnusableReason(item, offers.data ?? [], total, true) : 'Chưa có tạm tính',
+  }));
+  const vouchers = total > 0 ? voucherRows.filter(row => !row.reason).map(row => row.item) : [];
+  const blockedVouchers = total > 0 ? voucherRows.filter(row => row.reason) : [];
   const selected = voucherChoice === undefined
     ? vouchers.find(item => item.voucherOfferId === params.get('offer'))
     : vouchers.find(item => item.voucherId === voucherChoice);
-  const expectedTotal = String(total - Number(selected?.discountAmount ?? 0));
+  const discount = mode === 'online' && selected ? Number(selected.discountAmount) : 0;
+  const expectedTotal = String(total - discount);
   const payload = { branchId, courtTypeId, date, startTime, endTime, courtCount: Number(courtCount), collectionMode: mode,
     coachSlot: coach.coachId ? coach : undefined, voucherId:selected?.voucherId, expectedTotal };
   const bookingRequestId = useRequestId(payload);
@@ -114,6 +119,9 @@ function NewBookingForm() {
     void save.write(async () => {
       try {
         const created = await bookingApi.create({ ...payload, bookingRequestId });
+        if (mode === 'online' && selected?.voucherId && created.orderId) {
+          await applyMyVoucher(created.orderId, selected.voucherId);
+        }
         navigate('/bookings/' + created.bookingId, { replace:true });
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) {
@@ -168,6 +176,13 @@ function NewBookingForm() {
             options={[{value:'',label:'Không dùng voucher'}, ...vouchers.map(item => ({
               value:item.voucherId,label:'#' + item.voucherId + ' · Giảm ' + vnd(item.discountAmount)
             }))]} />
+          {blockedVouchers.length > 0 && (
+            <ul className="text-sm text-ink-secondary space-y-1">
+              {blockedVouchers.map(row => (
+                <li key={row.item.voucherId}>#{row.item.voucherId} · Giảm {vnd(row.item.discountAmount)} · {row.reason}</li>
+              ))}
+            </ul>
+          )}
           {!selected && (voucherChoice ?? params.get('offer')) && !wallet.loading && !offers.loading &&
             <p role="status">Voucher đã chọn chưa có trong ví hoặc không áp dụng được cho đơn này.</p>}
           </fieldset>
@@ -182,8 +197,8 @@ function NewBookingForm() {
           {review && <fieldset className="space-y-3" disabled={save.pending}>
             <legend className="font-semibold">Chọn phương thức thanh toán</legend>
             <label className="flex gap-2"><input type="radio" name="mode" checked={mode === 'online'}
-              disabled={!gateway.data?.enabled} onChange={() => setMode('online')} />
-              VNPay sandbox · {gateway.data?.enabled ? 'Giữ sân tối đa 15 phút' : 'Chưa cấu hình'}</label>
+              disabled={!gateway.data?.enabled && !import.meta.env.DEV} onChange={() => setMode('online')} />
+              VNPay sandbox · {gateway.data?.enabled ? 'Giữ sân tối đa 15 phút' : 'Chưa cấu hình cổng thanh toán'}</label>
             <label className="flex gap-2"><input type="radio" name="mode" checked={mode === 'at_venue'}
               onChange={() => setMode('at_venue')} />Trả tại sân trước khi check-in</label>
             <Button type="button" variant="secondary" onClick={() => setReview(false)}>Sửa lựa chọn</Button>
@@ -206,7 +221,8 @@ function NewBookingForm() {
                   ? 'HLV không rảnh trong khung đã chọn' : 'Không đủ sân trống'}
               description={`Số sân trống: ${quote.data.availableCourtCount}`} />
             {quote.data.quote?.coachFee && <p className="text-sm text-ink-secondary">Phí HLV {vnd(quote.data.quote.coachFee)}</p>}
-            {selected && <p>Giảm voucher −{vnd(selected.discountAmount)}</p>}
+            {discount > 0 && selected && <p>Giảm voucher −{vnd(selected.discountAmount)}</p>}
+            {selected && mode !== 'online' && <p className="text-sm text-ink-secondary">Voucher chỉ áp dụng khi thanh toán online.</p>}
             {quote.data.quote && <div className="flex items-baseline justify-between pt-2 border-t border-line">
               <span className="text-sm text-ink-secondary">Tạm tính</span>
               <span className="text-2xl font-bold text-brand num-tabular">{vnd(expectedTotal)}</span>
@@ -352,9 +368,16 @@ function BookingList({ status, tabId }: { status: string; tabId: string }) {
           </Cell>
           <Cell><BookingStatusBadge status={b.status} courtInUse={b.courts?.some(court => court.allocationStatus === 'in_use')} /></Cell>
           <Cell>
-            <Link className="inline-flex items-center gap-1 text-brand font-semibold hover:underline whitespace-nowrap" to={'/bookings/' + b.bookingId}>
-              Chi tiết <ArrowRight size={14} />
-            </Link>
+            <div className="flex flex-col items-start gap-1">
+              <Link className="inline-flex items-center gap-1 text-brand font-semibold hover:underline whitespace-nowrap" to={'/bookings/' + b.bookingId}>
+                Chi tiết <ArrowRight size={14} />
+              </Link>
+              {b.status === 'held' && !b.paid && b.collectionMode === 'online' && b.orderId && (
+                <Link className="text-sm font-semibold text-brand hover:underline whitespace-nowrap" to={`/orders/${b.orderId}/payment`}>
+                  Thanh toán
+                </Link>
+              )}
+            </div>
           </Cell>
         </tr>)}
       </Table>
@@ -436,8 +459,8 @@ export function BookingDetailModal({
   onChanged?: () => void;
   onOpenSeries?: (seriesId: string) => void;
 }) {
-  const paymentIntent = useRef<string>();
-  const booking = useRemote<Booking>('/bookings/' + encodeURIComponent(id), loadBookingDetail, id, true);
+  const navigate = useNavigate();
+  const booking = useJson<Booking>('/bookings/' + encodeURIComponent(id), id, true);
   const [returnParams] = useSearchParams();
   const providerResponse = returnParams.get('vnp_ResponseCode');
   const action = useWrite();
@@ -564,17 +587,14 @@ export function BookingDetailModal({
                 ? 'Đang chờ máy chủ xác minh khoản thu. Nếu đã bị trừ tiền, vui lòng không thanh toán lại.'
                 : 'Chưa ghi nhận thanh toán. Bạn có thể thử lại trong thời gian giữ sân.'}</p>
             )}
-            {!operator && b.status === 'held' && !b.paid && b.orderId && providerResponse !== '00' &&
-              (!b.holdExpiresAt || Date.parse(b.holdExpiresAt) > Date.now()) &&
-              <Button fullWidth loading={action.pending} onClick={() => run(async () => {
-                const result = await api<{redirectUrl:string}>('/orders/' + b.orderId + '/payment-attempts', 'POST',
-                  {requestReference:paymentIntent.current ??= newRequestId()});
-                paymentIntent.current = undefined;
-                const url = new URL(result.redirectUrl);
-                if (url.origin !== 'https://sandbox.vnpayment.vn') throw new Error('VNPay URL');
-                window.location.assign(url.href);
-              })}>{providerResponse ? 'Thử lại qua VNPay' : 'Thanh toán qua VNPay'}</Button>}
-            {active && ['held', 'confirmed'].includes(b.status) && <Button fullWidth variant="secondary"
+            {!operator && b.orderId && b.status === 'held' && !b.paid && b.collectionMode === 'online' && providerResponse !== '00' && (
+              <Button fullWidth onClick={() => { onClose(); navigate(`/orders/${b.orderId}/payment`); }}>
+                {providerResponse ? 'Thử lại thanh toán' : 'Thanh toán online'}
+              </Button>
+            )}
+            {import.meta.env.DEV && !operator && b.status === 'held' && !b.paid && <Button fullWidth variant="secondary" loading={action.pending}
+              onClick={() => run(() => bookingApi.pay(b.bookingId))}>Thanh toán (mô phỏng)</Button>}
+            {cancellable && ['held', 'confirmed'].includes(b.status) && <Button fullWidth variant="secondary"
               onClick={() => setMoveOpen(true)}>Đổi lịch</Button>}
             {cancellable && <Button fullWidth variant="danger" onClick={() => setCancelOpen(true)}>Hủy booking</Button>}
             {!active && b.status !== 'held' && <p className="text-sm text-ink-secondary">Không còn thao tác khả dụng cho booking này.</p>}
