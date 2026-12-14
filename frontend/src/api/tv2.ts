@@ -3,8 +3,14 @@ type Problem = { status?: number; code?: string; title?: string; detail?: string
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly problem?: Problem) {
-    super(problem?.detail || problem?.title || `Yêu cầu thất bại (HTTP ${status}).`);
+    super(problem?.detail || 'Không thể thực hiện yêu cầu.');
   }
+}
+
+function userDetail(value?: string) {
+  const text = value?.trim();
+  if (!text || !/[À-ỹ]/.test(text) || /\b(?:HTTP|CSRF|SQL|JDBC|DECIMAL|Exception|[45]\d{2}\s+(?:Conflict|Forbidden|Not Found))\b|^(?:Lỗi\s*)?[45]\d{2}\b/i.test(text)) return undefined;
+  return text;
 }
 
 export function apiMessage(error: unknown) {
@@ -18,19 +24,44 @@ export function apiMessage(error: unknown) {
   if (error.problem?.code === 'INVALID_CREDENTIALS') {
     return 'Số điện thoại/email hoặc mật khẩu không chính xác.';
   }
-  const fields = error.problem?.fieldErrors?.map(({ field, message }) => `${field}: ${message}`).join(' ');
-  if (fields) return fields;
+  const fields = [...new Set(Object.values(apiFieldErrors(error)))];
+  if (fields.length) return fields.join(' ');
   if (error.status === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
-  if (error.status === 403) return 'Bạn không có quyền thao tác hoặc phiên CSRF đã hết hiệu lực.';
-  if (error.status >= 500 && !error.problem?.detail) {
-    return 'Backend chưa phản hồi. Vui lòng thử lại sau khi máy chủ sẵn sàng.';
-  }
-  return error.message;
+  if (error.status === 403) return 'Bạn không có quyền thực hiện thao tác này.';
+  if (error.status === 429) return 'Bạn đã gửi quá nhiều yêu cầu. Vui lòng chờ một lát rồi thử lại.';
+  if (error.status >= 500) return 'Hệ thống tạm thời chưa xử lý được yêu cầu. Vui lòng thử lại sau.';
+  const detail = userDetail(error.problem?.detail);
+  if (detail) return detail;
+  if (error.problem?.code === 'SCHEDULE_CONFLICT') return 'Khung giờ này vừa có người đặt. Vui lòng chọn giờ khác.';
+  if (error.status === 404) return 'Không tìm thấy thông tin bạn yêu cầu.';
+  if (error.status === 409) return 'Dữ liệu đã thay đổi. Vui lòng tải lại và kiểm tra trước khi tiếp tục.';
+  if (error.status === 400 || error.status === 422) return 'Vui lòng kiểm tra lại thông tin đã nhập.';
+  return 'Không thể thực hiện yêu cầu. Vui lòng thử lại.';
 }
 
 export function apiFieldErrors(error: unknown): Record<string, string> {
   if (!(error instanceof ApiError)) return {};
-  return Object.fromEntries((error.problem?.fieldErrors || []).map(({ field, message }) => [field, message]));
+  return Object.fromEntries((error.problem?.fieldErrors || []).map(({ field, message }) =>
+    [field, userDetail(message) ?? 'Vui lòng kiểm tra lại thông tin đã nhập.']));
+}
+
+// Normalize only catalog labels from the development seed. Keep identifiers and user input intact.
+const catalogNames = new Map([
+  ['Chi nhánh Demo', 'Chi nhánh trung tâm'],
+  ['Sân tiêu chuẩn Demo', 'Sân tiêu chuẩn'],
+  ['Sân thi đấu Demo', 'Sân thi đấu'],
+  ['Vợt Demo', 'Vợt'],
+  ['Nước Demo', 'Nước'],
+  ['HLV Demo', 'Huấn luyện viên'],
+  ['DEMO-01', 'Sân 01'],
+  ['DEMO-02', 'Sân 02'],
+]);
+
+function catalogLabel(key: string, value: unknown) {
+  if (typeof value !== 'string' || !/^(name|branchName|courtTypeName|courtCode|coachName|serviceName|offeringName)$/.test(key)) {
+    return value;
+  }
+  return catalogNames.get(value) ?? value;
 }
 
 type Csrf = { headerName: string; token: string };
@@ -58,7 +89,7 @@ export async function api<T>(path: string, method: Method = 'GET', data?: unknow
   if (!response.headers.get('content-type')?.includes('application/json')) {
     throw new Error('Expected a JSON API response');
   }
-  return response.json();
+  return JSON.parse(await response.text(), catalogLabel) as T;
 }
 
 export type Id = string;

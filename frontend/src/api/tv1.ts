@@ -1,3 +1,4 @@
+import { bookingCode } from '../utils/format';
 import type { Branch, Order, OrderLineItem, ServiceCatalogItem, UserAccount } from '../types/domain';
 import { list, type Id } from './tv2';
 
@@ -181,7 +182,7 @@ export function toOrder(order: OrderRecord, offerings: OfferingRecord[] = []): L
     type: order.orderKind === 'principal' ? 'main'
       : order.orderKind === 'additional' ? 'supplementary' : 'standalone',
     bookingId: order.bookingId == null ? undefined : String(order.bookingId),
-    bookingCode: order.bookingId == null ? undefined : `BK-${order.bookingId}`,
+    bookingCode: order.bookingId == null ? undefined : bookingCode(order.bookingId),
     customerId: order.customerAccountId == null ? undefined : String(order.customerAccountId),
     customerName: order.serviceGuestName || (order.customerAccountId == null
       ? 'Khách tại sân' : `Tài khoản #${order.customerAccountId}`),

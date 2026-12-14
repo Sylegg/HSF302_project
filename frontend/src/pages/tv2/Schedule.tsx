@@ -1,3 +1,4 @@
+import { bookingCode } from '../../utils/format';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Wrench } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -192,7 +193,7 @@ function ScheduleDay({schedule, branchId, date, navigate, refresh, timing, refre
               const range = `${timeFormat.format(new Date(allocation.startsAt))}–${timeFormat.format(new Date(allocation.endsAt))}`;
               if (allocation.tournamentId) return {id, kind: 'tournament', title: `Giải #${allocation.tournamentId} · Trận ${allocation.matchNo} · ${range}`, select: selectAllocation};
               if (allocation.bookingId) return {id, kind: allocation.status === 'held' ? 'held' : allocation.status === 'in_use' ? 'playing' : 'booked',
-                title: `Booking #${allocation.bookingId} · ${range}`, select: selectAllocation};
+                title: `Booking ${bookingCode(allocation.bookingId)} · ${range}`, select: selectAllocation};
               return {id, kind: 'maintenance', title: `Bảo trì — ${allocation.maintenanceReason} · ${range}`, select: selectAllocation};
             });
             const open = scheduleCellIsOpen(schedule, court, minutes);
@@ -225,7 +226,7 @@ function ScheduleDay({schedule, branchId, date, navigate, refresh, timing, refre
 function BookingModal({cell, bookingId, onClose, onOpen}: {cell: ScheduleCell; bookingId: string; onClose: () => void; onOpen: () => void}) {
   const allocation = cell.allocation;
   const booking = useJson<Booking>('/bookings/' + encodeURIComponent(bookingId), allocation?.status);
-  return <Modal open onClose={onClose} title={`Booking #${bookingId}`}
+  return <Modal open onClose={onClose} title={`Booking ${bookingCode(bookingId)}`}
     description={allocation && `Sân ${cell.court.courtCode} · ${timeFormat.format(new Date(allocation.startsAt))}–${timeFormat.format(new Date(allocation.endsAt))}`}
     footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button>
       <Button onClick={onOpen}>Xử lý Check-in / Check-out</Button></>}>

@@ -1,3 +1,4 @@
+import { bookingCode } from '../utils/format';
 import { useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { branchOrdersPath, type OrderRecord } from '../api/tv1';
@@ -34,7 +35,7 @@ function OrderPayment({staff}: {staff:boolean}) {
         ? <p>Đơn chưa sẵn sàng hoặc đã đóng.</p>
         : o.orderKind === 'principal' && o.bookingId
           ? <p><Link className={link} to={staff ? '/ops/bookings?detailBookingId='+o.bookingId+'&branchId='+o.branchId : '/bookings/'+o.bookingId}>
-              Mở lịch #{o.bookingId} để kiểm tra và thanh toán
+              Mở lịch {bookingCode(o.bookingId)} để kiểm tra và thanh toán
             </Link></p>
           : !staff ? <p>Vui lòng thanh toán đơn dịch vụ tại quầy.</p>
           : <form key={path} className="flex gap-3 flex-wrap" onSubmit={event=>{

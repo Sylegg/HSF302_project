@@ -65,7 +65,7 @@ export function Notice({ error, retry }: { error: unknown; retry?: () => void })
   const status = error instanceof ApiError ? error.status : 0;
   return <div role="alert" className="space-y-2">
     <InlineBanner tone={status === 409 ? 'warning' : 'danger'}
-      title={status ? `HTTP ${status}` : 'Không tải được dữ liệu'} description={apiMessage(error)} />
+      title={apiMessage(error)} />
     {retry && <Button onClick={retry} variant="secondary">Thử lại</Button>}
   </div>;
 }
@@ -106,8 +106,7 @@ export function VenueNotice({error, retry, role}: {error: unknown; retry?: () =>
   } else if (status === 409 || status === 422) {
     title = code === 'SCHEDULE_CONFLICT' ? 'Khung giờ có lịch đang sử dụng'
       : status === 422 ? 'Dữ liệu chưa hợp lệ' : 'Thao tác xung đột với dữ liệu hiện có';
-    description = detail && /[À-ỹ]/.test(detail) && !/\b(?:HTTP|DECIMAL|CSRF|SQL|JDBC)\b/i.test(detail)
-      ? detail : 'Vui lòng kiểm tra lại thông tin đã chọn.';
+    description = apiMessage(error);
   }
   return <div role="alert" className="space-y-2">
     <InlineBanner tone={status === 409 ? 'warning' : 'danger'} title={title} description={description}/>

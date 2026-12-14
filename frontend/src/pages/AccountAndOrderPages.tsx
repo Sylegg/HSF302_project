@@ -108,8 +108,8 @@ export const AdminAccountsPage: React.FC = () => {
     return (
       <ErrorStateScreen
         code="403"
-        title="403 — Chỉ Quản trị viên (Admin) mới được quản lý tài khoản"
-        description="Nhân viên vận hành hoặc Khách hàng không có quyền xem danh sách tài khoản hệ thống. Bạn có thể chuyển sang vai trò Admin ở thanh Demo góc dưới phải để kiểm thử."
+        title="Chỉ quản trị viên mới được quản lý tài khoản"
+        description="Bạn có thể quay về trang chủ để tiếp tục."
       />
     );
   }

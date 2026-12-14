@@ -71,7 +71,10 @@ public final class BookingApi {
                               String walkInName, String walkInPhone, String occurrenceId, String seriesId,
                               Instant confirmedAt, Instant checkedInAt, Instant checkedOutAt,
                               boolean fullRefundEligible, List<PriceBlockView> priceBlocks,
-                              List<HistoryView> history) {}
+                              List<HistoryView> history, PriceSummary priceSummary) {}
+
+    public record PriceSummary(String courtFee, String coachFee, String rentals, String sales,
+                               String voucherDiscount, String total) {}
 
     public record PreviewOccurrence(Slot originalSlot, Slot proposedSlot, boolean available, String quote,
                                     String conflictCode, String conflictMessage, String proposedQuote) {}

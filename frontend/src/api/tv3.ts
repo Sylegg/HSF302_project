@@ -23,6 +23,8 @@ export type Booking = {
   walkInPhone?: string | null; occurrenceId?: Id | null; seriesId?: Id | null; confirmedAt?: string | null;
   checkedInAt?: string | null; checkedOutAt?: string | null; fullRefundEligible: boolean;
   priceBlocks?: PriceBlock[] | null; history?: HistoryEntry[] | null;
+  priceSummary?: { courtFee: Money; coachFee: Money; rentals: Money; sales: Money;
+    voucherDiscount: Money; total: Money } | null;
 };
 
 export type WeeklySlot = { isoWeekday: number; startTime: string; endTime: string };

@@ -240,7 +240,7 @@ export const LoginPage: React.FC = () => {
             </p>
             {import.meta.env.DEV && (
               <div className="pt-4 border-t border-line space-y-2.5">
-                <p className="text-xs font-semibold text-ink-secondary">Tài khoản demo:</p>
+                <p className="text-xs font-semibold text-ink-secondary">Chọn nhanh tài khoản</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {LOGIN_ACCOUNTS.map((account) => (
                     <button

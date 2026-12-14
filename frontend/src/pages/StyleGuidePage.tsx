@@ -96,7 +96,7 @@ export const StyleGuidePage: React.FC = () => {
           { id: 'controls', label: '2. Nút, Ô nhập & OTP' },
           { id: 'badges', label: '3. Badge, Thẻ số & Tiến trình' },
           { id: 'schedule', label: '4. Lưới lịch sân 30 phút' },
-          { id: 'states', label: '5. Trạng thái Rỗng & Lỗi (403/404/409)' },
+          { id: 'states', label: '5. Trạng thái trống và lỗi' },
         ]}
         activeId={activeTab}
         onChange={setActiveTab}
@@ -385,13 +385,13 @@ export const StyleGuidePage: React.FC = () => {
                   variant={previewErrCode === code ? 'primary' : 'secondary'}
                   onClick={() => setPreviewErrCode(code)}
                 >
-                  Mã lỗi {code}
+                  {code === '403' ? 'Hạn chế truy cập' : code === '404' ? 'Không tìm thấy' : 'Trùng lịch'}
                 </Button>
               ))}
             </div>
             <ErrorStateScreen
               code={previewErrCode}
-              onRetryOrBack={() => addToast(`Đã xử lý hành động khôi phục từ màn hình ${previewErrCode}`, 'info')}
+              onRetryOrBack={() => addToast('Đã thực hiện thao tác khôi phục', 'info')}
             />
           </div>
         </div>
