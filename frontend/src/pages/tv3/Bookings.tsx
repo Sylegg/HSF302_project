@@ -298,9 +298,16 @@ function BookingList({ status, tabId }: { status: string; tabId: string }) {
           </Cell>
           <Cell><BookingStatusBadge status={b.status} courtInUse={b.courts?.some(court => court.allocationStatus === 'in_use')} /></Cell>
           <Cell>
-            <Link className="inline-flex items-center gap-1 text-brand font-semibold hover:underline whitespace-nowrap" to={'/bookings/' + b.bookingId}>
-              Chi tiết <ArrowRight size={14} />
-            </Link>
+            <div className="flex flex-col items-start gap-1">
+              <Link className="inline-flex items-center gap-1 text-brand font-semibold hover:underline whitespace-nowrap" to={'/bookings/' + b.bookingId}>
+                Chi tiết <ArrowRight size={14} />
+              </Link>
+              {b.status === 'held' && !b.paid && b.collectionMode === 'online' && b.orderId && (
+                <Link className="text-sm font-semibold text-brand hover:underline whitespace-nowrap" to={`/orders/${b.orderId}/payment`}>
+                  Thanh toán
+                </Link>
+              )}
+            </div>
           </Cell>
         </tr>)}
       </Table>
@@ -363,6 +370,7 @@ export function BookingDetailModal({
   onChanged?: () => void;
   onOpenSeries?: (seriesId: string) => void;
 }) {
+  const navigate = useNavigate();
   const booking = useJson<Booking>('/bookings/' + encodeURIComponent(id));
   const action = useWrite();
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -459,7 +467,12 @@ export function BookingDetailModal({
           <aside className="card-surface p-5 space-y-3">
             <h3 className="font-semibold">Thao tác</h3>
             <Notice error={action.error} />
-            {import.meta.env.DEV && !operator && b.status === 'held' && !b.paid && <Button fullWidth loading={action.pending}
+            {!operator && b.orderId && b.status === 'held' && !b.paid && b.collectionMode === 'online' && (
+              <Button fullWidth onClick={() => { onClose(); navigate(`/orders/${b.orderId}/payment`); }}>
+                Thanh toán online
+              </Button>
+            )}
+            {import.meta.env.DEV && !operator && b.status === 'held' && !b.paid && <Button fullWidth variant="secondary" loading={action.pending}
               onClick={() => run(() => bookingApi.pay(b.bookingId))}>Thanh toán (mô phỏng)</Button>}
             {cancellable && ['held', 'confirmed'].includes(b.status) && <Button fullWidth variant="secondary"
               onClick={() => setMoveOpen(true)}>Đổi lịch</Button>}

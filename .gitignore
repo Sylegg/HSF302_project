@@ -33,3 +33,6 @@ docs/guides/
 /backend/pom.swagger.xml
 /backend/target-swagger/
 /backend/src/local/
+
+# Local implementation notes
+/PAYMENT_LOYALTY_NOTES.md

@@ -16,6 +16,7 @@ import { useApp } from '../context/AppContext';
 import { useAccountSession } from '../context/foundationSessionContext';
 import { api, apiFieldErrors, apiMessage, list } from '../api/tv2';
 import { branchOfferingsPath, branchOrdersPath, toBranch, toManagedAccount, toOrder, toService } from '../api/tv1';
+import { syncBranchPayment, syncMyPayment } from '../api/finance';
 import type { AccountRecord, LiveOrder, OfferingRecord, OrderRecord } from '../api/tv1';
 import { useBranchScope } from '../context/BranchScope';
 import {
@@ -631,7 +632,23 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
     setApiError('');
 
     api<OrderRecord[]>('/orders/me', 'GET', undefined, controller.signal)
-      .then(rows => { if (!controller.signal.aborted) setApiOrders(rows.map(row => toOrder(row))); })
+      .then(async rows => {
+        if (controller.signal.aborted) return;
+        const waiting = rows.filter(row => row.orderStatus === 'awaiting_collection' && !row.collection);
+        let current = rows;
+        if (waiting.length > 0) {
+          for (const row of waiting) {
+            if (controller.signal.aborted) return;
+            await syncMyPayment(String(row.id), controller.signal).catch(error => {
+              if (controller.signal.aborted) throw error;
+              return null;
+            });
+          }
+          if (controller.signal.aborted) return;
+          current = await api<OrderRecord[]>('/orders/me', 'GET', undefined, controller.signal);
+        }
+        if (!controller.signal.aborted) setApiOrders(current.map(row => toOrder(row)));
+      })
       .catch(error => { if (!controller.signal.aborted) setApiError(apiMessage(error)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -1091,10 +1108,21 @@ export const OrderDetailModal: React.FC<{
         api<OrderRecord>(`/orders/me/${encodeURIComponent(id)}`, 'GET', undefined, controller.signal),
         list<OfferingRecord>(`/orders/me/${encodeURIComponent(id)}/service-offerings`, controller.signal),
       ])
-        .then(([row, customerServiceOfferings]) => {
+        .then(async ([row, customerServiceOfferings]) => {
           if (controller.signal.aborted) return;
+          let current = row;
+          if (current.orderStatus === 'awaiting_collection' && !current.collection) {
+            await syncMyPayment(id, controller.signal).catch(error => {
+              if (controller.signal.aborted) throw error;
+              return null;
+            });
+            if (controller.signal.aborted) return;
+            current = await api<OrderRecord>(`/orders/me/${encodeURIComponent(id)}`, 'GET', undefined, controller.signal);
+          }
           setCustomerOfferings(customerServiceOfferings);
-          setOrder(toOrder(row, customerServiceOfferings));
+          const mapped = toOrder(current, customerServiceOfferings);
+          setOrder(mapped);
+          if (current !== row) onOrderUpdated?.(mapped);
         })
         .catch(error => {
           if (!controller.signal.aborted) setApiError(apiMessage(error));
@@ -1114,10 +1142,22 @@ export const OrderDetailModal: React.FC<{
       Promise.all([
         api<OrderRecord>(`${branchOrdersPath(branchId)}/${encodeURIComponent(id)}`, 'GET', undefined, controller.signal),
         list<OfferingRecord>(branchOfferingsPath(branchId), controller.signal),
-      ]).then(([row, branchOfferings]) => {
+      ]).then(async ([row, branchOfferings]) => {
         if (controller.signal.aborted) return;
+        let current = row;
+        if (current.orderStatus === 'awaiting_collection' && !current.collection) {
+          await syncBranchPayment(branchId, id, controller.signal).catch(error => {
+            if (controller.signal.aborted) throw error;
+            return null;
+          });
+          if (controller.signal.aborted) return;
+          current = await api<OrderRecord>(
+            `${branchOrdersPath(branchId)}/${encodeURIComponent(id)}`, 'GET', undefined, controller.signal);
+        }
         setOfferings(branchOfferings);
-        setOrder(toOrder(row, branchOfferings));
+        const mapped = toOrder(current, branchOfferings);
+        setOrder(mapped);
+        if (current !== row) onOrderUpdated?.(mapped);
       }).catch(error => {
         if (!controller.signal.aborted) setApiError(apiMessage(error));
       }).finally(() => {
@@ -1227,9 +1267,19 @@ export const OrderDetailModal: React.FC<{
         footer={
           <div className="w-full flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
+              {order && order.paymentStatus === 'unpaid' && !order.collectionUnverified && role === 'Customer' && (
+                <Button variant="primary" size="sm" onClick={() => navigate(`/orders/${order.id}/payment`)}>
+                  Thanh toán online
+                </Button>
+              )}
+              {order && order.paymentStatus === 'unpaid' && !order.collectionUnverified && isStaffOrAdmin && (
+                <Button variant="primary" size="sm" onClick={() => navigate(`/ops/orders/${order.id}/collections?branchId=${encodeURIComponent(order.branchId)}`)}>
+                  Ghi thu tại quầy
+                </Button>
+              )}
               {order && role === 'Customer' && order.bookingId && (
                 <Button
-                  variant="primary"
+                  variant={order.paymentStatus === 'unpaid' && !order.collectionUnverified ? 'secondary' : 'primary'}
                   size="sm"
                   leftIcon={<Plus className="w-4 h-4" />}
                   onClick={() => setCustomerRequestOpen(true)}

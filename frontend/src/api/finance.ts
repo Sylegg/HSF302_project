@@ -1,0 +1,232 @@
+import { api, vnd } from './tv2';
+
+export type MoneyValue = string | number;
+
+export type OrderItemView = {
+  id: number | string;
+  itemKind: string;
+  quantity: MoneyValue;
+  unitPrice: MoneyValue;
+  lineAmount: MoneyValue;
+};
+
+export type OrderCollectionView = {
+  financialTransactionId: string;
+  collectedAmount: MoneyValue;
+  currency: string;
+  recordedAt: string;
+  channel?: string | null;
+  refundedAmount: MoneyValue;
+};
+
+export type OrderView = {
+  id: number | string;
+  branchId: number | string;
+  bookingId?: number | string | null;
+  customerAccountId?: number | string | null;
+  serviceGuestName?: string | null;
+  orderKind: string;
+  orderStatus: string;
+  amountDue: MoneyValue;
+  currency: string;
+  createdAt: string;
+  items: OrderItemView[];
+  collection?: OrderCollectionView | null;
+};
+
+export type PaymentStartView = {
+  attemptId: string;
+  orderId: string;
+  attemptStatus: string;
+  redirectUrl?: string | null;
+};
+
+export type PaymentStatusView = {
+  orderId: string;
+  orderStatus: string;
+  collectionStatus: 'collected' | 'uncollected' | string;
+  attemptStatus?: string | null;
+  bookingStatus?: string | null;
+  holdExpiresAt?: string | null;
+};
+
+export type ReconciliationView = {
+  transactionId: string;
+  orderId?: string | null;
+  observedAmount?: string | null;
+  currency?: string | null;
+  reconciliationStatus: string;
+};
+
+export type RefundView = {
+  refundId: string;
+  orderId?: string | null;
+  requestedAmount?: string | null;
+  completedAmount?: string | null;
+  currency?: string | null;
+  outcome: string;
+};
+
+export type VoucherOfferView = {
+  voucherOfferId: string;
+  title: string;
+  pointsCost: number;
+  discountAmount: string;
+  minOrderAmount: string;
+  active: boolean;
+};
+
+export type VoucherView = {
+  voucherId: string;
+  voucherOfferId: string;
+  discountAmount: string;
+  expiresAt: string;
+  status: string;
+};
+
+export type LedgerEntry = {
+  pointTransactionId: string;
+  kind: string;
+  points: number;
+  recordedAt: string;
+};
+
+export type LoyaltyView = {
+  pointsBalance: number;
+  ledger: LedgerEntry[];
+  vouchers: VoucherView[];
+};
+
+const PAY_KEY = 'courtline:vnpay-return';
+
+export type SandboxCard = 'NCB' | 'INTCARD';
+
+export type PendingOnlinePayment = {
+  orderId: string;
+  requestReference: string;
+  attemptId: string;
+  redirectUrl: string;
+  bankCode?: SandboxCard;
+};
+
+export function rememberOnlinePayment(value: PendingOnlinePayment) {
+  sessionStorage.setItem(PAY_KEY, JSON.stringify(value));
+}
+
+export function readOnlinePayment(): PendingOnlinePayment | null {
+  try {
+    const raw = sessionStorage.getItem(PAY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingOnlinePayment;
+    if (!parsed?.orderId || !parsed.requestReference) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearOnlinePayment() {
+  sessionStorage.removeItem(PAY_KEY);
+}
+
+/** Decimal string accepted by the payment and loyalty APIs. */
+export function moneyApi(value: MoneyValue | null | undefined) {
+  if (value == null || value === '') return '0';
+  const text = typeof value === 'number' ? value.toFixed(4) : String(value).trim();
+  const negative = text.startsWith('-');
+  const body = negative ? text.slice(1) : text;
+  const [integer = '0', fraction] = body.split('.');
+  const frac = fraction?.replace(/0+$/, '') ?? '';
+  const whole = integer.replace(/^0+(?=\d)/, '') || '0';
+  return `${negative ? '-' : ''}${frac ? `${whole}.${frac}` : whole}`;
+}
+
+export function showMoney(value: MoneyValue | null | undefined) {
+  if (value == null || value === '') return '—';
+  return vnd(moneyApi(value));
+}
+
+export function showQty(value: MoneyValue) {
+  return moneyApi(value);
+}
+
+export function linesTotal(items: OrderItemView[]) {
+  return items.reduce((sum, item) => sum + Number(moneyApi(item.lineAmount)), 0);
+}
+
+export const myOrderPath = (orderId: string) => `/orders/me/${encodeURIComponent(orderId)}`;
+export const paymentStatusPath = (orderId: string) => `/orders/${encodeURIComponent(orderId)}/payment-status`;
+export const branchOrderPath = (branchId: string, orderId: string) =>
+  `/ops/branches/${encodeURIComponent(branchId)}/orders/${encodeURIComponent(orderId)}`;
+export const branchPaymentStatusPath = (branchId: string, orderId: string) =>
+  `${branchOrderPath(branchId, orderId)}/payment-status`;
+
+export function startOnlinePayment(orderId: string, requestReference: string, bankCode: SandboxCard) {
+  return api<PaymentStartView>(`/orders/${encodeURIComponent(orderId)}/payment-attempts`, 'POST',
+    { requestReference, bankCode });
+}
+
+export function applyMyVoucher(orderId: string, voucherId: string) {
+  return api<OrderView>(`/orders/${encodeURIComponent(orderId)}/voucher`, 'POST', { voucherId });
+}
+
+export function recordCollection(branchId: string, orderId: string, body: {
+  requestReference: string; channel: 'cash' | 'bank_transfer'; observedAmount: string; currency: 'VND'; evidenceRef?: string;
+}) {
+  return api<PaymentStatusView>(`${branchOrderPath(branchId, orderId)}/collections`, 'POST', body);
+}
+
+export function recheckReconciliation(transactionId: string) {
+  return api<ReconciliationView>(`/admin/reconciliation/${encodeURIComponent(transactionId)}/recheck`, 'POST');
+}
+
+export function requestRefund(orderId: string, reason: string, requestedAmount?: string) {
+  return api<RefundView>(`/admin/orders/${encodeURIComponent(orderId)}/refunds`, 'POST', {
+    reason, ...(requestedAmount ? { requestedAmount } : {}),
+  });
+}
+
+export function approveRefund(refundId: string) {
+  return api<RefundView>(`/admin/refunds/${encodeURIComponent(refundId)}/approve`, 'POST');
+}
+
+export function rejectRefund(refundId: string, evidenceRef: string) {
+  return api<RefundView>(`/admin/refunds/${encodeURIComponent(refundId)}/reject`, 'POST', { evidenceRef });
+}
+
+export function recordRefundResult(refundId: string, evidenceRef?: string) {
+  return api<RefundView>(`/admin/refunds/${encodeURIComponent(refundId)}/record-result`, 'POST',
+    evidenceRef ? { evidenceRef } : {});
+}
+
+export function redeemOffer(voucherOfferId: string, redemptionRequestId: string) {
+  return api<VoucherView>('/loyalty/redemptions', 'POST', { redemptionRequestId, voucherOfferId });
+}
+
+export type VnpayCallbackResult = {
+  RspCode: string;
+  Message: string;
+};
+
+/** Forwards the browser return query unchanged. Rebuilding it would break the VNPay signature. */
+export function confirmVnpayReturn(search: string) {
+  const query = search.startsWith('?') ? search : `?${search}`;
+  return api<VnpayCallbackResult>(`/integrations/payments/vnpay/callback${query}`);
+}
+
+export function syncMyPayment(orderId: string, signal?: AbortSignal) {
+  return api<PaymentStatusView>(`${paymentStatusPath(orderId)}?sync=true`, 'GET', undefined, signal);
+}
+
+export function syncBranchPayment(branchId: string, orderId: string, signal?: AbortSignal) {
+  return api<PaymentStatusView>(`${branchPaymentStatusPath(branchId, orderId)}?sync=true`, 'GET', undefined, signal);
+}
+
+export function saveOffer(offerId: string | null, body: {
+  title: string; pointsCost: number; discountAmount: string; minOrderAmount: string; active: boolean;
+}) {
+  return offerId
+    ? api<VoucherOfferView>(`/admin/voucher-offers/${encodeURIComponent(offerId)}`, 'PUT', body)
+    : api<VoucherOfferView>('/admin/voucher-offers', 'POST', body);
+}
+
