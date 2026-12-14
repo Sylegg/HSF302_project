@@ -67,6 +67,27 @@ class BookingLifecycleSqlServerTest {
     }
 
     @Test
+    void customerCannotCancelAfterStaffCollectsAtVenue() {
+        var created = bookings.create(customer, request(today.plusDays(3)));
+        long id = Long.parseLong(created.bookingId());
+        assertThat(bookings.collect(staff, branch, id).paid()).isTrue();
+        assertThatThrownBy(() -> bookings.cancel(customer, id, null))
+                .isInstanceOfSatisfying(ContractException.class, e -> assertThat(e.code()).isEqualTo("VENUE_PAYMENT_COLLECTED"));
+    }
+
+    @Test
+    void paidRecurringSessionBlocksCustomerSeriesCancellation() {
+        var first = today.plusDays(2);
+        var request = seriesRequest(first, first.plusWeeks(1), "09:00", "10:00");
+        var created = recurring.confirm(customer, new RecurringConfirmRequest(request, List.of()));
+        var paid = created.occurrences().getFirst();
+        bookings.collect(staff, branch, Long.parseLong(paid.bookingId()));
+        long seriesId = Long.parseLong(created.seriesId());
+        assertThatThrownBy(() -> recurring.cancelSeries(customer, seriesId, null))
+                .isInstanceOfSatisfying(ContractException.class, e -> assertThat(e.code()).isEqualTo("VENUE_PAYMENT_COLLECTED"));
+    }
+
+    @Test
     void bookingAndRescheduleUseTheSameThirtyDayWindow() {
         var within = today.plusDays(30);
         var later = today.plusDays(31);

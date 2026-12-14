@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { CalendarDays } from 'lucide-react';
 import { SelectInput, TextInput } from '../../components/ui/Primitives';
 import { generateHalfHourSlots } from '../../utils/format';
 import { formatMoneyDraft, parseMoneyDraft } from './money';
@@ -55,16 +56,36 @@ export function VenueDateInput({id, label, value, onChange, hint, required = tru
     : max && parsedDate && parsedDate > max ? `Chọn ngày đến hết ${venueDate(max)}.`
     : required && !display ? 'Nhập ngày.' : '';
   useEffect(() => { input.current?.setCustomValidity(error); }, [error]);
+  function updateDate(display: string) {
+    const parsed = parseDate(display);
+    const iso = parsed && (!min || parsed >= min) && (!max || parsed <= max) ? parsed : '';
+    setDraft({iso, display});
+    onChange(iso);
+  }
   return <TextInput id={id} label={label} value={display} placeholder="dd/MM/yyyy"
+    endControl={
+      <div className="relative flex h-10 w-10 items-center justify-center rounded-control text-brand hover:bg-brand-soft focus-within:ring-2 focus-within:ring-brand">
+        <CalendarDays size={18} aria-hidden="true" />
+        <input type="date" aria-label={`Mở lịch chọn ${label.toLowerCase()}`} title="Chọn ngày trên lịch"
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
+          min={min} max={max} value={value}
+          onClick={event => {
+            if (event.currentTarget.showPicker) {
+              event.preventDefault();
+              event.currentTarget.showPicker();
+            }
+          }}
+          onChange={event => {
+            setTouched(true);
+            updateDate(venueDate(event.currentTarget.value));
+          }} />
+      </div>
+    }
     required={required} hint={hint} error={touched && error ? error : undefined}
     onBlur={() => setTouched(true)} onInvalid={() => setTouched(true)}
     onChange={event => {
       input.current = event.currentTarget;
-      const display = event.target.value;
-      const parsed = parseDate(display);
-      const iso = parsed && (!min || parsed >= min) && (!max || parsed <= max) ? parsed : '';
-      setDraft({iso, display});
-      onChange(iso);
+      updateDate(event.target.value);
     }}/>;
 }
 

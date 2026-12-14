@@ -1,3 +1,4 @@
+import { bookingCode } from '../utils/format';
 import { useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { opsBranch } from '../api/tv2';
@@ -36,7 +37,7 @@ function CourtSchedule({ slots }: { slots: Slot[] }) {
       <table className="w-full whitespace-nowrap text-left text-sm num-tabular [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2.5">
       <thead className="bg-surface-muted"><tr><th className="sticky left-0 bg-surface-muted">Sân</th><th>Chi nhánh</th><th>Booking</th><th>Bắt đầu</th><th>Kết thúc</th><th>Trạng thái</th></tr></thead>
       <tbody>{slots.map((slot, index) => <tr key={index} className="border-t">
-        <td className="sticky left-0 bg-white font-semibold">#{slot.courtId}</td><td>{nameOf(String(slot.branchId))}</td><td>{slot.bookingId ?? '—'}</td>
+        <td className="sticky left-0 bg-white font-semibold">#{slot.courtId}</td><td>{nameOf(String(slot.branchId))}</td><td>{slot.bookingId == null ? '—' : bookingCode(slot.bookingId)}</td>
         <td>{slotFormat.format(new Date(slot.start + 'Z'))}</td>
         <td>{slotFormat.format(new Date(slot.end + 'Z'))}</td><td>{allocationLabel[slot.allocationStatus] ?? slot.allocationStatus}</td>
       </tr>)}</tbody>

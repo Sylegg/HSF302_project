@@ -314,22 +314,22 @@ export const ErrorStateScreen: React.FC<{
     '403': {
       icon: ShieldAlert,
       tone: 'bg-state-danger-bg text-state-danger border-state-danger-border',
-      title: '403 — Không có quyền truy cập khu vực này',
+      title: 'Bạn không có quyền truy cập trang này',
       desc: 'Vai trò hiện tại hoặc phạm vi chi nhánh được phân công của bạn không có quyền thực hiện thao tác này. Nhân viên (Staff) chỉ được thao tác trong chi nhánh được giao.',
       btn: 'Quay về trang phù hợp với vai trò',
     },
     '404': {
       icon: FileQuestion,
       tone: 'bg-surface-muted text-ink-secondary border-line',
-      title: '404 — Không tìm thấy trang hoặc bản ghi',
+      title: 'Không tìm thấy trang hoặc thông tin bạn cần',
       desc: 'Mã Booking, Order hoặc đường dẫn bạn yêu cầu không tồn tại hoặc đã được lưu trữ.',
       btn: 'Quay về trang chính',
     },
     '409': {
       icon: RefreshCw,
       tone: 'bg-state-warning-bg text-state-warning border-state-warning-border',
-      title: '409 — Xung đột lịch sân hoặc trạng thái dữ liệu',
-      desc: 'Khung giờ sân hoặc trạng thái Order vừa được người dùng khác cập nhật trước đó vài giây. Vui lòng tải lại dữ liệu mới nhất trước khi tiếp tục.',
+      title: 'Lịch sân hoặc đơn hàng đã thay đổi',
+      desc: 'Vui lòng tải lại để kiểm tra thông tin mới nhất trước khi tiếp tục.',
       btn: 'Tải lại dữ liệu mới nhất',
     },
   }[code];
