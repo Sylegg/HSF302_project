@@ -44,7 +44,7 @@ const sessionPaths = new Set([
 
 export function FoundationSession({ children }: {children: ReactNode}) {
   const pathname = useLocation().pathname.toLowerCase().replace(/\/+$/, '') || '/';
-  const active = sessionPaths.has(pathname)
+  const active = /^\/coach(?:\/|$)/.test(pathname) || sessionPaths.has(pathname)
     || /^\/(?:ops\/)?orders(?:\/|$)/.test(pathname)
     || /^\/(?:bookings|recurring)(?:\/|$)/.test(pathname)
     || /^\/tournaments\/[^/]+$/.test(pathname)

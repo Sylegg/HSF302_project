@@ -59,7 +59,7 @@ export const AdminAccountsPage: React.FC = () => {
   const [apiError, setApiError] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const [roleTab, setRoleTab] = useState<'all' | 'Staff' | 'Customer'>('all');
+  const [roleTab, setRoleTab] = useState<'all' | 'Staff' | 'Customer' | 'Coach'>('all');
   const [branchFilter, setBranchFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [query, setQuery] = useState('');
@@ -259,11 +259,12 @@ export const AdminAccountsPage: React.FC = () => {
         <Tabs
           tabs={[
             { id: 'all', label: 'Tất cả tài khoản', count: accounts.length },
+            { id: 'Coach', label: 'Huấn luyện viên', count: accounts.filter(a => a.role === 'Coach').length },
             { id: 'Staff', label: 'Nhân viên (Staff)', count: accounts.filter((a) => a.role === 'Staff').length },
             { id: 'Customer', label: 'Khách hàng (Customer)', count: accounts.filter((a) => a.role === 'Customer').length },
           ]}
           activeId={roleTab}
-          onChange={(id) => setRoleTab(id as 'all' | 'Staff' | 'Customer')}
+          onChange={(id) => setRoleTab(id as 'all' | 'Staff' | 'Customer' | 'Coach')}
         />
 
         {/* Filters */}

@@ -231,6 +231,26 @@ END CATCH;
 
 INSERT dbo.voucher_usage (voucher_id, order_id, usage_status, held_at)
 VALUES (@voucher, @order, 'held', SYSUTCDATETIME());
+-- Coach linkage is optional for legacy coach rows and exclusive to one Coach account.
+DECLARE @coach bigint;
+INSERT dbo.coach(branch_id,name,coach_status,current_hourly_price) VALUES (@branch,N'RT Coach','active',100000);
+SET @coach=SCOPE_IDENTITY();
+INSERT dbo.account(role,coach_id,phone_normalized,password_hash,account_status)
+    VALUES ('coach',@coach,N'+12025550191','inert-test-fixture','active');
+BEGIN TRY
+    INSERT dbo.account(role,coach_id,password_hash,account_status) VALUES ('coach',@coach,'inert-test-fixture','active');
+    THROW 51023, 'Expected rejection: duplicate coach account', 1;
+END TRY
+BEGIN CATCH
+    IF ERROR_NUMBER() NOT IN (2601,2627) THROW;
+END CATCH;
+BEGIN TRY
+    UPDATE dbo.account SET role='customer' WHERE coach_id=@coach;
+    THROW 51024, 'Expected rejection: customer linked to coach', 1;
+END TRY
+BEGIN CATCH
+    IF ERROR_NUMBER() <> 547 THROW;
+END CATCH;
 -- Repeated effective voucher use
 BEGIN TRY
     INSERT dbo.voucher_usage (voucher_id, order_id, usage_status, used_at)

@@ -53,6 +53,7 @@ public class SecurityConfiguration {
             var normalized = identifier.strip();
             return accounts.findByPhone(normalized)
                     .or(() -> accounts.findByEmail(normalized.toLowerCase(Locale.ROOT)))
+                    .filter(account -> !"coach".equals(account.getRole()) || accounts.activeCoach(account.getCoachId()) == 1)
                     .map(AccountPrincipal::new)
                     .orElseThrow(() -> new UsernameNotFoundException("Invalid credentials"));
         };
@@ -92,7 +93,7 @@ public class SecurityConfiguration {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/auth/csrf", "/api/v1/foundation/summary",
-                                "/api/v1/rules", "/api/v1/branches", "/api/v1/branches/*/court-types",
+                                "/api/v1/coach-avatars/*", "/api/v1/rules", "/api/v1/branches", "/api/v1/branches/*/court-types",
                                 "/api/v1/branches/*/bookable-coaches", "/api/v1/booking-offers",
                                 "/api/v1/branches/*/availability", "/api/v1/tournaments", "/api/v1/tournaments/*")
                         .permitAll()
@@ -112,7 +113,9 @@ public class SecurityConfiguration {
                             return new AuthorizationDecision("admin".equals(actor.role()) || inScope);
                         })
                         .requestMatchers("/api/v1/ops/**").denyAll()
-                        .anyRequest().authenticated())
+                        .requestMatchers("/api/v1/auth/me").authenticated()
+                        .requestMatchers("/api/v1/coach/**").hasRole("COACH")
+                        .anyRequest().hasAnyRole("ADMIN", "STAFF", "CUSTOMER"))
                 .logout(logout -> logout.logoutUrl("/api/v1/auth/logout")
                         .logoutSuccessHandler((request, response, authentication) ->
                                 response.setStatus(HttpStatus.NO_CONTENT.value())))
@@ -145,6 +148,8 @@ public class SecurityConfiguration {
                 try {
                     valid = accounts.findById(principal.accountId()).filter(account ->
                             account.isActive()
+                            && (!"coach".equals(account.getRole()) || (Objects.equals(account.getCoachId(), principal.coachId())
+                                && accounts.activeCoach(account.getCoachId()) == 1))
                             && Objects.equals(account.getPhone(), principal.getUsername())
                             && Objects.equals(account.getStaffBranchId(), principal.staffBranchId())
                             && authentication.getAuthorities().stream().anyMatch(authority ->

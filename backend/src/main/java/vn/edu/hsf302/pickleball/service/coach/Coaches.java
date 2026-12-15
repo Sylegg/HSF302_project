@@ -43,11 +43,11 @@ public class Coaches {
             throw ContractException.notFound();
         }
         return jdbc.query("""
-                SELECT coach_id, name FROM dbo.coach c WHERE c.branch_id = ? AND coach_status = 'active'
+                SELECT coach_id, name,bio,specialization,experience_years,current_hourly_price FROM dbo.coach c WHERE c.branch_id = ? AND coach_status = 'active'
                   AND EXISTS (SELECT 1 FROM dbo.branch b WHERE b.branch_id = c.branch_id
                               AND b.operating_status = 'active')
                 ORDER BY name, coach_id
-                """, (row, index) -> new CoachOption(Long.toString(row.getLong(1)), row.getString(2)), branch);
+                """, (row, index) -> new CoachOption(Long.toString(row.getLong(1)), row.getString(2),row.getString(3),row.getString(4),(Integer)row.getObject(5,Integer.class),row.getBigDecimal(6).toPlainString()), branch);
     }
 
     /** Tạo hoặc sửa hồ sơ và giữ lịch của các lượt thuê đang có hiệu lực. */
@@ -75,6 +75,8 @@ public class Coaches {
                     UPDATE dbo.coach SET name = ?, coach_status = ?, current_hourly_price = ? WHERE coach_id = ?
                     """, request.name().strip(), request.coachStatus(), request.hourlyPrice(), coach);
         }
+        jdbc.update("UPDATE dbo.coach SET bio=?, specialization=?, experience_years=? WHERE coach_id=?",
+                request.bio(), request.specialization(), request.experienceYears(), coach);
         return read(branch, coach);
     }
 
@@ -146,9 +148,9 @@ public class Coaches {
                 """, (row, index) -> new Hour(row.getInt(1), row.getTime(2).toLocalTime(),
                 row.getTime(3).toLocalTime()), coach);
         return jdbc.query("""
-                SELECT name, current_hourly_price, coach_status FROM dbo.coach WHERE branch_id = ? AND coach_id = ?
+                SELECT name, current_hourly_price, coach_status,bio,specialization,experience_years,(SELECT account_status FROM dbo.account a WHERE a.coach_id=coach.coach_id) linked FROM dbo.coach WHERE branch_id = ? AND coach_id = ?
                 """, (row, index) -> new CoachView(Long.toString(coach), Long.toString(branch), row.getString(1),
-                row.getBigDecimal(2).toPlainString(), row.getString(3), slots), branch, coach)
+                row.getBigDecimal(2).toPlainString(), row.getString(3), slots,row.getString(4),row.getString(5),row.getObject(6,Integer.class),row.getString(7)), branch, coach)
                 .stream().findFirst().orElseThrow(ContractException::notFound);
     }
 
@@ -163,8 +165,8 @@ public class Coaches {
         }
     }
 
-    public record Profile(String name, BigDecimal hourlyPrice, String coachStatus) {}
+    public record Profile(String name, BigDecimal hourlyPrice, String coachStatus,@jakarta.validation.constraints.Size(max=1000) String bio,@jakarta.validation.constraints.Size(max=160) String specialization,@jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(80) Integer experienceYears) {}
     public record Hour(int isoWeekday, LocalTime openTime, LocalTime closeTime) {}
-    public record CoachOption(String coachId, String name) {}
-    public record CoachView(String coachId, String branchId, String name, String hourlyPrice, String coachStatus, List<Hour> slots) {}
+    public record CoachOption(String coachId, String name,String bio,String specialization,Integer experienceYears,String hourlyPrice) {}
+    public record CoachView(String coachId, String branchId, String name, String hourlyPrice, String coachStatus, List<Hour> slots,String bio,String specialization,Integer experienceYears,String linkedStatus) {}
 }
