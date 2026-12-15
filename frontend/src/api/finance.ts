@@ -5,6 +5,8 @@ export type MoneyValue = string | number;
 export type OrderItemView = {
   id: number | string;
   itemKind: string;
+  fulfillmentStatus?: string;
+  serviceName?: string | null;
   quantity: MoneyValue;
   unitPrice: MoneyValue;
   lineAmount: MoneyValue;
@@ -24,6 +26,9 @@ export type OrderView = {
   branchId: number | string;
   bookingId?: number | string | null;
   customerAccountId?: number | string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  voucherDiscount?: number | string | null;
   serviceGuestName?: string | null;
   orderKind: string;
   orderStatus: string;
@@ -58,7 +63,19 @@ export type ReconciliationView = {
   reconciliationStatus: string;
 };
 
+export const refundSources: Record<string, string> = {
+  customer: 'Khách hàng', booking: 'Hủy lịch', admin: 'Quản trị viên',
+};
+
+export const refundOutcomes: Record<string, string> = {
+  requested: 'Chờ duyệt', approved: 'Đã duyệt', reconciliation: 'Đang đối soát',
+  completed: 'Đã hoàn', rejected: 'Đã từ chối',
+};
+
 export type RefundView = {
+  source?: string | null;
+  reason?: string | null;
+  requestedAt?: string | null;
   refundId: string;
   orderId?: string | null;
   requestedAmount?: string | null;
@@ -172,7 +189,7 @@ export function showQty(value: MoneyValue) {
 }
 
 export function linesTotal(items: OrderItemView[]) {
-  return items.reduce((sum, item) => sum + Number(moneyApi(item.lineAmount)), 0);
+  return items.reduce((sum, item) => sum + (item.fulfillmentStatus === 'cancelled' ? 0 : Number(moneyApi(item.lineAmount))), 0);
 }
 
 export const myOrderPath = (orderId: string) => `/orders/me/${encodeURIComponent(orderId)}`;

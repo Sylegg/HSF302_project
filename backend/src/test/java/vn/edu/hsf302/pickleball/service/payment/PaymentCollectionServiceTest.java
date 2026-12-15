@@ -5,8 +5,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.*;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import vn.edu.hsf302.pickleball.dto.Actor;
@@ -14,6 +20,8 @@ import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.PaymentAttemptR
 import vn.edu.hsf302.pickleball.entity.payment.PaymentChannel;
 import vn.edu.hsf302.pickleball.exception.ContractException;
 import vn.edu.hsf302.pickleball.repository.payment.PaymentLedgerStore;
+import vn.edu.hsf302.pickleball.repository.payment.PaymentLedgerStore.AttemptRow;
+import vn.edu.hsf302.pickleball.repository.payment.PaymentLedgerStore.OrderRow;
 import vn.edu.hsf302.pickleball.service.booking.BookingService;
 import vn.edu.hsf302.pickleball.service.order.OrderPaymentPort;
 import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway;
@@ -39,6 +47,29 @@ class PaymentCollectionServiceTest {
                 .isInstanceOfSatisfying(ContractException.class,
                         error -> assertThat(error.code()).isEqualTo("TEMPORARILY_UNAVAILABLE"));
         verifyNoInteractions(ledger);
+    }
+
+    @Test
+    void reopensLiveAttemptWithNewBrowserReference() {
+        var amount = new BigDecimal("100000");
+        var order = new OrderRow(10, 1, null, 9L, "standalone", "awaiting_collection", amount, "VND");
+        var now = LocalDateTime.parse("2026-12-15T02:05:00");
+        var pending = new AttemptRow(33, 10, "online", amount, "old-tab", "HSF33", "pending",
+                Instant.parse("2026-12-15T02:00:00Z"), null);
+        when(gateway.enabled()).thenReturn(true);
+        when(ledger.findOrder(10)).thenReturn(Optional.of(order));
+        when(ledger.lockOrder(10)).thenReturn(Optional.of(order));
+        when(ledger.nowUtc()).thenReturn(now);
+        when(ledger.findLivePendingOnlineAttempt(10, now.minusMinutes(15))).thenReturn(Optional.of(pending));
+        when(gateway.start(any(), anyString())).thenReturn("https://sandbox.vnpayment.vn/test");
+
+        var result = service.startOnline(new Actor(9, "customer", null), 10,
+                new PaymentAttemptRequest("new-tab", "NCB"), "127.0.0.1");
+
+        assertThat(result.created()).isFalse();
+        assertThat(result.view().attemptId()).isEqualTo("33");
+        assertThat(result.view().redirectUrl()).isNotBlank();
+        verify(ledger, never()).insertAttempt(anyLong(), anyString(), any(), anyString(), anyString());
     }
 
     @Test

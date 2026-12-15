@@ -170,7 +170,7 @@ function BranchOperations({ account, adminMode }: { account: Account; adminMode:
 
   return <div className="space-y-5">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-2xl font-semibold text-ink sm:text-[28px]">{adminMode ? 'Quản trị giải đấu' : 'Vận hành giải đấu'}</h1>
+      <h1 className="text-2xl font-semibold text-ink sm:text-[28px]">Quản lý giải đấu</h1>
       <div className="flex flex-wrap items-center gap-3">
         <DemoLink to={adminMode ? '/demo/admin/tournaments' : '/demo/ops/tournaments'} />
         {adminMode && <Button variant="primary" disabled={!branchId || busy} leftIcon={<Plus className="h-4 w-4" />}

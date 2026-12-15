@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { ArrowRight, Calendar, CalendarClock, Search } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, bookBranch, localDate, opsBranch, quotePath, vnd } from '../../api/tv2';
-import type { Account, Availability, BranchOption, Court, CourtType, DayAvailability, DayStartOption, Maintenance, Offering } from '../../api/tv2';
+import type { Account, Availability, BranchOption, Court, CourtType, DayAvailability, DayStartOption, Maintenance } from '../../api/tv2';
 import { Button, InlineBanner, SelectInput, TextInput } from '../../components/ui/Primitives';
 import { useOptionalFoundationSession } from '../../context/foundationSessionContext';
 import { useBranchScope } from '../../context/BranchScope';
@@ -446,25 +446,21 @@ export const AvailabilityPage = () => {
   );
 };
 
-export function OperatorBranch({account, children, activeOnly = false}: {
+export function OperatorBranch({account, children}: {
   account: Account;
   children: (id: string) => React.ReactNode;
-  activeOnly?: boolean;
 }) {
   const { catalog, branchId, chooseBranch } = useBranchScope();
-  const needsActiveBranch = activeOnly && account.role === 'admin';
-  const allBranches = catalog.data ?? [];
-  const choices = needsActiveBranch ? allBranches.filter(branch => branch.operatingStatus === 'active') : allBranches;
-  const id = needsActiveBranch && !choices.some(row => row.branchId === branchId) ? '' : branchId;
+  const choices = catalog.data ?? [];
   return <DataPanel {...catalog}>
-    {account.role === 'admin' && choices.length > 0 && <BranchSelect branches={choices} value={id} onChange={chooseBranch}/>}
-    {!id && (
+    {account.role === 'admin' && choices.length > 0 && <BranchSelect branches={choices} value={branchId} onChange={chooseBranch}/>}
+    {!branchId && (
       <p className="card-surface p-5 text-sm text-ink-secondary">{account.role === 'staff'
         ? 'Tài khoản chưa được phân công chi nhánh.'
         : choices.length ? 'Chọn chi nhánh khả dụng để tiếp tục.'
-        : needsActiveBranch ? 'Không có chi nhánh đang hoạt động.' : 'Chưa có chi nhánh.'}</p>
+        : 'Chưa có chi nhánh.'}</p>
     )}
-    {id && children(id)}
+    {branchId && children(branchId)}
   </DataPanel>;
 }
 
@@ -545,25 +541,4 @@ function MaintenancePanel({branchId, initial}: {branchId:string; initial?: Maint
       </DataPanel>
     </section>
   </div>;
-}
-
-export const OpsOfferingsPage = () => <Access roles={['admin','staff']} venue>{account =>
-  <section className="space-y-6">
-    <Heading title="Dịch vụ tại chi nhánh"/>
-    <OperatorBranch account={account} activeOnly>{id => <BranchOfferings key={id} id={id} role={account.role}/>}</OperatorBranch>
-  </section>}</Access>;
-function BranchOfferings({id, role}: {id:string; role:Account['role']}) {
-  const offerings = useList<Offering>(opsBranch(id) + '/operating-service-offerings');
-  return <DataPanel {...offerings} role={role}>
-    {offerings.data?.length ? (
-      <Table headings={['Dịch vụ','Đơn giá','Khả dụng']}>
-        {offerings.data.map(item => <tr key={item.offeringId}>
-          <Cell>{item.serviceName ?? `Dịch vụ #${item.serviceId}`}</Cell>
-          <Cell>{vnd(item.unitPrice)}{item.unitLabel ? ` / ${item.unitLabel}` : ''}</Cell>
-          <Cell>{item.availabilityStatus === 'available' ? 'Khả dụng' : 'Tạm ngừng'}</Cell></tr>)}
-      </Table>
-    ) : (
-      <p className="card-surface p-5 text-sm text-ink-secondary">Chi nhánh này chưa có dịch vụ được cấu hình</p>
-    )}
-  </DataPanel>;
 }

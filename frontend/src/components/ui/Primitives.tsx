@@ -100,8 +100,8 @@ const STATUS_META: Record<string, { label: string; tone: SemanticTone }> = {
   unpaid: { label: 'Chưa thu', tone: 'warning' },
   partially_refunded: { label: 'Đã hoàn một phần', tone: 'info' },
   refunded: { label: 'Đã hoàn tiền', tone: 'neutral' },
-  main: { label: 'Order chính', tone: 'brand' },
-  supplementary: { label: 'Order bổ sung', tone: 'info' },
+  main: { label: 'Đơn chính', tone: 'brand' },
+  supplementary: { label: 'Đơn bổ sung', tone: 'info' },
   standalone: { label: 'Bán lẻ tại quầy', tone: 'neutral' },
 
   // Service fulfillment
@@ -744,26 +744,31 @@ export const HoldCountdown: React.FC<{
   onExpire?: () => void;
   compact?: boolean;
 }> = ({ initialSeconds = 895, expiresAt, onExpire, compact = false }) => {
-  const [secondsLeft, setSecondsLeft] = useState<number>(() => {
-    if (expiresAt) {
-      return Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
-    }
-    return initialSeconds;
-  });
+  const [fallbackDeadline] = useState(() => Date.now() + initialSeconds * 1000);
+  const deadline = expiresAt ?? fallbackDeadline;
+  const [secondsLeft, setSecondsLeft] = useState(() => Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+  const expireCallback = useRef(onExpire);
+  const notifiedDeadline = useRef<number>();
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timer);
-          onExpire?.();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
+    expireCallback.current = onExpire;
   }, [onExpire]);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    function updateCountdown() {
+      const remaining = Math.max(0, deadline - Date.now());
+      setSecondsLeft(Math.ceil(remaining / 1000));
+      if (remaining > 0) {
+        timer = window.setTimeout(updateCountdown, remaining % 1000 || 1000);
+      } else if (notifiedDeadline.current !== deadline) {
+        notifiedDeadline.current = deadline;
+        expireCallback.current?.();
+      }
+    }
+    updateCountdown();
+    return () => window.clearTimeout(timer);
+  }, [deadline]);
 
   const mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const secs = String(secondsLeft % 60).padStart(2, '0');

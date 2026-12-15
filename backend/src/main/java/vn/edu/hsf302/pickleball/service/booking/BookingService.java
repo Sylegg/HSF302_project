@@ -208,7 +208,7 @@ public class BookingService {
         var result = status == null || status.isBlank()
                 ? bookings.findByCustomerAccountId(actor.accountId(), pageable)
                 : bookings.findByCustomerAccountIdAndStatusIn(actor.accountId(), statuses(status), pageable);
-        return new PageView<>(result.getContent().stream().map(b -> views.view(b, actor, false)).toList(),
+        return new PageView<>(views.summaries(result.getContent(), actor),
                 page.page(), page.size(), result.getTotalElements());
     }
 
@@ -221,7 +221,7 @@ public class BookingService {
         var result = bookings.findByBranchIdAndStartsAtGreaterThanEqualAndStartsAtLessThan(branchId,
                 from.toInstant(ZoneOffset.UTC), to.toInstant(ZoneOffset.UTC),
                 PageRequest.of(page.page(), page.size(), Sort.by("startsAt", "id")));
-        return new PageView<>(result.getContent().stream().map(b -> views.view(b, actor, false)).toList(),
+        return new PageView<>(views.summaries(result.getContent(), actor),
                 page.page(), page.size(), result.getTotalElements());
     }
 
@@ -268,7 +268,7 @@ public class BookingService {
         } else if (fullRefund) {
             refunds.requestRefund(booking.getId(), booking.getConfirmedTotal(),
                     reason == null ? "Hủy trước 24 giờ" : reason);
-            note = "Đủ điều kiện hoàn tiền (hủy trước 24 giờ); đã chuyển yêu cầu hoàn tiền.";
+            note = "Hủy đủ điều kiện hoàn tiền. Xem tiến độ và số tiền đã hoàn trong đơn hàng.";
         } else {
             note = "Hủy trong vòng 24 giờ trước giờ chơi: không hoàn tiền theo chính sách.";
         }
@@ -452,7 +452,7 @@ public class BookingService {
         }
         if (!booking.isWithinCheckInWindow(now)) {
             throw ContractException.conflict("CHECK_IN_WINDOW",
-                    "Chỉ check-in từ 15 phút trước đến 15 phút sau giờ bắt đầu.");
+                    "Đã quá 15 phút kể từ giờ bắt đầu. Không thể check-in cho lịch này.");
         }
         if (!orders.find(booking.getId()).map(OrderBookingPort.OrderInfo::collected).orElse(false)) {
             throw ContractException.conflict("PAYMENT_REQUIRED", "Cần thu đủ tiền sân trước khi check-in.");

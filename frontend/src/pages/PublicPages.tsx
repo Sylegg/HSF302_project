@@ -210,7 +210,7 @@ export const HomePage: React.FC = () => {
                   'Giữ sân online 15 phút',
                   'Đặt sân cố định hàng tuần tự kiểm xung đột',
                   'Thuê vợt Carbon T700 & HLV chuẩn quốc tế',
-                  'Tích 1 điểm mỗi 10.000 đ đổi voucher',
+                  'Tích điểm khi hoàn tất đơn đủ điều kiện',
                 ].map((text) => (
                   <span key={`${loop}-${text}`} className="inline-flex items-center gap-2.5 whitespace-nowrap">
                     <span className="w-1.5 h-1.5 rounded-full bg-lime-ball shrink-0" aria-hidden="true" />
@@ -318,14 +318,14 @@ export const HomePage: React.FC = () => {
                   num: '02',
                   step: 'Bước 2',
                   icon: Sparkles,
-                  title: 'Thêm HLV, dịch vụ & giữ chỗ 15 phút',
-                  desc: 'Tùy chọn thuê kèm HLV chi nhánh, đặt trước vợt Carbon hoặc nước uống. Áp voucher tích điểm trực tiếp vào đơn.',
+                  title: 'Chọn HLV và áp dụng voucher',
+                  desc: 'Chọn HLV và voucher phù hợp khi đặt sân. Bạn có thể thêm dịch vụ trong chi tiết đơn hàng.',
                 },
                 {
                   num: '03',
                   step: 'Bước 3',
                   icon: ShieldCheck,
-                  title: 'Nhận mã sân tự động & QR Check-in',
+                  title: 'Xem mã sân và làm thủ tục nhận sân',
                   desc: 'Thanh toán online hoặc tại sân. Xem thông tin sân và mã đặt chỗ trong chi tiết booking.',
                 },
               ].map((item) => {

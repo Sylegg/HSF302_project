@@ -127,6 +127,7 @@ export interface UserAccount {
   role: 'Customer' | 'Staff' | 'Admin';
   branchId?: string; // Mandatory for Staff
   status: 'active' | 'pending_verify' | 'locked';
+  emailVerifiedAt?: string | null;
   createdAt: string;
   loyaltyPoints: number;
   totalBookings: number;

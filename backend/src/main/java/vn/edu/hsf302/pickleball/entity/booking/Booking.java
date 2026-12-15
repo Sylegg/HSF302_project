@@ -122,8 +122,7 @@ public class Booking {
     }
 
     public boolean isWithinCheckInWindow(LocalDateTime nowUtc) {
-        return !nowUtc.isBefore(getStartsAt().minus(BookingPolicy.CHECK_IN_EARLY))
-                && !nowUtc.isAfter(getStartsAt().plus(BookingPolicy.NO_SHOW_AFTER));
+        return !isPastNoShowDeadline(nowUtc);
     }
 
     public boolean isPastNoShowDeadline(LocalDateTime nowUtc) {

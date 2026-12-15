@@ -103,8 +103,9 @@ public class PaymentCollectionService {
         if (order.amountDue().stripTrailingZeros().scale() > 2) {
             throw ContractException.validation("Số tiền phải trả không hợp lệ cho cổng thanh toán.");
         }
-        if (ledger.hasLivePendingOnlineAttempt(orderId, ledger.nowUtc().minus(ONLINE_WINDOW))) {
-            throw ContractException.stateConflict("Order đang có giao dịch online chưa kết thúc. Vui lòng dùng lại liên kết cũ hoặc chờ hết hạn.");
+        var pending = ledger.findLivePendingOnlineAttempt(orderId, ledger.nowUtc().minus(ONLINE_WINDOW));
+        if (pending.isPresent()) {
+            return new Started(startView(pending.get(), order, hold, clientIp, bankCode), false);
         }
         long attemptId = ledger.insertAttempt(orderId, PaymentChannel.ONLINE.code(), order.amountDue(), reference, "pending");
         ledger.setProviderReference(attemptId, referencePrefix + attemptId);

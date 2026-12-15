@@ -4,13 +4,10 @@ import { ProfileMenu } from './ProfileMenu';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Award,
   BarChart3,
   Bell,
-  BookOpen,
   Building2,
   Calendar,
-  CalendarClock,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -36,7 +33,10 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { SimPageState, UserRole } from '../../types/domain';
-import { formatNumber } from '../../utils/format';
+import { branchOrdersPath, orderWork, toOrder } from '../../api/tv1';
+import type { OrderRecord } from '../../api/tv1';
+import { Notice, useJson } from '../../pages/tv2/Shared';
+import { formatVND } from '../../utils/format';
 import { Button } from '../ui/Primitives';
 import { ToastContainer } from '../ui/Overlays';
 
@@ -55,6 +55,27 @@ const BrandLogo: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
     )}
   </Link>
 );
+
+function BranchAlerts({ branchId, close }: { branchId: string; close: () => void }) {
+  const orders = useJson<OrderRecord[]>(branchId ? branchOrdersPath(branchId) : null);
+  if (!branchId) return <p>Chọn chi nhánh để xem thông báo.</p>;
+  if (orders.loading) return <p role="status">Đang tải thông báo…</p>;
+  if (orders.error) return <Notice error={orders.error} retry={orders.refresh} />;
+  const alerts = (orders.data ?? []).flatMap(row => {
+    if (row.orderStatus === 'cancelled') return [];
+    const { order, unpaid, rentals } = orderWork(toOrder(row));
+    const messages = rentals.map(item => `${item.name} · Còn ${item.remaining} chưa trả`);
+    if (unpaid) messages.unshift(`Chờ thu ${formatVND(order.totalDue)}`);
+    if (!messages.length) return [];
+    return [<Link key={order.id} onClick={close} to={`/ops/orders/${order.id}?branchId=${encodeURIComponent(branchId)}`}
+      className="block rounded-control border border-line p-3 hover:bg-surface-muted">
+      <strong>{order.code} · {order.customerName}</strong>
+      {messages.map((message, index) => <p key={index} className="text-ink-secondary">{message}</p>)}
+    </Link>];
+  });
+  return alerts.length ? <div className="max-h-[55vh] overflow-y-auto space-y-2">{alerts}</div>
+    : <p>Không có đơn chờ thu hoặc đồ thuê cần trả.</p>;
+}
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
@@ -87,7 +108,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   useEffect(() => {
     setBookingMenuOpen(false);
-  }, [pathname]);
+    setNotifOpen(false);
+  }, [pathname, scopedBranchId]);
 
   useEffect(() => {
     if (!bookingMenuOpen) return;
@@ -145,60 +167,48 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   const opsNavGroups = [
     {
-      title: 'Vận hành chi nhánh',
+      title: 'Tổng quan',
       items: [
         { to: '/ops/dashboard', label: 'Bảng điều khiển', icon: LayoutDashboard, roles: ['Staff', 'Admin'] },
-        { to: '/ops/schedule', label: 'Lưới lịch sân 30p', icon: Calendar, roles: ['Staff', 'Admin'] },
-        { to: '/ops/bookings', label: 'Booking & Walk-in', icon: ClipboardList, roles: ['Staff', 'Admin'] },
-        { to: '/ops/orders', label: 'Mượn/Trả vợt & Order', icon: CreditCard, roles: ['Staff', 'Admin'] },
-        { to: '/ops/service-offerings', label: 'Dịch vụ chi nhánh', icon: Sparkles, roles: ['Staff', 'Admin'] },
-        { to: '/ops/maintenance', label: 'Lịch bảo trì sân', icon: Wrench, roles: ['Staff', 'Admin'] },
-        { to: '/ops/tournaments', label: 'Vận hành giải đấu', icon: Trophy, roles: ['Staff', 'Admin'] },
       ],
     },
     {
-      title: 'Cấu hình hệ thống',
+      title: 'Vận hành chi nhánh',
       items: [
-        { to: '/admin/branches', label: 'Chi nhánh & Giờ mở', icon: Building2, roles: ['Admin'] },
-        { to: '/admin/courts', label: 'Loại sân & Mã sân', icon: Layers, roles: ['Admin'] },
-        { to: '/admin/prices', label: 'Ma trận Bảng giá', icon: SlidersHorizontal, roles: ['Admin'] },
-        { to: '/admin/services', label: 'Danh mục Dịch vụ', icon: Sparkles, roles: ['Admin'] },
-        { to: '/admin/coaches', label: 'HLV & Lịch rảnh', icon: UserCheck, roles: ['Admin'] },
-        { to: '/ops/coaches', label: 'HLV & Lịch rảnh', icon: UserCheck, roles: ['Staff'] },
-        { to: '/admin/tournaments', label: 'Quản trị Giải đấu', icon: Award, roles: ['Admin'] },
+        { to: '/ops/schedule', label: 'Lịch sân', icon: Calendar, roles: ['Staff', 'Admin'] },
+        { to: '/ops/bookings', label: 'Quản lý đặt sân', icon: ClipboardList, roles: ['Staff', 'Admin'] },
+        { to: '/ops/orders', label: 'Đơn hàng và dịch vụ', icon: CreditCard, roles: ['Staff', 'Admin'] },
+        { to: '/ops/maintenance', label: 'Bảo trì sân', icon: Wrench, roles: ['Staff', 'Admin'] },
+        { to: role === 'Admin' ? '/admin/tournaments' : '/ops/tournaments', label: 'Quản lý giải đấu', icon: Trophy, roles: ['Staff', 'Admin'] },
       ],
     },
     {
-      title: 'Tài chính & Quản trị',
+      title: 'Quản lý hệ thống',
       items: [
-        { to: '/admin/accounts', label: 'Tài khoản & Phân quyền', icon: Users, roles: ['Admin'] },
+        { to: '/admin/branches', label: 'Chi nhánh và giờ hoạt động', icon: Building2, roles: ['Admin'] },
+        { to: '/admin/courts', label: 'Quản lý sân', icon: Layers, roles: ['Admin'] },
+        { to: '/admin/prices', label: 'Bảng giá', icon: SlidersHorizontal, roles: ['Admin'] },
+        { to: '/admin/services', label: 'Danh mục dịch vụ', icon: Sparkles, roles: ['Admin'] },
+        { to: role === 'Admin' ? '/admin/coaches' : '/ops/coaches', label: 'Huấn luyện viên', icon: UserCheck, roles: ['Staff', 'Admin'] },
+        { to: '/admin/accounts', label: 'Tài khoản và phân quyền', icon: Users, roles: ['Admin'] },
+      ],
+    },
+    {
+      title: 'Tài chính',
+      items: [
+        { to: role === 'Admin' ? '/admin/reports' : '/ops/reports', label: 'Báo cáo doanh thu', icon: BarChart3, roles: ['Staff', 'Admin'] },
         { to: '/admin/reconciliation', label: 'Đối soát thanh toán', icon: FileCheck2, roles: ['Admin'] },
-        { to: '/admin/refunds', label: 'Quản lý Hoàn tiền', icon: RefreshCcw, roles: ['Admin'] },
-        { to: '/admin/voucher-offers', label: 'Ưu đãi Đổi điểm', icon: Ticket, roles: ['Admin'] },
-        { to: '/ops/reports', label: 'Báo cáo Thực thu', icon: BarChart3, roles: ['Staff', 'Admin'] },
-        { to: '/admin/reports', label: 'Báo cáo toàn hệ thống', icon: BarChart3, roles: ['Admin'] },
-      ],
-    },
-    {
-      title: 'Tiện ích',
-      items: [
-        { to: '/availability', label: 'Giao diện Đặt sân khách', icon: CalendarClock, roles: ['Staff', 'Admin'] },
-        { to: '/rules', label: 'Cẩm nang Luật chơi', icon: BookOpen, roles: ['Staff', 'Admin'] },
+        { to: '/admin/refunds', label: 'Quản lý hoàn tiền', icon: RefreshCcw, roles: ['Admin'] },
+        { to: '/admin/voucher-offers', label: 'Quản lý voucher', icon: Ticket, roles: ['Admin'] },
       ],
     },
   ];
 
   const handleQuickSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const q = quickSearch.trim().toUpperCase();
-    if (!q) return;
-    if (q.startsWith('ORD')) {
-      navigate('/ops/orders');
-    } else if (q.startsWith('BK')) {
-      navigate('/ops/bookings');
-    } else {
-      navigate('/ops/bookings');
-    }
+    const query = quickSearch.trim();
+    if (!query) return;
+    navigate('/ops/orders', { state: { orderSearch: query } });
     setQuickSearch('');
   };
 
@@ -393,7 +403,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 <nav aria-label="Breadcrumb" className="hidden sm:flex items-center gap-2 text-xs text-ink-secondary truncate">
                   <span className="font-medium text-ink">{role} Console</span>
                   <span>/</span>
-                  <span className="truncate font-medium text-brand">{location.pathname}</span>
+                  <span className="truncate font-medium text-brand">{opsNavGroups.flatMap(group => group.items).find(item => pathname === item.to || pathname.startsWith(item.to + '/'))?.label ?? 'Hồ sơ'}</span>
                 </nav>
               </div>
 
@@ -409,8 +419,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     autoComplete="off"
                     value={quickSearch}
                     onChange={(e) => setQuickSearch(e.target.value)}
-                    placeholder="Tìm BK-2612, ORD, SĐT…"
-                    aria-label="Tìm kiếm nhanh Booking hoặc Order"
+                    placeholder="Tìm mã đặt sân, đơn, tên, SĐT…"
+                    aria-label="Tìm nhanh đơn theo mã đặt sân, mã đơn, tên hoặc SĐT"
                     className="w-full h-9 pl-9 pr-3 text-xs rounded-control bg-surface-muted border border-line focus:bg-surface focus:border-brand text-ink"
                   />
                 </form>
@@ -425,12 +435,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     className="relative p-2 rounded-control border border-line bg-surface hover:bg-surface-muted text-ink-secondary hover:text-ink cursor-pointer"
                   >
                     <Bell className="w-4 h-4" aria-hidden="true" />
-                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-state-danger" />
-                  </button>
+                    </button>
                   {notifOpen && (
-                    <div className="absolute right-0 mt-2 w-80 bg-surface rounded-card border border-line shadow-elevated p-3.5 z-50 space-y-2.5">
+                    <div className="absolute -right-12 sm:right-0 mt-2 w-80 max-w-[90vw] bg-surface rounded-card border border-line shadow-elevated p-3.5 z-50 space-y-2.5 text-xs">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-ink">Cảnh báo vận hành hôm nay</span>
+                        <span className="text-xs font-bold text-ink">Đơn cần xử lý · {scopedBranchId ? nameOf(scopedBranchId) : 'Chưa chọn chi nhánh'}</span>
                         <button
                           type="button"
                           onClick={() => setNotifOpen(false)}
@@ -439,14 +448,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                           Đóng
                         </button>
                       </div>
-                      <div className="text-xs p-2.5 rounded-control bg-state-warning-bg/70 border border-state-warning-border text-ink space-y-0.5">
-                        <p className="font-semibold text-state-warning">BK-2612-004 chưa thu 270.000 đ</p>
-                        <p className="text-[11px] text-ink-secondary">Khách walk-in sân Q1-05 lúc 16:30 cần thu đủ trước check-in.</p>
-                      </div>
-                      <div className="text-xs p-2.5 rounded-control bg-state-info-bg/70 border border-state-info-border text-ink space-y-0.5">
-                        <p className="font-semibold text-state-info">ORD-2612-103 còn 2 vợt chưa trả</p>
-                        <p className="text-[11px] text-ink-secondary">Khách Đặng Thảo Vy đang chơi tại sân Q1-02.</p>
-                      </div>
+                      <BranchAlerts branchId={scopedBranchId} close={() => setNotifOpen(false)} />
                     </div>
                   )}
                 </div>

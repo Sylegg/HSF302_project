@@ -60,7 +60,13 @@ function BranchDay({ branchId }: { branchId: string }) {
     const timer = window.setInterval(() => setNow(Date.now()), 5_000);
     return () => window.clearInterval(timer);
   }, []);
+  const [task, setTask] = useState(params.get('task') ?? '');
   const list = rows.data ?? [];
+  const visible = list.filter(row => {
+    if (task === 'check-in') return row.status === 'confirmed' && now <= Date.parse(row.startsAt) + 15 * 60_000;
+    if (task === 'check-out') return row.status === 'checked_in';
+    return true;
+  });
   const count = (...s: string[]) => list.filter(b => s.includes(b.status)).length;
 
   const run = (p: Pending) => action.write(() => p.action === 'cancel'
@@ -106,13 +112,17 @@ function BranchDay({ branchId }: { branchId: string }) {
       <StatCard label="Hủy / vắng / hết hạn" value={String(count('cancelled', 'no_show', 'expired'))} />
     </div>
     <Notice error={action.error} />
-    <DataPanel {...rows} empty={!list.length}>
+    {task && <div className="flex items-center gap-3 text-sm">
+      <strong>{task === 'check-in' ? 'Chờ check-in' : 'Chờ check-out'}</strong>
+      <Button size="sm" variant="ghost" onClick={() => setTask('')}>Xem tất cả</Button>
+    </div>}
+    <DataPanel {...rows} empty={!visible.length}>
       <Table headings={['Mã', 'Giờ', 'Khách', 'Sân', 'Tiền', 'Trạng thái', 'Thao tác']}>
-        {list.map(b => {
+        {visible.map(b => {
           const start = Date.parse(b.startsAt);
           const end = Date.parse(b.endsAt);
           const courtInUse = b.courts?.some(court => court.allocationStatus === 'in_use');
-          const inCheckInWindow = Math.abs(start - now) <= 15 * 60_000;
+          const inCheckInWindow = now <= start + 15 * 60_000;
           return <tr key={b.bookingId}>
           <Cell>
             <button
@@ -133,8 +143,12 @@ function BranchDay({ branchId }: { branchId: string }) {
             )}
           </Cell>
           <Cell>{b.slot.startTime}–{b.slot.endTime}<span className="block text-xs text-ink-secondary">{b.courtTypeName}</span></Cell>
-          <Cell>{b.walkInName ? <>{b.walkInName}<span className="block text-xs text-ink-secondary">{b.walkInPhone} · walk-in</span></>
-            : <>Khách #{b.customerAccountId}<span className="block text-xs text-ink-secondary">{b.collectionMode === 'online' ? 'Online' : 'Trả tại sân'}</span></>}</Cell>
+          <Cell>
+            <strong>{b.customerName || b.walkInName || 'Chưa có tên khách'}</strong>
+            <span className="block text-xs num-tabular">{b.customerPhone || b.walkInPhone || 'Chưa có SĐT'}</span>
+            <span className="block text-xs text-ink-secondary">{b.walkInName && 'Vãng lai · '}
+              {b.collectionMode === 'online' ? 'Trực tuyến' : 'Trả tại sân'}</span>
+          </Cell>
           <Cell>{(b.courts ?? []).map(c => c.courtCode).join(', ') || b.courtCodes.join(', ') || '—'}</Cell>
           <Cell>{b.total ? vnd(b.total) : '—'}<span className={`block text-xs ${b.paid ? 'text-state-success' : 'text-state-warning'}`}>
             {b.paid ? 'Đã thu' : 'Chưa thu'}</span></Cell>

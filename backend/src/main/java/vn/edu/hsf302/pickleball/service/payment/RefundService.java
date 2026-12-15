@@ -1,6 +1,7 @@
 package vn.edu.hsf302.pickleball.service.payment;
 
 import java.math.BigDecimal;
+import java.util.List;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import vn.edu.hsf302.pickleball.dto.Actor;
@@ -38,11 +39,35 @@ public class RefundService {
 
     public RefundView request(Actor actor, long orderId, RefundRequest request) {
         requireAdmin(actor);
+        validate(request);
+        return ledger.request(orderId, amount(request.requestedAmount()), request.reason().strip(), null);
+    }
+
+    public List<RefundView> mine(Actor actor, long orderId) {
+        requireCustomer(actor);
+        return ledger.mine(orderId, actor.accountId());
+    }
+
+    public RefundView requestMine(Actor actor, long orderId, RefundRequest request) {
+        requireCustomer(actor);
+        validate(request);
+        if (request.requestedAmount() != null) {
+            throw ContractException.validation("Hệ thống tính số tiền từ biên nhận của đơn.");
+        }
+        return ledger.request(orderId, null, request.reason().strip(), actor.accountId());
+    }
+
+    private static void requireCustomer(Actor actor) {
+        if (actor == null || !"customer".equals(actor.role())) {
+            throw new AccessDeniedException("Chỉ khách hàng được gửi yêu cầu cho đơn của mình.");
+        }
+    }
+
+    private static void validate(RefundRequest request) {
         if (request == null) throw ContractException.invalidRequest("Thiếu nội dung yêu cầu hoàn tiền.");
         if (request.reason() == null || request.reason().isBlank() || request.reason().length() > REASON_MAX) {
             throw ContractException.validation("Lý do hoàn tiền bắt buộc và tối đa 500 ký tự.");
         }
-        return ledger.request(orderId, amount(request.requestedAmount()));
     }
 
     public RefundView approve(Actor actor, long refundId) {

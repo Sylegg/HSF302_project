@@ -1,4 +1,4 @@
-import { bookingCode, seriesCode } from '../../utils/format';
+import { bookingCode, seriesCode, orderCode, orderStatusLabels } from '../../utils/format';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CalendarClock, CalendarPlus, Repeat } from 'lucide-react';
@@ -238,8 +238,8 @@ function NewBookingForm() {
 
 const TABS = [
   { id: 'upcoming', label: 'Sắp tới', status: 'requested,held,confirmed,checked_in' },
-  { id: 'past', label: 'Đã chơi', status: 'completed,no_show' },
-  { id: 'cancelled', label: 'Đã hủy / hết hạn', status: 'cancelled,expired' },
+  { id: 'past', label: 'Đã chơi', status: 'completed' },
+  { id: 'cancelled', label: 'Đã hủy / hết hạn / vắng mặt', status: 'cancelled,expired,no_show' },
   { id: 'series', label: 'Lịch định kỳ', status: '' },
 ];
 
@@ -321,8 +321,8 @@ const EMPTY_COPY: Record<string, { title: string; description: string }> = {
     description: 'Các booking đã hoàn thành hoặc kết thúc sẽ được lưu lại tại đây để bạn tiện theo dõi.',
   },
   cancelled: {
-    title: 'Không có lịch đặt đã hủy',
-    description: 'Các booking đã hủy hoặc hết hạn giữ chỗ sẽ hiển thị tại mục này.',
+    title: 'Chưa có lượt hủy, hết hạn hoặc vắng mặt',
+    description: 'Lịch đã hủy, hết hạn giữ chỗ hoặc được ghi nhận vắng mặt sẽ hiển thị tại đây.',
   },
 };
 
@@ -535,11 +535,13 @@ export function BookingDetailModal({
                       className="text-brand font-semibold hover:underline"
                       to={operator ? `/ops/orders/${b.orderId}?branchId=${encodeURIComponent(b.branchId)}` : `/orders/${b.orderId}`}
                     >
-                      #{b.orderId} · {b.orderStatus}
+                      {orderCode(b.orderId)} · {orderStatusLabels[b.orderStatus ?? ''] ?? 'Chưa rõ trạng thái'}
                     </Link>
                   ) : '—'}
                 </Info>
-                {b.walkInName && <Info label="Khách walk-in">{b.walkInName} · {b.walkInPhone}</Info>}
+                {operator && <Info label={b.walkInName ? 'Khách vãng lai' : 'Khách hàng'}>
+                  {b.customerName || b.walkInName || 'Chưa có tên khách'} · {b.customerPhone || b.walkInPhone || 'Chưa có SĐT'}
+                </Info>}
                 {b.seriesId && (
                   <Info label="Thuộc lịch định kỳ">
                     {onOpenSeries ? (
@@ -597,10 +599,12 @@ export function BookingDetailModal({
             {cancellable && ['held', 'confirmed'].includes(b.status) && <Button fullWidth variant="secondary"
               onClick={() => setMoveOpen(true)}>Đổi lịch</Button>}
             {cancellable && <Button fullWidth variant="danger" onClick={() => setCancelOpen(true)}>Hủy booking</Button>}
-            {!active && b.status !== 'held' && <p className="text-sm text-ink-secondary">Không còn thao tác khả dụng cho booking này.</p>}
+            {!operator && b.paid && b.orderId && <Button fullWidth variant="secondary"
+              onClick={() => { onClose(); navigate(`/orders/${b.orderId}`); }}>Xem đơn và yêu cầu hoàn tiền</Button>}
+            {!active && !b.paid && b.status !== 'held' && <p className="text-sm text-ink-secondary">Không còn thao tác khả dụng cho booking này.</p>}
             {active && <p className="text-xs text-ink-secondary">{collectedAtVenue
               ? 'Đã thu tiền tại sân. Vui lòng liên hệ quầy nếu cần hủy lịch.'
-              : 'Hủy trước giờ chơi ít nhất 24 giờ được hoàn 100% (nếu đã thanh toán).'}</p>}
+              : 'Hủy trước giờ chơi ít nhất 24 giờ sẽ tự gửi yêu cầu hoàn toàn bộ tiền đã thanh toán.'}</p>}
           </aside>
         </div>}
       </DataPanel>
@@ -609,7 +613,7 @@ export function BookingDetailModal({
       <ConfirmModal open={cancelOpen && cancellable} onClose={() => setCancelOpen(false)} danger title="Hủy booking?"
         confirmLabel="Hủy booking" cancelLabel="Giữ lại"
         description={`Booking ${bookingCode(b.bookingId)} — ${slotText(b.slot)}.`}
-        consequenceNote={b.paid ? (b.fullRefundEligible ? 'Bạn đủ điều kiện hoàn 100% số tiền đã thanh toán.'
+        consequenceNote={b.paid ? (b.fullRefundEligible ? 'Hệ thống sẽ gửi yêu cầu hoàn toàn bộ tiền còn lại cho Admin duyệt. Theo dõi trong chi tiết đơn hàng.'
           : 'Hủy trong vòng 24 giờ trước giờ chơi: không được hoàn tiền.') : 'Sân sẽ được trả lại ngay.'}
         onConfirm={() => run(() => bookingApi.cancel(b.bookingId, reason))}>
         <TextInput label="Lý do (không bắt buộc)" value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} />

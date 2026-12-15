@@ -299,8 +299,10 @@ public class AccountServiceImpl implements AccountService {
     @Override
     @Transactional(readOnly = true)
     public List<AccountView> listManagedAccounts() {
+        var stats = new java.util.HashMap<Long, AccountRepository.CustomerStats>();
+        accountRepository.customerStats().forEach(row -> stats.put(row.getAccountId(), row));
         return accountRepository.findAll(Sort.by(Sort.Direction.DESC, "id")).stream()
-                .map(this::toView)
+                .map(account -> toView(account, stats.get(account.getId())))
                 .toList();
     }
 
@@ -479,6 +481,10 @@ public class AccountServiceImpl implements AccountService {
     }
 
     private AccountView toView(Account account) {
+        return toView(account, null);
+    }
+
+    private AccountView toView(Account account, AccountRepository.CustomerStats stats) {
         return new AccountView(
                 account.getId(),
                 account.getDisplayName(),
@@ -487,7 +493,9 @@ public class AccountServiceImpl implements AccountService {
                 account.getPhone(),
                 account.getEmail(),
                 account.getStatus(),
-                account.getEmailVerifiedAt()
+                account.getEmailVerifiedAt(),
+                stats == null ? null : stats.getPoints(),
+                stats == null ? null : stats.getBookings()
         );
     }
 

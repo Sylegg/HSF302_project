@@ -20,6 +20,7 @@ export type Booking = {
   collectionMode: CollectionMode; total?: Money | null; currency: string; orderId?: Id | null;
   orderStatus?: string | null; paid: boolean; courtCodes: string[]; courts?: CourtRef[] | null;
   holdExpiresAt?: string | null; customerAccountId?: Id | null; walkInName?: string | null;
+  customerName?: string | null; customerPhone?: string | null;
   walkInPhone?: string | null; occurrenceId?: Id | null; seriesId?: Id | null; confirmedAt?: string | null;
   checkedInAt?: string | null; checkedOutAt?: string | null; fullRefundEligible: boolean;
   priceBlocks?: PriceBlock[] | null; history?: HistoryEntry[] | null;
