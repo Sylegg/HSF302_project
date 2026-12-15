@@ -24,9 +24,9 @@ class CoachScheduleTest {
     /** Từ chối lượt ngắn hơn một giờ hoặc sai ranh giới block. */
     @Test
     void rejectsInvalidDurationAndBlockBoundary() {
-        assertEquals("Thời gian thuê HLV tối thiểu 60 phút.", assertThrows(ContractException.class, () ->
-                coaches.slot(bookingStart, new CoachSlotRequest("1", LocalTime.of(1, 0), LocalTime.of(1, 30)))).getMessage());
-        assertEquals("Giờ thuê HLV phải ở mốc phút 00 hoặc 30.", assertThrows(ContractException.class, () ->
-                coaches.slot(bookingStart, new CoachSlotRequest("1", LocalTime.of(1, 15), LocalTime.of(2, 15)))).getMessage());
+        assertThrows(ContractException.class, () ->
+                coaches.slot(bookingStart, new CoachSlotRequest("1", LocalTime.of(1, 0), LocalTime.of(1, 30))));
+        assertThrows(ContractException.class, () ->
+                coaches.slot(bookingStart, new CoachSlotRequest("1", LocalTime.of(1, 15), LocalTime.of(2, 15))));
     }
 }

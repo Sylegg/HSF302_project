@@ -17,11 +17,10 @@ import vn.edu.hsf302.pickleball.entity.booking.Booking;
 import vn.edu.hsf302.pickleball.entity.booking.BookingStatus;
 import vn.edu.hsf302.pickleball.exception.ContractException;
 import vn.edu.hsf302.pickleball.repository.booking.BookingRepository;
-import vn.edu.hsf302.pickleball.service.CoachQuoteReader;
 import vn.edu.hsf302.pickleball.service.CourtSchedule;
 
 @Service
-public class CoachSchedule implements CoachQuoteReader {
+public class CoachSchedule {
     private final JdbcTemplate jdbc;
     private final BookingRepository bookings;
     private final CourtSchedule courts;
@@ -36,27 +35,6 @@ public class CoachSchedule implements CoachQuoteReader {
         this.entities = entities;
     }
 
-    @Override
-    @Transactional(readOnly = true)
-    public Result quote(long branchId, long coachId, VenueSlot slot) {
-        var prices = jdbc.queryForList("""
-                SELECT current_hourly_price FROM dbo.coach
-                WHERE coach_id = ? AND branch_id = ? AND coach_status = 'active'
-                """, BigDecimal.class, coachId, branchId);
-        if (prices.isEmpty()) {
-            return new Result(false, BigDecimal.ZERO, "HLV không còn hoạt động tại chi nhánh này. Hãy chọn HLV khác.");
-        }
-        var now = jdbc.queryForObject("SELECT SYSUTCDATETIME()", LocalDateTime.class);
-        String reason = unavailableReason(coachId, slot, now, 0);
-        return reason == null ? new Result(true, fee(prices.getFirst(), slot), null)
-                : new Result(false, BigDecimal.ZERO, reason);
-    }
-
-    private static BigDecimal fee(BigDecimal hourly, VenueSlot slot) {
-        long blocks = Duration.between(slot.start(), slot.end()).toMinutes() / 30;
-        return hourly.multiply(BigDecimal.valueOf(blocks)).divide(BigDecimal.valueOf(2), 4, RoundingMode.HALF_UP);
-    }
-
     /** Khóa hồ sơ để các luồng thay lịch và giữ chỗ dùng cùng điểm tranh chấp. */
     public BigDecimal lock(long branch, long coach) {
         return jdbc.queryForList("""
@@ -67,14 +45,9 @@ public class CoachSchedule implements CoachQuoteReader {
 
     /** Chuyển giờ thuê thành khoảng hợp lệ trong ngày địa phương của Booking. */
     public VenueSlot slot(LocalDateTime bookingStart, CoachSlotRequest request) {
-        if (request.startTime() == null || request.endTime() == null) {
-            throw ContractException.validation("Nhập đủ giờ bắt đầu và kết thúc thuê HLV.");
-        }
-        if (!onBlock(request.startTime()) || !onBlock(request.endTime())) {
-            throw ContractException.validation("Giờ thuê HLV phải ở mốc phút 00 hoặc 30.");
-        }
-        if (!request.startTime().isBefore(request.endTime())) {
-            throw ContractException.validation("Giờ kết thúc thuê HLV phải sau giờ bắt đầu.");
+        if (request.startTime() == null || request.endTime() == null
+                || !onBlock(request.startTime()) || !onBlock(request.endTime())) {
+            throw ContractException.validation("Giờ thuê phải theo mốc 30 phút.");
         }
         var date = VenueSlot.local(bookingStart).toLocalDate();
         var slot = new VenueSlot(date.atTime(request.startTime()), date.atTime(request.endTime()));
@@ -87,17 +60,13 @@ public class CoachSchedule implements CoachQuoteReader {
     /** Giữ lượt thuê sau khi kiểm khoảng Booking, giờ khả dụng và xung đột. */
     public Reservation reserve(Booking booking, long coach, VenueSlot slot, BigDecimal hourly,
                                LocalDateTime now, LocalDateTime deadline) {
-        if (slot.utcStart().isBefore(booking.getStartsAt()) || slot.utcEnd().isAfter(booking.getEndsAt())) {
-            throw ContractException.stateConflict("Khung giờ thuê HLV phải nằm trọn trong giờ đặt sân.");
-        }
-        if (!slot.utcStart().isAfter(now)) {
-            throw ContractException.stateConflict("Giờ bắt đầu thuê HLV phải ở tương lai.");
-        }
-        if (deadline != null && !deadline.isAfter(now)) {
-            throw ContractException.stateConflict("Thời hạn giữ chỗ đã hết. Hãy chọn lại khung giờ thuê HLV.");
+        if (slot.utcStart().isBefore(booking.getStartsAt()) || slot.utcEnd().isAfter(booking.getEndsAt())
+                || !slot.utcStart().isAfter(now) || (deadline != null && !deadline.isAfter(now))) {
+            throw ContractException.stateConflict("Khoảng thuê không còn hợp lệ trong Booking.");
         }
         requireAvailable(coach, slot, now, 0);
-        BigDecimal fee = fee(hourly, slot);
+        long blocks = Duration.between(slot.start(), slot.end()).toMinutes() / 30;
+        BigDecimal fee = hourly.multiply(BigDecimal.valueOf(blocks)).divide(BigDecimal.valueOf(2), 4, RoundingMode.HALF_UP);
         long id = jdbc.queryForObject("""
                 INSERT dbo.coach_reservation (coach_id, booking_id, starts_at, ends_at, reservation_status,
                     hold_expires_at, hourly_price_snapshot, confirmed_fee)
@@ -109,28 +78,19 @@ public class CoachSchedule implements CoachQuoteReader {
 
     /** Kiểm giờ làm việc và lượt thuê giao nhau, bỏ qua lượt đang dời. */
     private void requireAvailable(long coach, VenueSlot slot, LocalDateTime now, long excluded) {
-        String reason = unavailableReason(coach, slot, now, excluded);
-        if (reason != null) {
-            throw ContractException.stateConflict(reason);
-        }
-    }
-
-    private String unavailableReason(long coach, VenueSlot slot, LocalDateTime now, long excluded) {
         var available = jdbc.queryForList("""
                 SELECT coach_availability_id FROM dbo.coach_availability
-                WHERE coach_id = ? AND weekday = ?
-                  AND starts_at <= CONVERT(time(0), ?) AND ends_at >= CONVERT(time(0), ?)
+                WHERE coach_id = ? AND weekday = ? AND starts_at <= ? AND ends_at >= ?
                 """, Long.class, coach, slot.start().getDayOfWeek().getValue(),
-                slot.start().toLocalTime().toString(), slot.end().toLocalTime().toString());
-        if (available.isEmpty()) {
-            return "Khung giờ thuê nằm ngoài lịch khả dụng của HLV. Hãy đổi giờ hoặc chọn HLV khác.";
-        }
+                java.sql.Time.valueOf(slot.start().toLocalTime()), java.sql.Time.valueOf(slot.end().toLocalTime()));
         var conflicts = jdbc.queryForList("""
                 SELECT coach_reservation_id FROM dbo.coach_reservation
                 WHERE coach_id = ? AND starts_at < ? AND ends_at > ? AND coach_reservation_id <> ?
                   AND (reservation_status = 'confirmed' OR (reservation_status = 'held' AND hold_expires_at > ?))
                 """, Long.class, coach, slot.utcEnd(), slot.utcStart(), excluded, now);
-        return conflicts.isEmpty() ? null : "HLV đã có lượt thuê trùng giờ. Hãy đổi giờ hoặc chọn HLV khác.";
+        if (available.isEmpty() || !conflicts.isEmpty()) {
+            throw ContractException.stateConflict("HLV không khả dụng trong khoảng giờ đã chọn.");
+        }
     }
 
     /** Thêm dòng phí HLV vào Order đã được khóa trong giao dịch hiện tại. */

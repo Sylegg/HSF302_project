@@ -4,7 +4,6 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import org.springframework.data.domain.Page;
@@ -59,20 +58,14 @@ public class TournamentServiceImpl implements TournamentService {
         LocalDateTime end = utc(request.registrationEnd());
         Integer capacity = request.maxTeams();
         String prize = request.prizeDescription();
-        var issues = new ArrayList<String>();
         if (capacity == null || capacity < 1) {
-            issues.add("Số đội tối đa phải là số nguyên dương.");
+            throw ContractException.validation("Sức chứa phải là số đội dương.");
         }
-        if (start == null && end != null) issues.add("Thiếu thời điểm mở đăng ký.");
-        if (start != null && end == null) issues.add("Thiếu thời điểm đóng đăng ký.");
-        if (start != null && end != null && !start.isBefore(end)) {
-            issues.add("Thời điểm đóng đăng ký phải sau thời điểm mở.");
+        if ((start == null) != (end == null) || (start != null && !start.isBefore(end))) {
+            throw ContractException.validation("Cửa sổ đăng ký phải có đủ hai mốc và bắt đầu trước khi kết thúc.");
         }
         if (prize != null && prize.length() > 1000) {
-            issues.add("Mô tả giải thưởng vượt quá 1.000 ký tự.");
-        }
-        if (!issues.isEmpty()) {
-            throw ContractException.validation(String.join(" ", issues));
+            throw ContractException.validation("Mô tả giải thưởng vượt quá 1000 ký tự.");
         }
 
         Tournament tournament;
@@ -82,11 +75,9 @@ public class TournamentServiceImpl implements TournamentService {
         } else {
             tournament = lockTournament(branchId, id);
             requireEditable(tournament);
-            if ("registration_closed".equals(tournament.getStatus()) && capacity < tournament.getMaxTeams()) {
-                var occupied = tournaments.countOccupiedTeamSlots(id);
-                if (capacity < occupied) {
-                    throw ContractException.stateConflict("Đã có " + occupied + " đội giữ suất. Số đội tối đa phải từ " + occupied + " trở lên.");
-                }
+            if ("registration_closed".equals(tournament.getStatus()) && capacity < tournament.getMaxTeams()
+                    && capacity < tournaments.countOccupiedTeamSlots(id)) {
+                throw ContractException.stateConflict("Số đội tối đa không thể thấp hơn số đội đang giữ suất.");
             }
         }
         tournament.configure(start, end, capacity, prize);
@@ -115,9 +106,7 @@ public class TournamentServiceImpl implements TournamentService {
         if ("registration_open".equals(tournament.getStatus())) {
             return view(tournament);
         }
-        if (!"draft".equals(tournament.getStatus())) {
-            throw ContractException.stateConflict("Chỉ có thể công bố giải ở trạng thái Bản nháp. Hãy tải lại danh sách giải.");
-        }
+        requireStatus(tournament, "draft");
         tournament.openRegistration();
         return view(tournament);
     }
@@ -139,9 +128,7 @@ public class TournamentServiceImpl implements TournamentService {
         if ("registration_closed".equals(tournament.getStatus())) {
             return view(tournament);
         }
-        if (!"registration_open".equals(tournament.getStatus())) {
-            throw ContractException.stateConflict("Chỉ có thể đóng đăng ký khi giải đang mở đăng ký. Hãy tải lại danh sách giải.");
-        }
+        requireStatus(tournament, "registration_open");
         tournament.closeRegistration();
         return view(tournament);
     }
@@ -177,6 +164,13 @@ public class TournamentServiceImpl implements TournamentService {
     private static void requireEditable(Tournament tournament) {
         if (!EDITABLE.contains(tournament.getStatus())) {
             throw ContractException.stateConflict("Chỉ được sửa hoặc xóa giải nháp và giải đã đóng đăng ký.");
+        }
+    }
+
+    /** Kiểm tra giải đang ở trạng thái yêu cầu. */
+    private static void requireStatus(Tournament tournament, String expected) {
+        if (!expected.equals(tournament.getStatus())) {
+            throw ContractException.stateConflict("Trạng thái hiện tại của giải không cho phép thao tác này.");
         }
     }
 

@@ -21,18 +21,10 @@
 .env.*
 !.env.example
 /backend/.env
+!/backend/.env.example
 *.log
 Thumbs.db
 .DS_Store
 
 # Local module guides
 docs/guides/
-
-# Local Swagger (backend/swagger-local.ps1)
-/backend/swagger-local.ps1
-/backend/pom.swagger.xml
-/backend/target-swagger/
-/backend/src/local/
-
-# Local implementation notes
-/PAYMENT_LOYALTY_NOTES.md

@@ -1,6 +1,5 @@
 package vn.edu.hsf302.pickleball.service.booking;
 
-import static vn.edu.hsf302.pickleball.support.VenueValidation.bookableThrough;
 import static vn.edu.hsf302.pickleball.support.VenueValidation.id;
 import static vn.edu.hsf302.pickleball.support.VenueValidation.requireOperator;
 import static vn.edu.hsf302.pickleball.support.VenueValidation.scope;
@@ -108,9 +107,11 @@ public class RecurringBookingService {
     // =============================================================================================
 
     public Plan prepare(Actor actor, RecurringRequest request) {
+        if (!"customer".equals(actor.role())) {
+            throw ContractException.forbidden("Chỉ khách hàng tạo lịch đặt cố định.");
+        }
         if (request == null) throw ContractException.invalidRequest("Thiếu nội dung yêu cầu.");
         long branchId = id(request.branchId());
-        if (!"customer".equals(actor.role())) requireOperator(actor, branchId);
         long typeId = id(request.courtTypeId());
         int count = BookingValidation.courtCount(request.courtCount());
         if (request.periodStart() == null || request.periodEnd() == null) {
@@ -169,12 +170,10 @@ public class RecurringBookingService {
 
     public SeriesPreview preview(Actor actor, RecurringRequest request) {
         var plan = prepare(actor, request);
+        scope(actor, plan.branchId());
         requireType(plan.typeId());
         var hours = store.hours(plan.branchId());
         String branchStatus = store.branch(plan.branchId(), false);
-        var now = VenueSlot.local(store.now());
-        var latestDate = bookableThrough(now.toLocalDate());
-        var reserved = new ArrayList<>(plan.sessions().stream().map(Session::venueSlot).toList());
         var rows = new ArrayList<PreviewOccurrence>();
         BigDecimal total = BigDecimal.ZERO;
         int available = 0;
@@ -184,10 +183,7 @@ public class RecurringBookingService {
             String code = null;
             String message = null;
             String quote = null;
-            if (session.date().isAfter(latestDate)) {
-                code = "OUTSIDE_WINDOW";
-                message = "Buổi này vượt cửa sổ đặt trước 30 ngày.";
-            } else if (!"active".equals(branchStatus)) {
+            if (!"active".equals(branchStatus)) {
                 code = "BRANCH_INACTIVE";
                 message = "Chi nhánh đang tạm ngưng hoạt động.";
             } else if (!VenueStore.covers(hours, slot)) {
@@ -207,44 +203,9 @@ public class RecurringBookingService {
                     message = ex.getMessage();
                 }
             }
-            Suggestion alternative = null;
-            if (code != null && !"OUTSIDE_WINDOW".equals(code) && "active".equals(branchStatus)) {
-                alternative = suggest(plan, session, hours, now, reserved);
-                if (alternative != null) reserved.add(alternative.slot());
-            }
-            Slot proposed = alternative == null ? null : slot(session.date(),
-                    alternative.slot().start().toLocalTime(), alternative.slot().end().toLocalTime());
-            rows.add(new PreviewOccurrence(view, proposed, code == null, quote, code, message,
-                    alternative == null ? null : alternative.quote()));
+            rows.add(new PreviewOccurrence(view, view, code == null, quote, code, message));
         }
         return new SeriesPreview(rows, available, rows.size() - available, BookingViews.money(total), "VND");
-    }
-
-    private Suggestion suggest(Plan plan, Session session, List<VenueStore.Hours> hours, LocalDateTime now,
-                               List<VenueSlot> reserved) {
-        boolean opensThatDay = hours.stream().anyMatch(hour -> hour.isoWeekday() == session.weekly().weekday());
-        if (!opensThatDay) return null;
-        var original = session.date().atTime(session.start());
-        var duration = Session.length(session);
-        for (int offset = BookingPolicy.SLOT_MINUTES; offset < 24 * 60; offset += BookingPolicy.SLOT_MINUTES) {
-            for (var start : List.of(original.plusMinutes(offset), original.minusMinutes(offset))) {
-                var end = start.plus(duration);
-                if (!start.toLocalDate().equals(session.date()) || !end.toLocalDate().equals(session.date())
-                        || !start.isAfter(now) || reserved.stream().anyMatch(row ->
-                                start.isBefore(row.end()) && row.start().isBefore(end))) continue;
-                var candidate = new VenueSlot(start, end);
-                if (!VenueStore.covers(hours, candidate)
-                        || schedule.availability(plan.branchId(), plan.typeId(), candidate).count() < plan.count()) continue;
-                try {
-                    var price = pricing.quote(plan.branchId(), plan.typeId(), candidate, plan.count());
-                    return new Suggestion(candidate, BookingViews.money(price.total()));
-                } catch (ContractException error) {
-                    if (!"STATE_CONFLICT".equals(error.code())) throw error;
-                    // A free interval with no usable price is not a valid replacement.
-                }
-            }
-        }
-        return null;
     }
 
     // =============================================================================================
@@ -253,9 +214,6 @@ public class RecurringBookingService {
 
     @Transactional
     public SeriesView confirm(Actor actor, RecurringConfirmRequest request) {
-        if (!"customer".equals(actor.role())) {
-            throw ContractException.forbidden("Chỉ khách hàng xác nhận chuỗi lịch cho chính mình.");
-        }
         if (request == null || request.series() == null) throw ContractException.invalidRequest("Thiếu thông tin chuỗi.");
         UUID seriesRequest = BookingValidation.requestId(request.series().bookingRequestId());
         var plan = prepare(actor, request.series());
@@ -271,9 +229,7 @@ public class RecurringBookingService {
                 if (plan.sessions().stream().noneMatch(s -> key(s).equals(key))) {
                     throw ContractException.validation("Lựa chọn tham chiếu buổi không thuộc chuỗi: " + key + ".");
                 }
-                if (choices.putIfAbsent(key, choice) != null) {
-                    throw ContractException.validation("Mỗi buổi chỉ được gửi một lựa chọn.");
-                }
+                choices.put(key, choice);
             }
         }
         var decided = new ArrayList<Decided>();
@@ -286,11 +242,8 @@ public class RecurringBookingService {
                 case "replace" -> {
                     var replacement = choice.replacement();
                     if (replacement == null) throw ContractException.validation("Cần giờ thay thế cho buổi " + key(session) + ".");
-                    var actual = BookingValidation.playSlot(replacement.date(), replacement.startTime(), replacement.endTime());
-                    if (replacement.date().isBefore(plan.periodStart()) || replacement.date().isAfter(plan.periodEnd())) {
-                        throw ContractException.validation("Ngày thay thế phải nằm trong kỳ của chuỗi lịch.");
-                    }
-                    decided.add(new Decided(session, actual));
+                    decided.add(new Decided(session, BookingValidation.playSlot(replacement.date(),
+                            replacement.startTime(), replacement.endTime())));
                 }
                 default -> throw ContractException.validation("Hành động chỉ nhận keep, omit hoặc replace.");
             }
@@ -318,9 +271,6 @@ public class RecurringBookingService {
 
         var selection = new CourtSchedule.ByType(plan.typeId(), plan.count());
         var decision = schedule.lock(plan.branchId(), List.of(selection));
-        for (var item : kept) {
-            BookingValidation.requireBookable(item.actual(), decision.nowUtc());
-        }
         var series = seriesRepository.save(new RecurringSeries(plan.branchId(), plan.typeId(), actor.accountId(),
                 plan.periodStart(), plan.periodEnd(), plan.count()));
         Map<Weekly, RecurringSlot> savedSlots = new HashMap<>();
@@ -542,5 +492,4 @@ public class RecurringBookingService {
                        List<Weekly> weekly, List<Session> sessions) {}
 
     private record Decided(Session session, VenueSlot actual) {}
-    private record Suggestion(VenueSlot slot, String quote) {}
 }

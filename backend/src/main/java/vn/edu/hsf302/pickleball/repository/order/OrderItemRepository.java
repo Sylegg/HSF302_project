@@ -7,7 +7,4 @@ import vn.edu.hsf302.pickleball.entity.order.OrderItem;
 public interface OrderItemRepository extends JpaRepository<OrderItem, Long> {
 
     List<OrderItem> findByOrderIdOrderByIdAsc(Long orderId);
-
-    boolean existsByOrderIdAndFulfillmentStatusAndItemKindIn(
-            Long orderId, String fulfillmentStatus, List<String> itemKinds);
 }

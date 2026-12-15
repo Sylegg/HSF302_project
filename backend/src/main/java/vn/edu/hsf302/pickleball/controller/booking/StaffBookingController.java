@@ -55,10 +55,10 @@ class StaffBookingController {
 
     @PostMapping("/bookings/{bookingId}/collect")
     BookingView collect(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
-                        @PathVariable String bookingId, @RequestBody(required = false) CollectionRequest request) {
+                        @PathVariable String bookingId) {
         long branch = id(branchId);
         long booking = id(bookingId);
-        return retry.run(() -> bookings.collect(principal.actor(), branch, booking, request));
+        return retry.run(() -> bookings.collect(principal.actor(), branch, booking));
     }
 
     @PostMapping("/bookings/{bookingId}/check-in")
@@ -75,14 +75,6 @@ class StaffBookingController {
         long branch = id(branchId);
         long booking = id(bookingId);
         return retry.run(() -> bookings.checkOut(principal.actor(), branch, booking));
-    }
-
-    @PostMapping("/bookings/{bookingId}/start-use")
-    BookingView startCourtUse(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
-                              @PathVariable String bookingId) {
-        long branch = id(branchId);
-        long booking = id(bookingId);
-        return retry.run(() -> bookings.startCourtUse(principal.actor(), branch, booking));
     }
 
     @PostMapping("/bookings/{bookingId}/no-show")

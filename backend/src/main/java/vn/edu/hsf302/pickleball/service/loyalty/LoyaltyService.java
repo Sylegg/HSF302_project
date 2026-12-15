@@ -13,8 +13,6 @@ import vn.edu.hsf302.pickleball.dto.loyalty.LoyaltyApi.VoucherView;
 public interface LoyaltyService {
     LoyaltyView readLoyalty(Actor actor);
 
-    PageView<VoucherOfferView> publicOffers(PageQuery page);
-
     PageView<VoucherOfferView> listActiveOffers(Actor actor, PageQuery page);
 
     PageView<VoucherOfferView> listOffers(Actor actor, PageQuery page);

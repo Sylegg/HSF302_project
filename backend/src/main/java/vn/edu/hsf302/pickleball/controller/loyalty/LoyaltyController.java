@@ -21,7 +21,7 @@ import vn.edu.hsf302.pickleball.service.loyalty.LoyaltyService;
 
 /** Customer loyalty endpoints (UC-030). Ownership comes from the session, never from the payload. */
 @RestController
-@RequestMapping("/api/v1")
+@RequestMapping("/api/v1/loyalty")
 class LoyaltyController {
     private final LoyaltyService loyalty;
 
@@ -29,18 +29,12 @@ class LoyaltyController {
         this.loyalty = loyalty;
     }
 
-    @GetMapping("/booking-offers")
-    PageView<VoucherOfferView> publicOffers(@RequestParam(defaultValue = "0") int page,
-                                            @RequestParam(defaultValue = "20") int size) {
-        return loyalty.publicOffers(page(page, size));
-    }
-
-    @GetMapping("/loyalty")
+    @GetMapping
     LoyaltyView read(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal) {
         return loyalty.readLoyalty(principal.actor());
     }
 
-    @GetMapping("/loyalty/voucher-offers")
+    @GetMapping("/voucher-offers")
     PageView<VoucherOfferView> offers(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
                                       @RequestParam(defaultValue = "0") int page,
                                       @RequestParam(defaultValue = "20") int size) {
@@ -48,7 +42,7 @@ class LoyaltyController {
     }
 
     /** 201 when a voucher is issued, 200 when the same redemptionRequestId is retried. */
-    @PostMapping("/loyalty/redemptions")
+    @PostMapping("/redemptions")
     ResponseEntity<VoucherView> redeem(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
                                        @RequestBody RedeemRequest request) {
         var result = loyalty.redeem(principal.actor(), request);

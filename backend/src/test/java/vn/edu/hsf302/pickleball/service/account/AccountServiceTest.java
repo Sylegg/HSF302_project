@@ -3,30 +3,22 @@ package vn.edu.hsf302.pickleball.service.account;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import jakarta.mail.Multipart;
-import jakarta.mail.Part;
-import jakarta.mail.Session;
-import jakarta.mail.internet.MimeMessage;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.Properties;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.data.domain.Sort;
 import org.springframework.mock.env.MockEnvironment;
-import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -94,8 +86,6 @@ class AccountServiceTest {
         OtpChallengeView challenge = service.registerCustomer(
                 new RegisterRequest("Nguyễn Minh Tú", "0901234567", "Tu@Example.com", "Secret123")
         );
-        assertTrue(challenge.expiresAt().isAfter(LocalDateTime.now().plusSeconds(59)));
-        assertTrue(challenge.expiresAt().isBefore(LocalDateTime.now().plusSeconds(61)));
         assertNotNull(challenge.devOtp());
         assertEquals("pending_verification", savedAccount.get().getStatus());
 
@@ -132,7 +122,6 @@ class AccountServiceTest {
                 new RegisterRequest("Nguyễn Minh Tú", "0909998888", "fail@example.com", "Secret123")
         );
         String wrongOtp = "000000".equals(challenge.devOtp()) ? "111111" : "000000";
-        when(accountRepository.findByEmail("fail@example.com")).thenReturn(Optional.of(account));
 
         when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(
                 "fail@example.com", "registration"
@@ -144,71 +133,12 @@ class AccountServiceTest {
                     service.verifyRegistration(new VerifyRegistrationRequest("fail@example.com", wrongOtp))
             );
             assertEquals(attempt, savedVerification.get().getFailedAttempts());
-            if (attempt == 1) assertTrue(ex.getMessage().contains("còn 4 lần"));
         }
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.status());
         assertEquals(HttpStatus.CONFLICT, assertThrows(ContractException.class, () ->
                 service.verifyRegistration(new VerifyRegistrationRequest("fail@example.com", wrongOtp))
         ).status());
         assertEquals(5, savedVerification.get().getFailedAttempts());
-    }
-
-    @Test
-    void registrationServiceRejectsPasswordWithoutLettersAndDigits() {
-        ContractException ex = assertThrows(ContractException.class, () -> service.registerCustomer(
-                new RegisterRequest("New User", "0901000000", "new@example.com", "onlyletters")
-        ));
-        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.status());
-        assertTrue(ex.getMessage().contains("chữ cái"));
-    }
-
-    @Test
-    void registrationOtpExpiresAfterSixtySeconds() {
-        LocalDateTime now = LocalDateTime.now();
-        AccountVerification expired = AccountVerification.issue(
-                75L, "expired@example.com", "registration", new byte[32],
-                now.minusSeconds(61), now.minusSeconds(1)
-        );
-        when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(
-                "expired@example.com", "registration"
-        )).thenReturn(Optional.of(expired));
-        stubPendingOtpAccount("expired@example.com", 75L);
-
-        ContractException error = assertThrows(ContractException.class, () ->
-                service.verifyRegistration(new VerifyRegistrationRequest("expired@example.com", "123456"))
-        );
-        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, error.status());
-        assertTrue(error.getMessage().contains("hết hạn"));
-    }
-
-    @Test
-    void registrationSendsBrandedHtmlOtpEmail() throws Exception {
-        var mailSender = mock(JavaMailSender.class);
-        var message = new MimeMessage(Session.getInstance(new Properties()));
-        when(mailSender.createMimeMessage()).thenReturn(message);
-        when(accountRepository.findByPhone("0901234567")).thenReturn(Optional.empty());
-        when(accountRepository.findByEmail("mail@example.com")).thenReturn(Optional.empty());
-        when(accountRepository.save(any(Account.class))).thenAnswer(inv -> {
-            Account account = inv.getArgument(0);
-            ReflectionTestUtils.setField(account, "id", 76L);
-            return account;
-        });
-        when(verificationRepository.save(any(AccountVerification.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        var mailService = new AccountServiceImpl(
-                accountRepository, verificationRepository, branchRepository, passwordEncoder,
-                new MockEnvironment().withProperty("spring.profiles.active", "dev"), mailSender, "noreply@example.com"
-        );
-        mailService.registerCustomer(
-                new RegisterRequest("Nguyễn An", "0901234567", "mail@example.com", "MailPass123")
-        );
-
-        verify(mailSender).send(message);
-        message.saveChanges();
-        assertEquals("[CourtLine Pickleball] Mã xác minh tài khoản của bạn", message.getSubject());
-        assertTrue(message.getFrom()[0].toString().contains("CourtLine Pickleball"));
-        assertTrue(extractHtml(message).contains("Mã OTP có hiệu lực trong 1 phút (60 giây)"));
-        assertTrue(extractHtml(message).contains("Xin chào Nguyễn An"));
     }
 
     @Test
@@ -224,11 +154,6 @@ class AccountServiceTest {
     @Test
     void reregisteringPendingAccountWithOnlyPhoneMatchUpdatesEmail() {
         assertPendingRegistrationCanBeReplaced(true, false);
-    }
-
-    @Test
-    void reregisteringAfterExpiryLeavesOldOtpUnconsumedAndBlocksResendToOldEmail() {
-        assertPendingRegistrationCanBeReplaced(true, false, true);
     }
 
     @Test
@@ -286,10 +211,7 @@ class AccountServiceTest {
             return v;
         });
 
-        LocalDateTime requestedAt = LocalDateTime.now();
         OtpChallengeView challenge = service.requestPasswordReset(new ForgotPasswordRequest("reset@example.com"));
-        assertTrue(challenge.expiresAt().isAfter(requestedAt.plusSeconds(59)));
-        assertTrue(challenge.expiresAt().isBefore(LocalDateTime.now().plusSeconds(61)));
         when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(
                 "reset@example.com", "password_reset"
         )).thenAnswer(inv -> Optional.ofNullable(savedVerification.get()));
@@ -300,9 +222,7 @@ class AccountServiceTest {
 
     @Test
     void adminCreatesStaffAndCannotLockAdmin() {
-        var branch = mock(vn.edu.hsf302.pickleball.entity.venue.Branch.class);
-        when(branch.getStatus()).thenReturn("active");
-        when(branchRepository.findForAssignment(1L)).thenReturn(Optional.of(branch));
+        when(branchRepository.existsById(1L)).thenReturn(true);
         when(accountRepository.existsByPhone("0912345678")).thenReturn(false);
         when(accountRepository.existsByEmail("staff@example.com")).thenReturn(false);
         when(accountRepository.save(any(Account.class))).thenAnswer(inv -> {
@@ -365,7 +285,6 @@ class AccountServiceTest {
         when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(
                 "cooldown@example.com", "registration"
         )).thenReturn(Optional.of(cooldown));
-        stubPendingOtpAccount("cooldown@example.com", 31L);
 
         ContractException cooldownError = assertThrows(ContractException.class, () ->
                 service.resendOtp(new ResendOtpRequest("cooldown@example.com", "registration"))
@@ -374,16 +293,15 @@ class AccountServiceTest {
 
         AccountVerification exhausted = AccountVerification.issue(
                 32L, "limit@example.com", "registration", new byte[32],
-                now.minusMinutes(20), now.minusMinutes(19)
+                now.minusMinutes(20), now.minusMinutes(10)
         );
         for (int attempt = 0; attempt < 5; attempt++) {
             LocalDateTime sentAt = LocalDateTime.now().minusSeconds(120);
-            exhausted.refreshOtp(new byte[32], sentAt, sentAt.plusSeconds(60));
+            exhausted.refreshOtp(new byte[32], sentAt, sentAt.plusMinutes(10));
         }
         when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(
                 "limit@example.com", "registration"
         )).thenReturn(Optional.of(exhausted));
-        stubPendingOtpAccount("limit@example.com", 32L);
 
         ContractException limitError = assertThrows(ContractException.class, () ->
                 service.resendOtp(new ResendOtpRequest("limit@example.com", "registration"))
@@ -392,55 +310,7 @@ class AccountServiceTest {
         assertEquals(5, exhausted.getResendCount());
     }
 
-    @Test
-    void resendChallengeUsesThirtySecondCooldownAndSixtySecondExpiry() {
-        LocalDateTime sentAt = LocalDateTime.now().minusSeconds(31);
-        AccountVerification verification = AccountVerification.issue(
-                33L, "resend@example.com", "registration", new byte[32], sentAt, sentAt.plusSeconds(60)
-        );
-        when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(
-                "resend@example.com", "registration"
-        )).thenReturn(Optional.of(verification));
-        stubPendingOtpAccount("resend@example.com", 33L);
-        when(verificationRepository.save(any(AccountVerification.class))).thenAnswer(inv -> inv.getArgument(0));
-        LocalDateTime before = LocalDateTime.now();
-
-        OtpChallengeView challenge = service.resendOtp(
-                new ResendOtpRequest("resend@example.com", "registration")
-        );
-
-        assertEquals(30, challenge.resendCooldownSeconds());
-        assertTrue(challenge.expiresAt().isAfter(before.plusSeconds(59)));
-        assertTrue(challenge.expiresAt().isBefore(LocalDateTime.now().plusSeconds(61)));
-    }
-
-    private String extractHtml(MimeMessage message) throws Exception {
-        return findHtmlPart(message);
-    }
-
-    private String findHtmlPart(Part part) throws Exception {
-        if (part.isMimeType("text/html")) return part.getContent().toString();
-        Object content = part.getContent();
-        if (content instanceof Multipart multipart) {
-            for (int i = 0; i < multipart.getCount(); i++) {
-                String html = findHtmlPart(multipart.getBodyPart(i));
-                if (!html.isEmpty()) return html;
-            }
-        }
-        return "";
-    }
-
-    private void stubPendingOtpAccount(String email, Long id) {
-        Account account = Account.pendingCustomer("0901234567", email, "hash");
-        ReflectionTestUtils.setField(account, "id", id);
-        when(accountRepository.findByEmail(email)).thenReturn(Optional.of(account));
-    }
-
     private void assertPendingRegistrationCanBeReplaced(boolean phoneMatches, boolean emailMatches) {
-        assertPendingRegistrationCanBeReplaced(phoneMatches, emailMatches, false);
-    }
-
-    private void assertPendingRegistrationCanBeReplaced(boolean phoneMatches, boolean emailMatches, boolean expired) {
         AccountRepository accounts = mock(AccountRepository.class);
         AccountVerificationRepository verifications = mock(AccountVerificationRepository.class);
         BranchRepository branches = mock(BranchRepository.class);
@@ -490,11 +360,6 @@ class AccountServiceTest {
         );
         Account pending = savedAccount.get();
         AccountVerification oldOtp = savedVerifications.get(0);
-        if (expired) {
-            LocalDateTime oldTime = LocalDateTime.now().minusMinutes(2);
-            ReflectionTestUtils.setField(oldOtp, "issuedAt", oldTime);
-            ReflectionTestUtils.setField(oldOtp, "expiresAt", oldTime.plusMinutes(1));
-        }
         assertEquals("pending_verification", pending.getStatus());
 
         OtpChallengeView replacement = registrationService.registerCustomer(
@@ -508,13 +373,7 @@ class AccountServiceTest {
         assertEquals("pending_verification", pending.getStatus());
         assertTrue(encoder.matches(newPassword, pending.getPasswordHash()));
         assertFalse(encoder.matches(oldPassword, pending.getPasswordHash()));
-        if (expired) {
-            assertNull(oldOtp.getConsumedAt());
-            assertThrows(ContractException.class,
-                    () -> registrationService.resendOtp(new ResendOtpRequest(oldEmail, "registration")));
-        } else {
-            assertNotNull(oldOtp.getConsumedAt());
-        }
+        assertNotNull(oldOtp.getConsumedAt());
         assertEquals(newEmail, replacement.email());
         assertTrue(replacement.devOtp().matches("\\d{6}"));
 

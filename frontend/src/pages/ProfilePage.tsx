@@ -2,7 +2,6 @@ import React from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { CalendarCheck, LayoutDashboard, LogOut, Mail, MapPin, Phone, ShieldCheck, Ticket } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { useBranchScope } from '../context/BranchScope';
 import { initialsOf, useSignOut } from '../components/layout/ProfileMenu';
 import { Button } from '../components/ui/Primitives';
 import { formatNumber } from '../utils/format';
@@ -21,17 +20,14 @@ const InfoRow: React.FC<{ icon: React.ReactNode; label: string; value: string }>
 
 export const ProfilePage: React.FC = () => {
   const { role, currentUser, branches, staffAssignedBranchId } = useApp();
-  const { nameOf } = useBranchScope();
   const { signOut, pending } = useSignOut();
 
   if (role === 'Guest' || !currentUser) return <Navigate to="/login" replace />;
 
   const isOps = role === 'Admin' || role === 'Staff';
   const assignedBranchId = currentUser.source === 'backend' ? currentUser.branchId : staffAssignedBranchId;
-  const branchName = assignedBranchId
-    ? currentUser.source === 'backend' ? nameOf(assignedBranchId)
-      : branches.find((b) => b.id === assignedBranchId)?.name ?? `Chi nhánh #${assignedBranchId}`
-    : undefined;
+  const branchName = branches.find((b) => b.id === assignedBranchId)?.name
+    || (assignedBranchId ? `Chi nhánh #${assignedBranchId}` : undefined);
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 space-y-6">

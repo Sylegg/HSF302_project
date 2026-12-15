@@ -44,6 +44,8 @@ public class LoyaltyServiceImpl implements LoyaltyService {
     static final Duration VOUCHER_VALIDITY = Duration.ofDays(30);
 
     private static final int TITLE_MAX = 160;
+    private static final List<UsageStatus> EFFECTIVE = List.of(UsageStatus.HELD, UsageStatus.USED);
+
     private final VoucherOfferRepository offers;
     private final PointTransactionRepository points;
     private final VoucherRepository vouchers;
@@ -69,7 +71,7 @@ public class LoyaltyServiceImpl implements LoyaltyService {
                         entry.getPointDelta(), entry.getRecordedAt()))
                 .toList();
         List<Voucher> owned = vouchers.findByCustomerAccountIdOrderByIssuedAtDescIdDesc(customerId);
-        Map<Long, UsageStatus> effective = occupying(owned.stream().map(Voucher::getId).toList());
+        Map<Long, UsageStatus> effective = effectiveUsages(owned.stream().map(Voucher::getId).toList());
         var views = owned.stream().map(voucher -> view(voucher, effective.get(voucher.getId()), now)).toList();
         return new LoyaltyView(points.sumBalance(customerId), ledger, views);
     }
@@ -77,11 +79,6 @@ public class LoyaltyServiceImpl implements LoyaltyService {
     @Override
     public PageView<VoucherOfferView> listActiveOffers(Actor actor, PageQuery page) {
         requireCustomer(actor);
-        return publicOffers(page);
-    }
-
-    @Override
-    public PageView<VoucherOfferView> publicOffers(PageQuery page) {
         return pageView(offers.findByStatus(OfferStatus.ACTIVE, pageable(page)));
     }
 
@@ -136,7 +133,7 @@ public class LoyaltyServiceImpl implements LoyaltyService {
         if (previous.isPresent()) {
             Voucher voucher = previous.get();
             if (voucher.getVoucherOfferId() != offerId) throw ContractException.idempotencyConflict();
-            UsageStatus usage = occupying(List.of(voucher.getId())).get(voucher.getId());
+            UsageStatus usage = effectiveUsages(List.of(voucher.getId())).get(voucher.getId());
             return new Redemption(view(voucher, usage, store.nowUtc()), false);
         }
 
@@ -153,11 +150,10 @@ public class LoyaltyServiceImpl implements LoyaltyService {
         return new Redemption(view(voucher, null, now), true);
     }
 
-    private Map<Long, UsageStatus> occupying(List<Long> voucherIds) {
+    private Map<Long, UsageStatus> effectiveUsages(List<Long> voucherIds) {
         if (voucherIds.isEmpty()) return Map.of();
-        return usages.findOccupying(voucherIds).stream()
-                .collect(Collectors.toMap(VoucherUsage::getVoucherId, VoucherUsage::getStatus,
-                        (first, second) -> first == UsageStatus.USED ? first : second));
+        return usages.findByVoucherIdInAndStatusIn(voucherIds, EFFECTIVE).stream()
+                .collect(Collectors.toMap(VoucherUsage::getVoucherId, VoucherUsage::getStatus, (first, second) -> first));
     }
 
     /** Derived status (PROPOSED): expired wins, then the effective usage, otherwise available. */

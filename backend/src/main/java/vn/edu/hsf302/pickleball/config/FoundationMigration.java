@@ -27,8 +27,6 @@ class FoundationMigration {
             } catch (SQLException error) {
                 throw new IllegalStateException("Cannot verify the foundation migration database", error);
             }
-            // Tạm bật để dọn migration bị thiếu file local, sau khi chạy lên thành công thì bỏ dòng này
-            flyway.repair();
             flyway.migrate();
         };
     }

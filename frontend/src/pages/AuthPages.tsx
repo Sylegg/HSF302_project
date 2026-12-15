@@ -26,7 +26,7 @@ import {
 type OtpChallengeView = {
   email: string;
   purpose: string;
-  expiresAt?: string;
+  expiresAt: string;
   resendCooldownSeconds: number;
 };
 
@@ -34,14 +34,6 @@ type VerifyNavState = {
   email?: string;
   purpose?: string;
   resendCooldownSeconds?: number;
-  expiresAt?: string;
-};
-
-const OTP_COOLDOWN_SECONDS = 30;
-const secondsUntil = (expiresAt?: string) => {
-  if (!expiresAt) return 0;
-  const timestamp = Date.parse(expiresAt);
-  return Number.isFinite(timestamp) ? Math.max(0, Math.ceil((timestamp - Date.now()) / 1000)) : 0;
 };
 
 function toAppRole(role: Account['role']): 'Admin' | 'Staff' | 'Customer' {
@@ -55,11 +47,13 @@ const AuthBrandColumn: React.FC<{ headline: string; subcopy: string }> = ({ head
     <div className="hidden lg:flex lg:w-[46%] bg-[#073B2A] text-white p-10 xl:p-14 flex-col justify-between relative overflow-hidden">
       <div className="relative z-10 flex items-center justify-between">
         <Link to="/" className="inline-flex items-center gap-2.5" translate="no">
-        <img
-          src="/logo.png"
-          alt="CourtLine"
-          className="h-16 w-auto object-contain shrink-0"
-        />
+        <span className="w-9 h-9 rounded-control bg-brand border border-white/20 flex items-center justify-center">
+          <svg viewBox="0 0 28 28" className="w-5 h-5" aria-hidden="true">
+            <rect x="3" y="5" width="22" height="18" rx="2.5" fill="none" stroke="#FFFFFF" strokeWidth="2" />
+            <line x1="14" y1="5" x2="14" y2="23" stroke="#FFFFFF" strokeWidth="2" />
+            <circle cx="20.5" cy="10" r="3" fill="#C6F432" />
+          </svg>
+        </span>
           <span className="text-lg font-bold tracking-tight">CourtLine</span>
         </Link>
         <Link to="/" className="text-xs text-white/80 hover:text-white inline-flex items-center gap-1">
@@ -114,7 +108,7 @@ export const LoginPage: React.FC = () => {
   const accountSession = useAccountSession();
   const navigate = useNavigate();
   const navigationState = useLocation().state as
-    | { registrationTournamentId?: unknown; bookingReturnTo?: unknown }
+    | { registrationTournamentId?: unknown }
     | null;
 
   const [identifier, setIdentifier] = useState('');
@@ -134,14 +128,10 @@ export const LoginPage: React.FC = () => {
       setRole(nextRole);
       addToast('Đăng nhập thành công', 'success');
       const tournamentId = navigationState?.registrationTournamentId;
-      const bookingReturnTo = navigationState?.bookingReturnTo;
       if (nextRole === 'Customer' && typeof tournamentId === 'string') {
         navigate(`/tournaments/${encodeURIComponent(tournamentId)}`, { replace: true });
-      } else if (nextRole === 'Customer' && typeof bookingReturnTo === 'string'
-          && /^\/(bookings|recurring)\/new(?:\?|$)/.test(bookingReturnTo)) {
-        navigate(bookingReturnTo, { replace: true });
       } else {
-        navigate(nextRole === 'Admin' || nextRole === 'Staff' ? '/ops/dashboard' : '/', {
+        navigate(nextRole === 'Admin' || nextRole === 'Staff' ? '/ops/dashboard' : '/availability', {
           replace: true,
         });
       }
@@ -240,7 +230,7 @@ export const LoginPage: React.FC = () => {
             </p>
             {import.meta.env.DEV && (
               <div className="pt-4 border-t border-line space-y-2.5">
-                <p className="text-xs font-semibold text-ink-secondary">Chọn nhanh tài khoản</p>
+                <p className="text-xs font-semibold text-ink-secondary">Tài khoản demo:</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {LOGIN_ACCOUNTS.map((account) => (
                     <button
@@ -278,7 +268,7 @@ export const RegisterPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
-  const [agreed, setAgreed] = useState(false);
+  const [agreed, setAgreed] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -304,20 +294,12 @@ export const RegisterPage: React.FC = () => {
     const normalizedEmail = email.trim().toLowerCase();
     const nextErr: Record<string, string> = {};
 
-    const normalizedName = name.trim();
-    if (normalizedName.length < 2 || normalizedName.length > 100) {
-      nextErr.name = 'Họ và tên phải dài từ 2 đến 100 ký tự.';
+    if (name.trim().length < 3) nextErr.name = 'Vui lòng nhập đầy đủ họ và tên.';
+    if (!/^\+?\d{9,15}$/.test(normalizedPhone)) {
+      nextErr.phone = 'Số điện thoại không hợp lệ (ví dụ: 0908112233).';
     }
-    if (!/^(?:0\d{9}|\+[1-9]\d{1,14})$/.test(normalizedPhone)) {
-      nextErr.phone = 'Nhập SĐT Việt Nam 10 số hoặc số E.164 hợp lệ.';
-    }
-    if (normalizedEmail.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      nextErr.email = 'Email bắt buộc, đúng định dạng và tối đa 150 ký tự.';
-    }
-    if (password.length < 8 || password.length > 72 || !password.trim()
-        || !/\p{L}/u.test(password) || !/\d/.test(password)) {
-      nextErr.password = 'Mật khẩu phải dài 8–72 ký tự và có ít nhất một chữ cái cùng một chữ số.';
-    }
+    if (!/^\S+@\S+\.\S+$/.test(normalizedEmail)) nextErr.email = 'Địa chỉ email không hợp lệ.';
+    if (password.length < 8) nextErr.password = 'Mật khẩu cần tối thiểu 8 ký tự.';
     if (confirmPw !== password) nextErr.confirmPw = 'Mật khẩu nhập lại không khớp.';
     if (!agreed) nextErr.agreed = 'Bạn cần đồng ý với điều khoản đặt sân và chính sách hủy.';
 
@@ -327,7 +309,7 @@ export const RegisterPage: React.FC = () => {
     setSubmitting(true);
     try {
       const challenge = await api<OtpChallengeView>('/auth/register', 'POST', {
-        name: normalizedName,
+        name: name.trim(),
         phone: normalizedPhone,
         email: normalizedEmail,
         password,
@@ -338,7 +320,6 @@ export const RegisterPage: React.FC = () => {
           email: challenge.email,
           purpose: challenge.purpose,
           resendCooldownSeconds: challenge.resendCooldownSeconds,
-          expiresAt: challenge.expiresAt,
         } satisfies VerifyNavState,
       });
     } catch (error) {
@@ -435,9 +416,7 @@ export const RegisterPage: React.FC = () => {
                         />
                     ))}
                   </div>
-                  <p className="text-[11px] text-ink-secondary">
-                    Mật khẩu 8–72 ký tự, có chữ và số. Độ mạnh: {pwStrength.label}
-                  </p>
+                  <p className="text-[11px] text-ink-secondary">Độ mạnh mật khẩu: {pwStrength.label}</p>
                 </div>
               </div>
 
@@ -495,13 +474,9 @@ export const VerifyOtpPage: React.FC = () => {
 
   const navState = (location.state ?? {}) as VerifyNavState;
   const [email, setEmail] = useState(navState.email ?? searchParams.get('email') ?? '');
-  const [purpose, setPurpose] = useState(navState.purpose ?? 'registration');
+  const [purpose, setPurpose] = useState(navState.purpose ?? 'REGISTRATION');
   const [otp, setOtp] = useState('');
-  const [countdown, setCountdown] = useState(navState.resendCooldownSeconds ?? OTP_COOLDOWN_SECONDS);
-  const [otpExpiresAt, setOtpExpiresAt] = useState(navState.expiresAt);
-  const [otpRemaining, setOtpRemaining] = useState<number | null>(() =>
-    navState.expiresAt ? secondsUntil(navState.expiresAt) : null
-  );
+  const [countdown, setCountdown] = useState(navState.resendCooldownSeconds ?? 60);
   const [otpError, setOtpError] = useState<string | undefined>();
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
@@ -513,25 +488,15 @@ export const VerifyOtpPage: React.FC = () => {
     return () => window.clearInterval(t);
   }, [countdown, verified]);
 
-  useEffect(() => {
-    if (otpRemaining === null || otpRemaining <= 0 || verified) return;
-    const t = window.setInterval(() => setOtpRemaining(secondsUntil(otpExpiresAt)), 1000);
-    return () => window.clearInterval(t);
-  }, [otpExpiresAt, otpRemaining, verified]);
-
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || normalizedEmail.length > 150) {
+    const normalizedEmail = email.trim();
+    if (!/^\S+@\S+\.\S+$/.test(normalizedEmail)) {
       setOtpError('Vui lòng nhập email đã đăng ký.');
       return;
     }
     if (!/^\d{6}$/.test(otp)) {
       setOtpError('Vui lòng nhập đủ 6 chữ số OTP.');
-      return;
-    }
-    if (otpRemaining !== null && otpRemaining <= 0) {
-      setOtpError('Mã OTP đã hết hạn. Gửi mã mới để tiếp tục.');
       return;
     }
 
@@ -566,9 +531,7 @@ export const VerifyOtpPage: React.FC = () => {
         purpose,
       });
       setPurpose(challenge.purpose);
-      setOtpExpiresAt(challenge.expiresAt);
-      setOtpRemaining(challenge.expiresAt ? secondsUntil(challenge.expiresAt) : null);
-      setCountdown(challenge.resendCooldownSeconds || OTP_COOLDOWN_SECONDS);
+      setCountdown(challenge.resendCooldownSeconds || 60);
       addToast('Đã gửi mã OTP mới vào email của bạn', 'info');
     } catch (error) {
       setOtpError(apiMessage(error));
@@ -640,16 +603,8 @@ export const VerifyOtpPage: React.FC = () => {
                         <RefreshCw className="w-3.5 h-3.5" /> {resending ? 'Đang gửi…' : 'Gửi lại mã'}
                       </button>
                     </div>
-                    <p className={otpRemaining === 0 ? 'text-xs text-state-danger' : 'text-xs text-ink-secondary'}>
-                      {otpRemaining === null
-                        ? 'Máy chủ sẽ kiểm tra thời hạn mã; nếu mã hết hạn, vui lòng gửi mã mới.'
-                        : otpRemaining > 0
-                          ? `Mã OTP còn hiệu lực ${otpRemaining} giây.`
-                          : 'Mã OTP đã hết hạn; vui lòng gửi mã mới.'}
-                    </p>
 
-                    <Button type="submit" variant="primary" size="lg" fullWidth loading={submitting}
-                      disabled={submitting || otpRemaining === 0}>
+                    <Button type="submit" variant="primary" size="lg" fullWidth loading={submitting}>
                       Xác nhận mã OTP
                     </Button>
                   </form>
@@ -673,10 +628,7 @@ export const ForgotPasswordPage: React.FC = () => {
   const [purpose, setPurpose] = useState('PASSWORD_RESET');
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [countdown, setCountdown] = useState(0);
-  const [otpExpiresAt, setOtpExpiresAt] = useState<string>();
-  const [otpRemaining, setOtpRemaining] = useState<number | null>(null);
   const [err, setErr] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
@@ -687,17 +639,11 @@ export const ForgotPasswordPage: React.FC = () => {
     return () => window.clearInterval(t);
   }, [countdown, step]);
 
-  useEffect(() => {
-    if (otpRemaining === null || otpRemaining <= 0 || step !== 2) return;
-    const t = window.setInterval(() => setOtpRemaining(secondsUntil(otpExpiresAt)), 1000);
-    return () => window.clearInterval(t);
-  }, [otpExpiresAt, otpRemaining, step]);
-
   const handleStep1 = async (e: React.FormEvent) => {
     e.preventDefault();
-    const normalizedEmail = email.trim().toLowerCase();
-    if (normalizedEmail.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      setErr('Email bắt buộc, đúng định dạng và tối đa 150 ký tự.');
+    const normalizedEmail = email.trim();
+    if (!/^\S+@\S+\.\S+$/.test(normalizedEmail)) {
+      setErr('Vui lòng nhập địa chỉ email đã đăng ký.');
       return;
     }
 
@@ -709,9 +655,7 @@ export const ForgotPasswordPage: React.FC = () => {
       });
       setEmail(challenge.email);
       setPurpose(challenge.purpose);
-      setOtpExpiresAt(challenge.expiresAt);
-      setOtpRemaining(challenge.expiresAt ? secondsUntil(challenge.expiresAt) : null);
-      setCountdown(challenge.resendCooldownSeconds || OTP_COOLDOWN_SECONDS);
+      setCountdown(challenge.resendCooldownSeconds || 60);
       setStep(2);
       addToast('Đã gửi mã khôi phục gồm 6 chữ số', 'info');
     } catch (error) {
@@ -727,17 +671,8 @@ export const ForgotPasswordPage: React.FC = () => {
       setErr('Vui lòng nhập đủ 6 chữ số OTP.');
       return;
     }
-    if (otpRemaining !== null && otpRemaining <= 0) {
-      setErr('Mã OTP đã hết hạn. Gửi mã mới để tiếp tục.');
-      return;
-    }
-    if (newPassword.length < 8 || newPassword.length > 72 || !newPassword.trim()
-        || !/\p{L}/u.test(newPassword) || !/\d/.test(newPassword)) {
-      setErr('Mật khẩu phải dài 8–72 ký tự và có ít nhất một chữ cái cùng một chữ số.');
-      return;
-    }
-    if (confirmNewPassword !== newPassword) {
-      setErr('Mật khẩu xác nhận không khớp.');
+    if (newPassword.length < 8) {
+      setErr('Mật khẩu mới cần có ít nhất 8 ký tự.');
       return;
     }
 
@@ -767,9 +702,7 @@ export const ForgotPasswordPage: React.FC = () => {
         purpose,
       });
       setPurpose(challenge.purpose);
-      setOtpExpiresAt(challenge.expiresAt);
-      setOtpRemaining(challenge.expiresAt ? secondsUntil(challenge.expiresAt) : null);
-      setCountdown(challenge.resendCooldownSeconds || OTP_COOLDOWN_SECONDS);
+      setCountdown(challenge.resendCooldownSeconds || 60);
       addToast('Đã gửi lại mã OTP khôi phục', 'info');
     } catch (error) {
       setErr(apiMessage(error));
@@ -806,7 +739,6 @@ export const ForgotPasswordPage: React.FC = () => {
                   <TextInput
                       label="Email tài khoản"
                       type="email"
-                      required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="an.nguyen@courtline.example…"
@@ -823,14 +755,7 @@ export const ForgotPasswordPage: React.FC = () => {
                 <form onSubmit={handleStep2} className="space-y-4 pt-2">
                   <div className="space-y-1.5">
                     <span className="block text-sm font-medium text-ink">Mã xác thực OTP 6 chữ số</span>
-                    <OtpInput6 value={otp} onChange={setOtp} error={err || undefined} />
-                    <p className={otpRemaining === 0 ? 'text-xs text-state-danger' : 'text-xs text-ink-secondary'}>
-                      {otpRemaining === null
-                        ? 'Máy chủ sẽ kiểm tra thời hạn mã; nếu mã hết hạn, vui lòng gửi mã mới.'
-                        : otpRemaining > 0
-                          ? `Mã OTP còn hiệu lực ${otpRemaining} giây.`
-                          : 'Mã OTP đã hết hạn; vui lòng gửi mã mới.'}
-                    </p>
+                    <OtpInput6 value={otp} onChange={setOtp} />
                   </div>
 
                   <div className="flex items-center justify-between text-xs num-tabular">
@@ -852,15 +777,7 @@ export const ForgotPasswordPage: React.FC = () => {
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="Tối thiểu 8 ký tự…"
-                  />
-                  <PasswordInput
-                      label="Nhập lại mật khẩu mới"
-                      autoComplete="new-password"
-                      required
-                      value={confirmNewPassword}
-                      onChange={(e) => setConfirmNewPassword(e.target.value)}
-                      placeholder="Nhập lại khớp mật khẩu mới…"
-                      error={err && confirmNewPassword !== newPassword ? err : undefined}
+                      error={err || undefined}
                   />
                   <Button type="submit" variant="primary" size="lg" fullWidth loading={submitting}>
                     Lưu mật khẩu mới

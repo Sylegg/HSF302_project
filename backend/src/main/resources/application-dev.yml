@@ -9,6 +9,6 @@ server:
         secure: false
 
 booking:
-  # Simulated online payment for local development when VNPay keys are absent.
+  # Simulated online payment until the Payment module (TV4) is connected.
   simulated-payment:
     enabled: true

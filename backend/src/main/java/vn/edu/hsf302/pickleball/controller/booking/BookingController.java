@@ -65,12 +65,11 @@ class BookingController {
         return retry.run(() -> bookings.reschedule(principal.actor(), id, request));
     }
 
-    /** Simulated online payment of a held Booking. Active only when booking.simulated-payment.enabled=true. */
+    /** Simulated online payment of a held Booking (until the Payment module is connected). */
     @PostMapping("/{bookingId}/pay")
     BookingView pay(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
                     @PathVariable String bookingId) {
         long id = id(bookingId);
         return retry.run(() -> bookings.pay(principal.actor(), id));
     }
-
 }

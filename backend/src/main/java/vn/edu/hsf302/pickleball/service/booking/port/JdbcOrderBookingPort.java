@@ -6,7 +6,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import vn.edu.hsf302.pickleball.exception.ContractException;
 
 /**
  * Minimal principal-Order bridge written directly against dbo.orders / dbo.order_item until the
@@ -16,12 +15,7 @@ import vn.edu.hsf302.pickleball.exception.ContractException;
 class JdbcOrderBookingPort implements OrderBookingPort {
     private final JdbcTemplate sql;
 
-    private final vn.edu.hsf302.pickleball.service.loyalty.port.VoucherPaymentPort vouchers;
-
-    JdbcOrderBookingPort(JdbcTemplate sql, vn.edu.hsf302.pickleball.service.loyalty.port.VoucherPaymentPort vouchers) {
-        this.sql = sql;
-        this.vouchers = vouchers;
-    }
+    JdbcOrderBookingPort(JdbcTemplate sql) { this.sql = sql; }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
@@ -59,7 +53,6 @@ class JdbcOrderBookingPort implements OrderBookingPort {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void cancelForBooking(long bookingId) {
-        find(bookingId).filter(order -> !order.collected()).ifPresent(order -> vouchers.releaseHeld(order.orderId()));
         sql.update("""
                 UPDATE dbo.orders SET order_status = 'cancelled'
                 WHERE booking_id = ? AND order_kind = 'principal' AND order_status IN ('draft', 'awaiting_collection')
@@ -74,47 +67,24 @@ class JdbcOrderBookingPort implements OrderBookingPort {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void markCollected(long bookingId) {
-        long orderId = sql.queryForObject("""
-                SELECT order_id FROM dbo.orders WITH (UPDLOCK, HOLDLOCK)
+        sql.update("""
+                UPDATE dbo.orders SET order_status = 'collected'
                 WHERE booking_id = ? AND order_kind = 'principal' AND order_status IN ('draft', 'awaiting_collection')
-                """, Long.class, bookingId);
-        int updated = sql.update("""
-                UPDATE dbo.orders SET order_status = 'collected' WHERE order_id = ?
-                    AND NOT EXISTS (SELECT 1 FROM dbo.order_item WHERE order_id = ?
-                        AND item_kind IN ('rental', 'sale') AND fulfillment_status = 'pending')
-                """, orderId, orderId);
-        if (updated == 0) {
-            throw ContractException.stateConflict("Cần xác nhận khả dụng của dịch vụ trước khi thu tiền.");
-        }
+                """, bookingId);
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void markCompleted(long bookingId) {
-        var principal = sql.query("""
-                SELECT order_id FROM dbo.orders WITH (UPDLOCK, HOLDLOCK)
-                WHERE booking_id = ? AND order_kind = 'principal'
-                """, (row, index) -> row.getLong("order_id"), bookingId).stream().findFirst();
-        if (principal.isEmpty()) {
-            return;
-        }
-        long orderId = principal.get();
-        sql.update("""
-                UPDATE i SET fulfillment_status = 'fulfilled', served_at = SYSUTCDATETIME() FROM dbo.order_item i
-                WHERE i.order_id = ? AND i.fulfillment_status = 'confirmed'
-                  AND (i.item_kind = 'court_fee' OR EXISTS (
-                      SELECT 1 FROM dbo.coach_reservation coach
-                      WHERE coach.coach_reservation_id = i.coach_reservation_id
-                        AND coach.reservation_status = 'completed'))
-                """, orderId);
         sql.update("""
                 UPDATE dbo.orders SET order_status = 'completed', service_completed_at = SYSUTCDATETIME()
-                WHERE order_id = ? AND order_status = 'collected' AND NOT EXISTS (
-                    SELECT 1 FROM dbo.order_item WHERE order_id = ?
-                      AND fulfillment_status <> 'cancelled'
-                      AND ((item_kind = 'rental' AND fulfillment_status <> 'returned')
-                        OR (item_kind <> 'rental' AND fulfillment_status <> 'fulfilled')))
-                """, orderId, orderId);
+                WHERE booking_id = ? AND order_kind = 'principal' AND order_status = 'collected'
+                """, bookingId);
+        sql.update("""
+                UPDATE i SET fulfillment_status = 'fulfilled', served_at = SYSUTCDATETIME() FROM dbo.order_item i
+                JOIN dbo.orders o ON o.order_id = i.order_id
+                WHERE o.booking_id = ? AND o.order_kind = 'principal' AND i.item_kind = 'court_fee'
+                """, bookingId);
     }
 
     @Override

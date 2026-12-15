@@ -2,7 +2,6 @@ package vn.edu.hsf302.pickleball.service.coach;
 
 import java.math.BigDecimal;
 import java.time.LocalTime;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -44,9 +43,7 @@ public class Coaches {
             throw ContractException.notFound();
         }
         return jdbc.query("""
-                SELECT coach_id, name FROM dbo.coach c WHERE c.branch_id = ? AND coach_status = 'active'
-                  AND EXISTS (SELECT 1 FROM dbo.branch b WHERE b.branch_id = c.branch_id
-                              AND b.operating_status = 'active')
+                SELECT coach_id, name FROM dbo.coach WHERE branch_id = ? AND coach_status = 'active'
                 ORDER BY name, coach_id
                 """, (row, index) -> new CoachOption(Long.toString(row.getLong(1)), row.getString(2)), branch);
     }
@@ -55,20 +52,12 @@ public class Coaches {
     @Transactional
     public CoachView save(Actor actor, long branch, Long coach, Profile request) {
         requireScope(actor, branch, true);
-        var issues = new ArrayList<String>();
-        if (request.name() == null || request.name().isBlank() || request.name().strip().length() > 160) {
-            issues.add("Tên huấn luyện viên phải có từ 1 đến 160 ký tự.");
-        }
-        if (request.hourlyPrice() == null || request.hourlyPrice().signum() < 0
+        if (request.name() == null || request.name().isBlank() || request.name().strip().length() > 160
+                || request.hourlyPrice() == null || request.hourlyPrice().signum() < 0
                 || request.hourlyPrice().stripTrailingZeros().scale() > 4
-                || request.hourlyPrice().compareTo(new BigDecimal("1000000000000000")) >= 0) {
-            issues.add("Giá theo giờ phải từ 0 đến 999.999.999.999.999,9999 và có tối đa 4 chữ số thập phân.");
-        }
-        if (!("active".equals(request.coachStatus()) || "inactive".equals(request.coachStatus()))) {
-            issues.add("Chọn trạng thái Hoạt động hoặc Ngừng hoạt động.");
-        }
-        if (!issues.isEmpty()) {
-            throw ContractException.validation(String.join(" ", issues));
+                || request.hourlyPrice().compareTo(new BigDecimal("1000000000000000")) >= 0
+                || !("active".equals(request.coachStatus()) || "inactive".equals(request.coachStatus()))) {
+            throw ContractException.validation("Tên, giá giờ hoặc trạng thái HLV không hợp lệ.");
         }
         if (coach == null) {
             coach = jdbc.queryForObject("""
@@ -78,8 +67,7 @@ public class Coaches {
         } else {
             lock(branch, coach);
             if ("inactive".equals(request.coachStatus()) && hasFutureReservations(coach)) {
-                throw ContractException.stateConflict("HLV còn lượt thuê đã xác nhận hoặc đang giữ chỗ. "
-                        + "Chỉ có thể ngừng hoạt động sau khi các lượt này kết thúc, hết hạn hoặc được hủy.");
+                throw ContractException.stateConflict("HLV còn lượt thuê đang có hiệu lực.");
             }
             jdbc.update("""
                     UPDATE dbo.coach SET name = ?, coach_status = ?, current_hourly_price = ? WHERE coach_id = ?
@@ -93,29 +81,17 @@ public class Coaches {
     public CoachView availability(Actor actor, long branch, long coach, List<Hour> input) {
         requireScope(actor, branch, false);
         lock(branch, coach);
-        if (input == null || input.size() > 336) {
-            throw ContractException.validation("Gửi danh sách lịch tuần với tối đa 336 khung giờ.");
-        }
-        for (int index = 0; index < input.size(); index++) {
-            var hour = input.get(index);
-            int row = index + 1;
-            if (hour == null || hour.isoWeekday() < 1 || hour.isoWeekday() > 7) {
-                throw ContractException.validation("Khung " + row + " cần chọn một ngày trong tuần.");
-            }
-            if (hour.openTime() == null || hour.closeTime() == null) {
-                throw ContractException.validation("Khung " + row + " cần đủ giờ bắt đầu và kết thúc.");
-            }
-            if (!hour.openTime().isBefore(hour.closeTime())) {
-                throw ContractException.validation("Khung " + row + " phải có giờ kết thúc sau giờ bắt đầu.");
-            }
+        if (input == null || input.size() > 336 || input.stream().anyMatch(hour ->
+                hour == null || hour.isoWeekday() < 1 || hour.isoWeekday() > 7
+                || hour.openTime() == null || hour.closeTime() == null || !hour.openTime().isBefore(hour.closeTime()))) {
+            throw ContractException.validation("Lịch khả dụng HLV không hợp lệ.");
         }
         var hours = input.stream().sorted(Comparator.comparing(Hour::isoWeekday).thenComparing(Hour::openTime)).toList();
         for (int index = 1; index < hours.size(); index++) {
             Hour before = hours.get(index - 1);
             Hour next = hours.get(index);
             if (before.isoWeekday() == next.isoWeekday() && before.closeTime().isAfter(next.openTime())) {
-                throw ContractException.validation("Hai khung " + period(before) + " và " + period(next)
-                        + " bị chồng giờ trong cùng ngày.");
+                throw ContractException.validation("Các khung giờ không được chồng nhau.");
             }
         }
         var occupied = jdbc.query("""
@@ -131,8 +107,7 @@ public class Coaches {
         for (Hour slot : occupied) {
             if (hours.stream().noneMatch(hour -> hour.isoWeekday() == slot.isoWeekday()
                     && !hour.openTime().isAfter(slot.openTime()) && !hour.closeTime().isBefore(slot.closeTime()))) {
-                throw ContractException.stateConflict("Lịch mới bỏ sót lượt thuê đang có hiệu lực vào " + period(slot)
-                        + ". Hãy giữ một khung giờ bao trọn lượt thuê này.");
+                throw ContractException.stateConflict("Lịch mới ảnh hưởng lượt thuê đang có hiệu lực.");
             }
         }
         jdbc.update("DELETE FROM dbo.coach_availability WHERE coach_id = ?", coach);
@@ -141,11 +116,6 @@ public class Coaches {
                     coach, hour.isoWeekday(), java.sql.Time.valueOf(hour.openTime()), java.sql.Time.valueOf(hour.closeTime()));
         }
         return read(branch, coach);
-    }
-
-    private static String period(Hour hour) {
-        String day = hour.isoWeekday() == 7 ? "Chủ nhật" : "thứ " + (hour.isoWeekday() + 1);
-        return day + " " + hour.openTime() + "–" + hour.closeTime();
     }
 
     /** Giữ khóa HLV theo cùng thứ tự với luồng đặt thuê. */

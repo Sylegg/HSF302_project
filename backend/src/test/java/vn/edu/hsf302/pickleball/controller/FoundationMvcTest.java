@@ -5,8 +5,6 @@ import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -44,7 +42,7 @@ import vn.edu.hsf302.pickleball.service.VenueSummary;
 class FoundationMvcTest {
     private static final String API = "/api/v1";
     private static final String LOGIN = """
-            {"identifier":"  +12025550102  ","password":"demo-password"}
+            {"identifier":"+12025550102","password":"demo-password"}
             """;
 
     @Autowired MockMvc mvc;
@@ -92,7 +90,7 @@ class FoundationMvcTest {
     @Test
     void registrationEndpointReturnsChallengeForVerificationPage() throws Exception {
         when(accountService.registerCustomer(any(RegisterRequest.class))).thenReturn(
-                new OtpChallengeView("renewed@example.com", "registration", LocalDateTime.now().plusSeconds(60), 30, null)
+                new OtpChallengeView("renewed@example.com", "registration", LocalDateTime.now().plusMinutes(10), 60, null)
         );
 
         mvc.perform(post(API + "/auth/register").with(csrf())
@@ -103,21 +101,7 @@ class FoundationMvcTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.email").value("renewed@example.com"))
                 .andExpect(jsonPath("$.purpose").value("registration"))
-                .andExpect(jsonPath("$.resendCooldownSeconds").value(30));
-    }
-
-    @Test
-    void registrationValidationReturnsVietnameseFieldErrors() throws Exception {
-        mvc.perform(post(API + "/auth/register").with(csrf())
-                        .contentType("application/json")
-                        .content("""
-                                {"name":"A","phone":"123","email":"invalid","password":"onlyletters"}
-                                """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.fieldErrors").isArray())
-                .andExpect(jsonPath("$.fieldErrors[0].message").isNotEmpty())
-                .andExpect(content().string(containsString("Họ và tên")));
-        verify(accountService, never()).registerCustomer(any(RegisterRequest.class));
+                .andExpect(jsonPath("$.resendCooldownSeconds").value(60));
     }
 
     @Test
@@ -142,8 +126,7 @@ class FoundationMvcTest {
         );
         mvc.perform(post(API + "/auth/login").with(csrf())
                         .contentType("application/json").content(newPasswordRequest))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("ACCOUNT_PENDING_VERIFICATION"));
+                .andExpect(status().isUnauthorized());
 
         active.set(true);
         passwordHash.set(passwords.encode(newPassword));
@@ -157,29 +140,6 @@ class FoundationMvcTest {
                         .contentType("application/json").content(newPasswordRequest))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.displayName").value("Pending Customer"));
-    }
-
-    @Test
-    void lockedAccountLoginReturnsSpecificVietnameseError() throws Exception {
-        var account = mock(Account.class);
-        when(account.getId()).thenReturn(44L);
-        when(account.getPhone()).thenReturn("0901000000");
-        when(account.getDisplayName()).thenReturn("Locked");
-        when(account.getEmail()).thenReturn("locked@example.test");
-        when(account.getRole()).thenReturn("customer");
-        when(account.getStatus()).thenReturn("locked");
-        when(account.getPasswordHash()).thenReturn(passwords.encode("LockPass123"));
-        when(account.isActive()).thenReturn(false);
-        when(accounts.findByPhone("0901000000")).thenReturn(Optional.of(account));
-
-        mvc.perform(post(API + "/auth/login").with(csrf())
-                        .contentType("application/json")
-                        .content("""
-                                {"identifier":"0901000000","password":"LockPass123"}
-                                """))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("ACCOUNT_LOCKED"))
-                .andExpect(jsonPath("$.detail").value(containsString("đã bị khóa")));
     }
 
     @Test

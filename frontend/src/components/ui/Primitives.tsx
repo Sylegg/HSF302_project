@@ -235,7 +235,6 @@ export const FieldWrapper: React.FC<FieldWrapperProps> = ({
 
 export interface TextInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label: string;
-  endControl?: React.ReactNode;
   hint?: string;
   error?: string;
   leftIcon?: React.ReactNode;
@@ -244,7 +243,6 @@ export interface TextInputProps extends React.InputHTMLAttributes<HTMLInputEleme
 
 export const TextInput: React.FC<TextInputProps> = ({
   label,
-  endControl,
   hint,
   error,
   leftIcon,
@@ -271,14 +269,13 @@ export const TextInput: React.FC<TextInputProps> = ({
           aria-describedby={error ? `${inputId}-error` : undefined}
           className={`w-full h-10 rounded-control bg-surface border px-3 text-sm text-ink placeholder:text-ink-muted transition-colors duration-150 disabled:bg-surface-muted disabled:cursor-not-allowed ${
             leftIcon ? 'pl-9' : ''
-          } ${endControl ? 'pr-11' : ''} ${
+          } ${
             error
               ? 'border-state-danger bg-state-danger-bg/30'
               : 'border-line hover:border-line-strong focus:border-brand'
           } ${className}`}
           {...rest}
         />
-        {endControl && <div className="absolute inset-y-0 right-0">{endControl}</div>}
       </div>
     </FieldWrapper>
   );

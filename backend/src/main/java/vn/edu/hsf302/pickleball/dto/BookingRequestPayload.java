@@ -10,18 +10,7 @@ import java.time.temporal.ChronoUnit;
 /** Validated and normalized server-side intent, independent of quotes and mutable Booking state. */
 public record BookingRequestPayload(long branchId, long courtTypeId, int courtCount,
         Instant startsAt, Instant endsAt, String collectionMode, Long customerAccountId,
-        String walkInName, String walkInPhone, CoachSlot coachSlot, Long voucherId) {
-
-    public BookingRequestPayload(long branchId, long courtTypeId, int courtCount, Instant startsAt, Instant endsAt,
-            String collectionMode, Long customerAccountId, String walkInName, String walkInPhone, CoachSlot coachSlot) {
-        this(branchId, courtTypeId, courtCount, startsAt, endsAt, collectionMode, customerAccountId, walkInName,
-                walkInPhone, coachSlot, null);
-    }
-
-    public BookingRequestPayload withVoucher(Long id) {
-        return new BookingRequestPayload(branchId, courtTypeId, courtCount, startsAt, endsAt, collectionMode,
-                customerAccountId, walkInName, walkInPhone, coachSlot, id);
-    }
+        String walkInName, String walkInPhone, CoachSlot coachSlot) {
 
     public record CoachSlot(long coachId, Instant startsAt, Instant endsAt) {}
 
@@ -45,8 +34,6 @@ public record BookingRequestPayload(long branchId, long courtTypeId, int courtCo
         append(digest, coachSlot == null ? null : coachSlot.coachId());
         append(digest, coachSlot == null ? null : millis(coachSlot.startsAt()));
         append(digest, coachSlot == null ? null : millis(coachSlot.endsAt()));
-        // Preserve fingerprints of requests made before voucher selection was introduced.
-        if (voucherId != null) append(digest, voucherId);
         return digest.digest();
     }
 

@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
   Award,
   BarChart3,
   Calendar,
@@ -46,6 +47,7 @@ import {
 } from '../components/ui/Primitives';
 import {
   ConfirmModal,
+  Drawer,
   EmptyStateBox,
   ErrorStateScreen,
   Modal,
@@ -188,7 +190,6 @@ const SingleEliminationBracket: React.FC<{
 export const TournamentsListPage: React.FC = () => {
   const { branches, tournaments, simState, setSimState } = useApp();
   const navigate = useNavigate();
-  const { id: detailId } = useParams<{ id?: string }>();
 
   const [branchFilter, setBranchFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -305,18 +306,16 @@ export const TournamentsListPage: React.FC = () => {
             })}
           </div>
         )}
-        {detailId && (
-          <TournamentDetailModal id={detailId} onClose={() => navigate('/demo/tournaments')} />
-        )}
       </div>
     </PageStateBoundary>
   );
 };
 
 /* =========================================================
-   2. POPUP CHI TIẾT GIẢI ĐẤU & ĐĂNG KÝ ĐỘI ĐÔI (/demo/tournaments/:id)
+   2. CHI TIẾT GIẢI ĐẤU & ĐĂNG KÝ ĐỘI ĐÔI (/tournaments/:id)
 ========================================================= */
-export const TournamentDetailModal: React.FC<{ id: string; onClose: () => void }> = ({ id, onClose }) => {
+export const TournamentDetailPage: React.FC = () => {
+  const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const session = useAccountSession();
   const {
@@ -325,6 +324,8 @@ export const TournamentDetailModal: React.FC<{ id: string; onClose: () => void }
     branches,
     tournaments,
     setTournaments,
+    simState,
+    setSimState,
     addToast,
   } = useApp();
 
@@ -336,30 +337,14 @@ export const TournamentDetailModal: React.FC<{ id: string; onClose: () => void }
   const [regError, setRegError] = useState<string | undefined>();
 
   const trn = tournaments.find((t) => t.id === id && t.status !== 'draft');
-  if (!trn) {
-    return (
-      <Modal
-        open
-        onClose={onClose}
-        size="md"
-        title="Không tìm thấy giải đấu"
-        footer={<Button variant="secondary" onClick={onClose}>Đóng</Button>}
-      >
-        <InlineBanner
-          tone="warning"
-          title="Giải đấu không tồn tại hoặc chưa công bố"
-          description="Mã giải đấu bạn yêu cầu không khả dụng."
-        />
-      </Modal>
-    );
-  }
+  if (!trn) return <ErrorStateScreen code="404" />;
 
   const br = branches.find((b) => b.id === trn.branchId);
   const activeTeamCount = trn.teams.filter((t) => t.status !== 'rejected').length;
   const demoAccount = session?.account;
   const member = (import.meta.env.DEV || demoAccount)
     ? demoAccount?.role === 'customer' && session?.identifier
-      ? { accountId: demoAccount.accountId, name: demoAccount.displayName || 'Khách hàng', phone: session.identifier }
+      ? { accountId: demoAccount.accountId, name: 'Customer demo', phone: session.identifier }
       : null
     : role === 'Customer' && currentUser
       ? { accountId: currentUser.id, name: currentUser.name, phone: currentUser.phone }
@@ -461,17 +446,13 @@ export const TournamentDetailModal: React.FC<{ id: string; onClose: () => void }
   };
 
   return (
-    <>
-      <Modal
-        open
-        onClose={onClose}
-        size="xl" height="tall"
-        title={trn.name}
-        description={`${br?.name || ''} · Ngày thi đấu: ${formatDateVN(trn.tournamentDate)}`}
-        footer={<Button variant="secondary" onClick={onClose}>Đóng</Button>}
-      >
-        <div className="space-y-6">
-          {/* Hero Banner */}
+    <PageStateBoundary simState={simState} onResetSim={() => setSimState('normal')}>
+      <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-8 space-y-6">
+        <Link to="/demo/tournaments" className="text-xs font-semibold text-brand inline-flex items-center gap-1 hover:underline">
+          <ArrowLeft className="w-3.5 h-3.5" /> Quay lại danh sách Giải đấu
+        </Link>
+
+        {/* Hero Banner */}
         <section className="rounded-card bg-[#073B2A] text-white p-6 sm:p-8 border border-[#125841] flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-3 max-w-2xl">
             <div className="flex items-center gap-2.5 flex-wrap">
@@ -627,62 +608,61 @@ export const TournamentDetailModal: React.FC<{ id: string; onClose: () => void }
             </ul>
           </div>
         )}
-        </div>
-      </Modal>
 
-      {/* Sub-Modal: Đăng ký đội 2 người (Validate trùng thành viên!) */}
-      <Modal
-        open={regModalOpen}
-        onClose={() => setRegModalOpen(false)}
-        title={`Đăng ký đội đôi — ${trn.code}`}
-        description="Mỗi người chỉ được tham gia tối đa 01 đội trong cùng một giải."
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setRegModalOpen(false)}>
-              Hủy
-            </Button>
-            <Button variant="primary" type="submit" form="demo-team-reg-form">
-              Gửi đăng ký đội
-            </Button>
-          </>
-        }
-      >
-        <form id="demo-team-reg-form" onSubmit={handleSubmitTeam} className="space-y-4">
-          <TextInput
-            label="Tên đội thi đấu"
-            required
-            value={teamName}
-            onChange={(e) => setTeamName(e.target.value)}
-            placeholder="Ví dụ: Thủ Đức Dinkers…"
-          />
-          <div className="p-3.5 rounded-control bg-canvas border border-line text-xs space-y-1">
-            <span className="font-semibold text-ink-secondary block">Thành viên 1 (Đội trưởng — Tài khoản của bạn)</span>
-            <p className="text-sm font-bold text-ink num-tabular">
-              {member?.name} · {member?.phone}
-            </p>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        {/* Modal: Đăng ký đội 2 người (Validate trùng thành viên!) */}
+        <Modal
+          open={regModalOpen}
+          onClose={() => setRegModalOpen(false)}
+          title={`Đăng ký đội đôi — ${trn.code}`}
+          description="Mỗi người chỉ được tham gia tối đa 01 đội trong cùng một giải."
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setRegModalOpen(false)}>
+                Hủy
+              </Button>
+              <Button variant="primary" onClick={handleSubmitTeam}>
+                Gửi đăng ký đội
+              </Button>
+            </>
+          }
+        >
+          <form onSubmit={handleSubmitTeam} className="space-y-4">
             <TextInput
-              label="Họ tên Thành viên 2"
+              label="Tên đội thi đấu"
               required
-              value={partnerName}
-              onChange={(e) => setPartnerName(e.target.value)}
-              placeholder="Lê Quốc Trung…"
+              value={teamName}
+              onChange={(e) => setTeamName(e.target.value)}
+              placeholder="Ví dụ: Thủ Đức Dinkers…"
             />
-            <TextInput
-              label="SĐT Thành viên 2"
-              type="tel"
-              required
-              value={partnerPhone}
-              onChange={(e) => setPartnerPhone(e.target.value)}
-              placeholder="0919 882 110 (Thử trùng)…"
-              hint="Thử nhập 0919 882 110 để kiểm tra lỗi trùng đội"
-            />
-          </div>
-          {regError && <InlineBanner tone="danger" title="Không thể đăng ký đội" description={regError} />}
-        </form>
-      </Modal>
-    </>
+            <div className="p-3.5 rounded-control bg-canvas border border-line text-xs space-y-1">
+              <span className="font-semibold text-ink-secondary block">Thành viên 1 (Đội trưởng — Tài khoản của bạn)</span>
+              <p className="text-sm font-bold text-ink num-tabular">
+                {member?.name} · {member?.phone}
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <TextInput
+                label="Họ tên Thành viên 2"
+                required
+                value={partnerName}
+                onChange={(e) => setPartnerName(e.target.value)}
+                placeholder="Lê Quốc Trung…"
+              />
+              <TextInput
+                label="SĐT Thành viên 2"
+                type="tel"
+                required
+                value={partnerPhone}
+                onChange={(e) => setPartnerPhone(e.target.value)}
+                placeholder="0919 882 110 (Thử trùng)…"
+                hint="Thử nhập 0919 882 110 để kiểm tra lỗi trùng đội"
+              />
+            </div>
+            {regError && <InlineBanner tone="danger" title="Không thể đăng ký đội" description={regError} />}
+          </form>
+        </Modal>
+      </div>
+    </PageStateBoundary>
   );
 };
 
@@ -730,7 +710,6 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
   const [newDate, setNewDate] = useState('2027-01-18');
   const [publishTarget, setPublishTarget] = useState<Tournament | null>(null);
   const [closeRegConfirm, setCloseRegConfirm] = useState(false);
-  const [previewTrnId, setPreviewTrnId] = useState<string | null>(null);
 
   // Match Schedule & Score Revision states
   const [scheduleMatch, setScheduleMatch] = useState<TournamentMatch | null>(null);
@@ -802,7 +781,7 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
     );
     if (bkConflict) {
       setSchedConflict409(
-        `Sân ${schedCourtCode} khung ${schedTime} đang có Booking ${bkConflict.code} (${bkConflict.customerName}).`
+        `409 Conflict: Sân ${schedCourtCode} khung ${schedTime} đang có Booking ${bkConflict.code} (${bkConflict.customerName}).`
       );
       return;
     }
@@ -816,7 +795,7 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
     );
     if (mntConflict) {
       setSchedConflict409(
-        `Sân ${schedCourtCode} đang có lịch bảo trì (${mntConflict.reason}).`
+        `409 Conflict: Sân ${schedCourtCode} đang có lịch bảo trì (${mntConflict.reason}).`
       );
       return;
     }
@@ -912,7 +891,7 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
             <p className="text-sm text-ink-secondary mt-1">
               {adminMode
                 ? 'Tạo giải đôi theo chi nhánh, công bố mở cổng đăng ký và theo dõi vòng đời 5 giai đoạn.'
-                : 'Duyệt đội đăng ký, xếp nhánh tự động có BYE, gán lịch sân (kiểm tra trùng lịch) và nhập kết quả.'}
+                : 'Duyệt đội đăng ký, xếp nhánh tự động có BYE, gán lịch sân (kiểm tra 409) và nhập kết quả.'}
             </p>
           </div>
           {adminMode && (
@@ -958,9 +937,9 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
                   </Button>
                 )}
                 {activeTrn.status !== 'draft' && (
-                  <Button variant="secondary" size="sm" onClick={() => setPreviewTrnId(activeTrn.id)}>
-                    Xem chi tiết công khai
-                  </Button>
+                  <Link to={`/demo/tournaments/${activeTrn.id}`} className="px-3 py-2 text-sm font-semibold text-brand">
+                    Xem trang công khai
+                  </Link>
                 )}
               </div>
             </div>
@@ -1176,8 +1155,8 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
           </>
         )}
 
-        {/* Modal: Tạo giải mới (Admin) */}
-        <Modal
+        {/* Drawer: Tạo giải mới (Admin) */}
+        <Drawer
           open={createOpen}
           onClose={() => setCreateOpen(false)}
           title="Tạo Giải đấu Đôi mới (Trạng thái Nháp)"
@@ -1237,7 +1216,7 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
               className="w-full h-10 rounded-control border border-line px-3 text-sm num-tabular bg-surface"
             />
           </div>
-        </Modal>
+        </Drawer>
 
         {/* Confirm Modal: Công bố giải */}
         <ConfirmModal
@@ -1271,12 +1250,12 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
           }}
         />
 
-        {/* Modal: Xếp lịch sân cho trận (Có kiểm tra xung đột 409!) */}
-        <Modal
+        {/* Drawer: Xếp lịch sân cho trận (Có kiểm tra xung đột 409!) */}
+        <Drawer
           open={Boolean(scheduleMatch)}
           onClose={() => setScheduleMatch(null)}
           title={scheduleMatch ? `Xếp sân — ${scheduleMatch.roundLabel}` : 'Xếp sân trận đấu'}
-          description={scheduleMatch ? `${scheduleMatch.teamAName} vs ${scheduleMatch.teamBName}` : ''}
+          subtitle={scheduleMatch ? `${scheduleMatch.teamAName} vs ${scheduleMatch.teamBName}` : ''}
           footer={
             <>
               <Button variant="secondary" onClick={() => setScheduleMatch(null)}>
@@ -1309,9 +1288,9 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
             options={generateHalfHourSlots('08:00', '20:30').map((s) => ({ value: s, label: s }))}
           />
           {schedConflict409 && (
-            <InlineBanner tone="danger" title="Không thể xếp sân" description={schedConflict409} />
+            <InlineBanner tone="danger" title="Không thể xếp sân (Lỗi 409)" description={schedConflict409} />
           )}
-        </Modal>
+        </Drawer>
 
         {/* Modal: Nhập / Sửa kết quả trận đấu (Có cảnh báo & lịch sử Revision!) */}
         <Modal
@@ -1404,9 +1383,6 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
             </div>
           )}
         </Modal>
-        {previewTrnId && (
-          <TournamentDetailModal id={previewTrnId} onClose={() => setPreviewTrnId(null)} />
-        )}
       </div>
     </PageStateBoundary>
   );
@@ -1627,7 +1603,7 @@ export const AdminCoachesPage: React.FC = () => {
           </section>
         )}
 
-        <Modal
+        <Drawer
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
           title="Thêm hồ sơ Huấn luyện viên"
@@ -1672,7 +1648,7 @@ export const AdminCoachesPage: React.FC = () => {
           <TextInput label="Họ tên HLV" required value={cName} onChange={(e) => setCName(e.target.value)} placeholder="HLV Nguyễn Hải Đăng…" />
           <TextInput label="Chuyên môn đào tạo" value={cSpecialty} onChange={(e) => setCSpecialty(e.target.value)} placeholder="Dink & Third-shot drop…" />
           <TextInput label="Đơn giá huấn luyện mỗi giờ (VND)" type="number" value={cRate} onChange={(e) => setCRate(e.target.value)} />
-        </Modal>
+        </Drawer>
       </div>
     </PageStateBoundary>
   );

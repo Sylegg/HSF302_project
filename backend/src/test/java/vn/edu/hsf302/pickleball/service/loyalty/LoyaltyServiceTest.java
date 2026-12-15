@@ -24,6 +24,7 @@ import vn.edu.hsf302.pickleball.dto.loyalty.LoyaltyApi.VoucherOfferRequest;
 import vn.edu.hsf302.pickleball.entity.loyalty.OfferStatus;
 import vn.edu.hsf302.pickleball.entity.loyalty.PointKind;
 import vn.edu.hsf302.pickleball.entity.loyalty.PointTransaction;
+import vn.edu.hsf302.pickleball.entity.loyalty.UsageStatus;
 import vn.edu.hsf302.pickleball.entity.loyalty.Voucher;
 import vn.edu.hsf302.pickleball.entity.loyalty.VoucherOffer;
 import vn.edu.hsf302.pickleball.entity.loyalty.VoucherUsage;
@@ -83,7 +84,7 @@ class LoyaltyServiceTest {
         when(vouchers.findByCustomerAccountIdAndRedemptionRequestId(7L, REQUEST_ID)).thenReturn(Optional.of(stored));
         var used = new VoucherUsage(21L, 90L, NOW);
         used.consume(NOW);
-        when(usages.findOccupying(any())).thenReturn(List.of(used));
+        when(usages.findByVoucherIdInAndStatusIn(any(), any())).thenReturn(List.of(used));
 
         var result = service.redeem(customer, new RedeemRequest(REQUEST_ID, "3"));
 
@@ -188,7 +189,7 @@ class LoyaltyServiceTest {
         var held = withId(voucher(NOW.plus(Duration.ofDays(5))), 2L);
         var expired = withId(voucher(NOW), 3L);
         when(vouchers.findByCustomerAccountIdOrderByIssuedAtDescIdDesc(7L)).thenReturn(List.of(available, held, expired));
-        when(usages.findOccupying(List.of(1L, 2L, 3L)))
+        when(usages.findByVoucherIdInAndStatusIn(List.of(1L, 2L, 3L), List.of(UsageStatus.HELD, UsageStatus.USED)))
                 .thenReturn(List.of(new VoucherUsage(2L, 90L, NOW), new VoucherUsage(3L, 91L, NOW)));
 
         var view = service.readLoyalty(customer);

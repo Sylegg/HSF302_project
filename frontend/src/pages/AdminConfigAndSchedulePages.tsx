@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   Calendar,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Edit3,
   Plus,
@@ -38,10 +40,12 @@ import {
   TextInput,
 } from '../components/ui/Primitives';
 import {
+  Drawer,
   ErrorStateScreen,
   Modal,
   PageStateBoundary,
 } from '../components/ui/Overlays';
+import { CourtScheduleGrid, ScheduleCellInfo } from '../components/domain/CourtScheduleGrid';
 
 /* =========================================================
    1. QUẢN TRỊ CHI NHÁNH & GIỜ HOẠT ĐỘNG (/admin/branches)
@@ -383,7 +387,7 @@ export const AdminBranchesPage: React.FC = () => {
           </div>
         )}
 
-        <Modal
+        <Drawer
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
           title={editingBranch ? `Sửa ${editingBranch.name}` : 'Thêm chi nhánh mới'}
@@ -407,7 +411,7 @@ export const AdminBranchesPage: React.FC = () => {
             label="Đang hoạt động đón khách"
             description="Tắt nếu chi nhánh đang tạm ngừng sửa chữa lớn."
           />
-        </Modal>
+        </Drawer>
       </div>
     </PageStateBoundary>
   );
@@ -602,8 +606,8 @@ export const AdminCourtsPage: React.FC = () => {
           </div>
         )}
 
-        {/* Modal: Thêm / Sửa Sân (Hiện cảnh báo số Booking sắp tới khi đổi trạng thái!) */}
-        <Modal
+        {/* Drawer: Thêm / Sửa Sân (Hiện cảnh báo số Booking sắp tới khi đổi trạng thái!) */}
+        <Drawer
           open={courtDrawerOpen}
           onClose={() => setCourtDrawerOpen(false)}
           title={editCourt ? `Chỉnh sửa sân ${editCourt.code}` : 'Thêm sân mới'}
@@ -676,7 +680,7 @@ export const AdminCourtsPage: React.FC = () => {
             onChange={(e) => setCNote(e.target.value)}
             placeholder="Ví dụ: Bảo dưỡng đèn LED…"
           />
-        </Modal>
+        </Drawer>
 
         {/* Modal: Thêm / Sửa Loại sân */}
         <Modal
@@ -1001,12 +1005,12 @@ export const AdminPricesPage: React.FC = () => {
           </div>
         </section>
 
-        {/* Modal: Thêm / Sửa Quy tắc giá (Có kiểm tra chồng khung giờ báo lỗi đỏ dưới ô!) */}
-        <Modal
+        {/* Drawer: Thêm / Sửa Quy tắc giá (Có kiểm tra chồng khung giờ báo lỗi đỏ dưới ô!) */}
+        <Drawer
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
           title={editingRule ? 'Chỉnh sửa Quy tắc giá' : 'Thêm Quy tắc giá mới'}
-          description="Hệ thống kiểm tra tự động không cho phép 2 quy tắc chồng khung giờ."
+          subtitle="Hệ thống kiểm tra tự động không cho phép 2 quy tắc chồng khung giờ."
           footer={
             <>
               <Button variant="secondary" onClick={() => setDrawerOpen(false)}>
@@ -1066,7 +1070,7 @@ export const AdminPricesPage: React.FC = () => {
               className="w-full h-10 rounded-control border border-line px-3 text-sm num-tabular bg-surface"
             />
           </div>
-        </Modal>
+        </Drawer>
       </div>
     </PageStateBoundary>
   );
@@ -1220,6 +1224,189 @@ export const AdminServicesPage: React.FC = () => {
 };
 
 /* =========================================================
+   5. LỊCH SÂN VẬN HÀNH 30 PHÚT (Staff, Admin — /ops/schedule)
+========================================================= */
+export const OpsSchedulePage: React.FC = () => {
+  const {
+    role,
+    effectiveBranchId,
+    branches,
+    courts,
+    courtTypes,
+    bookings,
+    maintenanceBlocks,
+    tournaments,
+    simState,
+    setSimState,
+  } = useApp();
+  const navigate = useNavigate();
+
+  const [date, setDate] = useState(TODAY_STR);
+  const [selectedCell, setSelectedCell] = useState<ScheduleCellInfo | null>(null);
+
+  if (role === 'Guest' || role === 'Customer') {
+    return <ErrorStateScreen code="403" onRetryOrBack={() => navigate('/availability')} />;
+  }
+
+  const branch = branches.find((b) => b.id === effectiveBranchId) || branches[0];
+  const branchCourts = courts.filter((c) => c.branchId === effectiveBranchId);
+
+  const shiftDay = (delta: number) => {
+    const [y, m, d] = date.split('-').map(Number);
+    const dt = new Date(y, m - 1, d + delta);
+    const next = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+      dt.getDate()
+    ).padStart(2, '0')}`;
+    setDate(next);
+  };
+
+  return (
+    <PageStateBoundary simState={simState} onResetSim={() => setSimState('normal')}>
+      <div className="space-y-6">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl sm:text-[28px] font-semibold text-ink">
+              Lịch sân 30 phút — {branch.name}
+            </h1>
+            <p className="text-sm text-ink-secondary mt-1">
+              Bấm vào ô đã đặt để mở nhanh chi tiết Booking; bấm vào ô trống để Đặt Walk-in hoặc Lập bảo trì.
+            </p>
+          </div>
+
+          {/* Date Switcher */}
+          <div className="inline-flex items-center gap-2 bg-surface p-1.5 rounded-control border border-line">
+            <button
+              type="button"
+              onClick={() => shiftDay(-1)}
+              aria-label="Ngày trước"
+              className="p-1.5 rounded hover:bg-surface-muted cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <input
+              type="date"
+              aria-label="Chọn ngày xem lịch sân"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="h-8 px-2 text-xs font-semibold num-tabular bg-transparent"
+            />
+            <button
+              type="button"
+              onClick={() => shiftDay(1)}
+              aria-label="Ngày kế tiếp"
+              className="p-1.5 rounded hover:bg-surface-muted cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            <Button size="sm" variant="ghost" onClick={() => setDate(TODAY_STR)}>
+              Hôm nay
+            </Button>
+          </div>
+        </div>
+
+        <CourtScheduleGrid
+          date={date}
+          courts={branchCourts}
+          courtTypes={courtTypes}
+          bookings={bookings}
+          maintenanceBlocks={maintenanceBlocks}
+          tournaments={tournaments}
+          onSelectCell={setSelectedCell}
+        />
+
+        {/* Drawer / Modal when clicking a cell */}
+        {selectedCell && selectedCell.booking ? (
+          <Drawer
+            open
+            onClose={() => setSelectedCell(null)}
+            title={`Booking ${selectedCell.booking.code}`}
+            subtitle={`Sân ${selectedCell.court.code} · ${selectedCell.booking.startTime}–${selectedCell.booking.endTime}`}
+            footer={
+              <>
+                <Button variant="secondary" onClick={() => setSelectedCell(null)}>
+                  Đóng
+                </Button>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setSelectedCell(null);
+                    navigate('/ops/bookings');
+                  }}
+                >
+                  Xử lý Check-in / Check-out
+                </Button>
+              </>
+            }
+          >
+            <div className="space-y-3 text-sm">
+              <div className="flex justify-between">
+                <span className="text-ink-secondary">Trạng thái</span>
+                <StatusBadge status={selectedCell.booking.status} />
+              </div>
+              <div className="flex justify-between">
+                <span className="text-ink-secondary">Khách hàng</span>
+                <span className="font-semibold">{selectedCell.booking.customerName}</span>
+              </div>
+              <div className="flex justify-between num-tabular">
+                <span className="text-ink-secondary">Số điện thoại</span>
+                <span className="font-semibold">{selectedCell.booking.customerPhone}</span>
+              </div>
+              <div className="flex justify-between num-tabular">
+                <span className="text-ink-secondary">Tổng giá trị</span>
+                <span className="font-bold text-brand">{formatVND(selectedCell.booking.totalEstimate)}</span>
+              </div>
+            </div>
+          </Drawer>
+        ) : selectedCell && selectedCell.kind === 'empty' ? (
+          <Modal
+            open
+            onClose={() => setSelectedCell(null)}
+            title={`Khung trống: Sân ${selectedCell.court.code} lúc ${selectedCell.slotTime}`}
+            description={`Ngày ${formatDateVN(date)} · ${branch.name}`}
+            size="sm"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setSelectedCell(null);
+                  navigate('/ops/bookings');
+                }}
+              >
+                Đặt khách Walk-in
+              </Button>
+              <Button
+                variant="secondary"
+                leftIcon={<Wrench className="w-4 h-4" />}
+                onClick={() => {
+                  setSelectedCell(null);
+                  navigate('/ops/maintenance');
+                }}
+              >
+                Lập lịch bảo trì
+              </Button>
+            </div>
+          </Modal>
+        ) : selectedCell ? (
+          <Modal
+            open
+            onClose={() => setSelectedCell(null)}
+            title={`Sân ${selectedCell.court.code} — ${selectedCell.slotTime}`}
+            size="sm"
+          >
+            <p className="text-sm text-ink-secondary">
+              {selectedCell.kind === 'tournament'
+                ? `Khung giờ này đang khóa cho trận giải đấu: ${selectedCell.tournamentName}.`
+                : `Sân đang trong khung bảo trì: ${selectedCell.maintenance?.reason || selectedCell.court.note || 'Bảo dưỡng định kỳ'}.`}
+            </p>
+          </Modal>
+        ) : null}
+      </div>
+    </PageStateBoundary>
+  );
+};
+
+/* =========================================================
    6. BẢO TRÌ SÂN (Staff, Admin — /ops/maintenance) — Kèm kiểm tra lỗi 409 trùng Booking!
 ========================================================= */
 export const OpsMaintenancePage: React.FC = () => {
@@ -1279,7 +1466,7 @@ export const OpsMaintenancePage: React.FC = () => {
 
     if (conflicts.length > 0) {
       setConflict409Bookings(conflicts);
-      addToast('Thời gian bảo trì trùng với lịch đặt sân đã xác nhận.', 'error');
+      addToast('Lỗi 409: Khung bảo trì trùng với Booking đã xác nhận', 'error');
       return;
     }
 
@@ -1306,7 +1493,7 @@ export const OpsMaintenancePage: React.FC = () => {
             Lịch Bảo trì Sân — {branch.name}
           </h1>
           <p className="text-sm text-ink-secondary mt-1">
-            Khóa một hoặc nhiều sân theo khung giờ bảo dưỡng. Chọn thời gian không trùng lịch đặt sân của khách.
+            Khóa một hoặc nhiều sân theo khung giờ bảo dưỡng. Hệ thống tự động chặn lưu (lỗi 409) nếu trùng Booking của khách.
           </p>
         </div>
 
@@ -1336,6 +1523,9 @@ export const OpsMaintenancePage: React.FC = () => {
                   );
                 })}
               </div>
+              <p className="text-[11px] text-ink-secondary">
+                Gợi ý test 409: Chọn sân <strong>Q1-04</strong> khung <strong>18:00–19:30</strong> ngày hôm nay (đang có BK-2612-001) rồi bấm Lưu.
+              </p>
             </div>
 
             <div>
@@ -1389,7 +1579,7 @@ export const OpsMaintenancePage: React.FC = () => {
                 className="p-4 rounded-control bg-state-danger-bg border border-state-danger-border text-xs space-y-2"
               >
                 <p className="font-bold text-state-danger">
-                  Thời gian bảo trì trùng với {conflict409Bookings.length} lịch đặt sân.
+                  409 Conflict — Không thể lưu do trùng {conflict409Bookings.length} Booking đã có:
                 </p>
                 <ul className="space-y-1 text-ink list-disc pl-4 num-tabular">
                   {conflict409Bookings.map((bk) => (

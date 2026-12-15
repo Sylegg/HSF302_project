@@ -13,5 +13,5 @@ public record TournamentView(String tournamentId, String branchId, String status
 
     public record MatchView(int matchNo, int roundNo, List<Integer> teamNos,
                             Instant startsAt, Instant endsAt, String status,
-                            Integer winnerTeamNo, String score, String courtCode) {}
+                            Integer winnerTeamNo, String score) {}
 }
