@@ -2,6 +2,9 @@ package vn.edu.hsf302.pickleball.service.payment;
 
 import java.math.BigDecimal;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import vn.edu.hsf302.pickleball.dto.Actor;
@@ -21,15 +24,21 @@ import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.Outcome;
  */
 @Service
 public class RefundService {
+    private static final Logger LOG = LoggerFactory.getLogger(RefundService.class);
     private static final int REASON_MAX = 500;
     private static final int EVIDENCE_MAX = 500;
+    /** Unsigned sandbox reply: the refund API is not enabled, so there is no transaction to reconcile. */
+    private static final String SANDBOX_REFUND_UNAVAILABLE = "vnpay:unsigned:99";
 
     private final RefundLedger ledger;
     private final PaymentGateway gateway;
+    private final boolean sandboxRefundFallback;
 
-    public RefundService(RefundLedger ledger, PaymentGateway gateway) {
+    public RefundService(RefundLedger ledger, PaymentGateway gateway,
+                         @Value("${booking.simulated-payment.enabled:false}") boolean sandboxRefundFallback) {
         this.ledger = ledger;
         this.gateway = gateway;
+        this.sandboxRefundFallback = sandboxRefundFallback;
     }
 
     public PageView<RefundView> list(Actor actor, PageQuery page) {
@@ -76,6 +85,7 @@ public class RefundService {
         var descriptor = approval.gatewayRefund();
         if (descriptor == null || !gateway.enabled()) return approval.view();
         var result = gateway.refund(descriptor);
+        if (sandboxUnavailable(result)) return completeSandboxRefund(refundId, result);
         return switch (result.outcome()) {
             case SUCCEEDED -> ledger.complete(refundId, result.amount(), result.evidenceRef(), gateway.scope(),
                     result.externalReference());
@@ -99,6 +109,7 @@ public class RefundService {
                 return ledger.markGatewayResult(refundId, false, null);
             }
             var result = gateway.queryRefund(lookup.descriptor());
+            if (sandboxUnavailable(result)) return completeSandboxRefund(refundId, result);
             if (result.outcome() == Outcome.SUCCEEDED) {
                 return ledger.complete(refundId, result.amount(), result.evidenceRef(), gateway.scope(),
                         result.externalReference());
@@ -132,6 +143,20 @@ public class RefundService {
             }
         }
         return ledger.reject(refundId, evidence);
+    }
+
+    /**
+     * Dev profile only. VNPay sandbox answers refund and querydr with unsigned code 99, so the approved amount is
+     * recorded locally and loyalty still follows the refund. A signed gateway result is never replaced.
+     */
+    private boolean sandboxUnavailable(PaymentGateway.RefundResult result) {
+        return sandboxRefundFallback && result != null && SANDBOX_REFUND_UNAVAILABLE.equals(result.evidenceRef());
+    }
+
+    private RefundView completeSandboxRefund(long refundId, PaymentGateway.RefundResult result) {
+        LOG.warn("VNPay sandbox did not accept the refund call ({}); recording the approved amount locally",
+                result.evidenceRef());
+        return ledger.complete(refundId, null, "local:" + result.evidenceRef(), null, null);
     }
 
     private static String evidence(String value) {

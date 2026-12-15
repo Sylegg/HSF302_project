@@ -54,6 +54,16 @@ test('a delayed schedule response does not add another hold interval to the coun
   assert.ok(holdRefreshRemaining(origin + 500, checkedAt, sample, sample.receivedAt) < 0);
 });
 
+test('a selected offer lowers the quoted total only when the order still qualifies', async () => {
+  const { quoteWithDiscount } = await load('priceGroups');
+  assert.deepEqual(quoteWithDiscount('150000.0000', '20000.0000', '100000.0000'), {
+    payable: '130000.0000', applied: true, reason: null,
+  });
+  assert.equal(quoteWithDiscount('90000.0000', '20000.0000', '100000.0000').applied, false);
+  assert.equal(quoteWithDiscount('150000.0000', '150000.0000', '0').applied, false);
+  assert.equal(quoteWithDiscount('150000', '20000', '0').payable, '130000.0000');
+});
+
 test('one hour at the same price is one line without mutating the quote', async () => {
   const { groupCourtPrices } = await load('priceGroups');
   const blocks = [

@@ -95,6 +95,15 @@ class VnPayGatewayApiTest {
         assertThat(gateway.refund(refund()).outcome()).isEqualTo(Outcome.FAILED);
     }
 
+    @Test
+    void unsignedSandboxRefundIsNotTreatedAsAnInFlightTransaction() {
+        replyJson = "{\"vnp_ResponseCode\":\"99\",\"vnp_Message\":\"Unexpected error\"}";
+        var result = gateway.refund(refund());
+        assertThat(result.outcome()).isEqualTo(Outcome.UNKNOWN);
+        assertThat(result.evidenceRef()).isEqualTo("vnpay:unsigned:99");
+        assertThat(gateway.queryRefund(refund()).evidenceRef()).isEqualTo("vnpay:unsigned:99");
+    }
+
     private static Map<String, String> queryReply(String code, String type, String status) {
         var reply = new LinkedHashMap<String, String>();
         reply.put("vnp_ResponseId", "r1");

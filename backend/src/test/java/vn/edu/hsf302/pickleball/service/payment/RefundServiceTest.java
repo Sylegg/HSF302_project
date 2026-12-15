@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -33,7 +34,7 @@ class RefundServiceTest {
 
     private final RefundLedger ledger = mock(RefundLedger.class);
     private final PaymentGateway gateway = mock(PaymentGateway.class);
-    private final RefundService service = new RefundService(ledger, gateway);
+    private final RefundService service = new RefundService(ledger, gateway, false);
 
     @Test
     void customerCannotSetAmountOrApprove() {
@@ -84,6 +85,23 @@ class RefundServiceTest {
         service.recordResult(ADMIN, 200, null);
 
         verify(ledger).complete(200, new BigDecimal("150000"), "vnpay:refund:q", "vnpay", "R1");
+    }
+
+    @Test
+    void unsignedSandboxErrorCompletesLocallyOnlyWhenTheDevFallbackIsOn() {
+        when(gateway.enabled()).thenReturn(true);
+        when(ledger.read(200)).thenReturn(view("reconciliation"));
+        when(ledger.gatewayLookup(200)).thenReturn(new GatewayLookup(DESCRIPTOR, true));
+        when(gateway.queryRefund(DESCRIPTOR))
+                .thenReturn(new RefundResult(Outcome.UNKNOWN, null, null, "vnpay:unsigned:99"));
+        when(ledger.complete(eq(200L), isNull(), eq("local:vnpay:unsigned:99"), isNull(), isNull()))
+                .thenReturn(view("completed"));
+
+        new RefundService(ledger, gateway, false).recordResult(ADMIN, 200, null);
+        verify(ledger, never()).complete(anyLong(), any(), any(), any(), any());
+
+        new RefundService(ledger, gateway, true).recordResult(ADMIN, 200, null);
+        verify(ledger).complete(eq(200L), isNull(), eq("local:vnpay:unsigned:99"), isNull(), isNull());
     }
 
     @Test

@@ -39,6 +39,7 @@ import { Notice, useJson } from '../../pages/tv2/Shared';
 import { formatVND } from '../../utils/format';
 import { Button } from '../ui/Primitives';
 import { ToastContainer } from '../ui/Overlays';
+import { AiChatWidget } from '../chat/AiChatWidget';
 
 const BrandLogo: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
   <Link to="/" className="inline-flex items-center gap-2.5 group" translate="no">
@@ -516,6 +517,20 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       </div>
                     )}
                   </div>
+                  {role === 'Customer' && (
+                    <NavLink
+                      to="/orders"
+                      className={({ isActive }) =>
+                        `px-3 py-2 rounded-control text-[13px] font-medium whitespace-nowrap transition-colors duration-150 ${
+                          isActive
+                            ? 'bg-brand-soft text-brand font-semibold'
+                            : 'text-ink-secondary hover:text-ink hover:bg-surface-muted'
+                        }`
+                      }
+                    >
+                      Thuê vợt &amp; Nước
+                    </NavLink>
+                  )}
                   {publicNavItems.map((item) => (
                     <NavLink
                       key={item.to}
@@ -577,6 +592,19 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     </NavLink>
                   ))}
                 </div>
+                {role === 'Customer' && (
+                  <NavLink
+                    to="/orders"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={({ isActive }) =>
+                      `block px-3 py-2 rounded-control text-sm font-medium ${
+                        isActive ? 'bg-brand-soft text-brand font-semibold' : 'text-ink-secondary'
+                      }`
+                    }
+                  >
+                    Thuê vợt &amp; Nước
+                  </NavLink>
+                )}
                 {publicNavItems.map((item) => (
                   <NavLink
                     key={item.to}
@@ -646,7 +674,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </footer>
         </div>
       )}
-
+      {!isAuthPage && (role === 'Guest' || role === 'Customer') && <AiChatWidget />}
     </div>
   );
 };

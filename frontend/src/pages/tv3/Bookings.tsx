@@ -13,7 +13,7 @@ import { ConfirmModal, EmptyStateBox, Modal } from '../../components/ui/Overlays
 import { useOptionalFoundationSession } from '../../context/foundationSessionContext';
 import { bookingDurations, bookingSelectionSearch, bookingStartTimes, readBookingSelection } from '../../utils/bookingSelection';
 import { addMinutesToTime, timeToMinutes } from '../../utils/format';
-import { groupCourtPrices } from '../tv2/priceGroups';
+import { groupCourtPrices, quoteWithDiscount } from '../tv2/priceGroups';
 import { Access, BranchSelect, Cell, DataPanel, Heading, Notice, Table, submit, useJson, useList, useRemote, useWrite } from '../tv2/Shared';
 import { RecurringSeriesDetailModal } from './Recurring';
 import { CoachPicker, coachQuery, noCoach, OtherTimes } from '../tv2/BookingOptions';
@@ -99,8 +99,10 @@ function NewBookingForm() {
   const selected = voucherChoice === undefined
     ? vouchers.find(item => item.voucherOfferId === params.get('offer'))
     : vouchers.find(item => item.voucherId === voucherChoice);
-  const discount = mode === 'online' && selected ? Number(selected.discountAmount) : 0;
-  const expectedTotal = String(total - discount);
+  const gross = quote.data?.quote?.total ?? '0';
+  const discountApplies = Boolean(selected) && (mode === 'online' || !review);
+  const priced = discountApplies && selected ? quoteWithDiscount(gross, selected.discountAmount) : null;
+  const expectedTotal = priced?.applied ? priced.payable : gross;
   const payload = { branchId, courtTypeId, date, startTime, endTime, courtCount: Number(courtCount), collectionMode: mode,
     coachSlot: coach.coachId ? coach : undefined, voucherId:selected?.voucherId, expectedTotal };
   const bookingRequestId = useRequestId(payload);
@@ -114,6 +116,7 @@ function NewBookingForm() {
   function book() {
     if (!ready || !quote.data?.available || !quote.data.quote || save.pending) return;
     if (!review) {
+      if (selected && (gateway.data?.enabled || import.meta.env.DEV)) setMode('online');
       setReview(true);
       return;
     }
@@ -222,8 +225,17 @@ function NewBookingForm() {
                   ? 'HLV không rảnh trong khung đã chọn' : 'Không đủ sân trống'}
               description={`Số sân trống: ${quote.data.availableCourtCount}`} />
             {quote.data.quote?.coachFee && <p className="text-sm text-ink-secondary">Phí HLV {vnd(quote.data.quote.coachFee)}</p>}
-            {discount > 0 && selected && <p>Giảm voucher −{vnd(selected.discountAmount)}</p>}
-            {selected && mode !== 'online' && <p className="text-sm text-ink-secondary">Voucher chỉ áp dụng khi thanh toán online.</p>}
+            {priced?.applied && selected && quote.data.quote && <>
+              <p className="flex justify-between gap-3 text-sm num-tabular">
+                <span className="text-ink-secondary">Tạm tính trước giảm</span>
+                <span>{vnd(quote.data.quote.total)}</span>
+              </p>
+              <p className="flex justify-between gap-3 text-sm num-tabular">
+                <span>Giảm voucher</span>
+                <span>−{vnd(selected.discountAmount)}</span>
+              </p>
+            </>}
+            {selected && review && mode !== 'online' && <p className="text-sm text-ink-secondary">Voucher chỉ áp dụng khi thanh toán online.</p>}
             {quote.data.quote && <div className="flex items-baseline justify-between pt-2 border-t border-line">
               <span className="text-sm text-ink-secondary">Tạm tính</span>
               <span className="text-2xl font-bold text-brand num-tabular">{vnd(expectedTotal)}</span>
