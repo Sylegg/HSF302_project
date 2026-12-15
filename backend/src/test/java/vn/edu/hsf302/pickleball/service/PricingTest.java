@@ -36,4 +36,19 @@ class PricingTest {
         assertThatThrownBy(() -> PricingServiceImpl.calculate(slot, 1, List.of(zero)))
                 .isInstanceOf(ContractException.class);
     }
+
+    @Test
+    void missingAndOverlappingPricesKeepTheirStatusCodeButHaveDifferentMessages() {
+        var rule = new PricingServiceImpl.Rule(1, slot.start().toLocalTime(), slot.end().toLocalTime(), BigDecimal.ONE);
+        assertThatThrownBy(() -> PricingServiceImpl.calculate(slot, 1, List.of()))
+                .isInstanceOfSatisfying(ContractException.class, error -> {
+                    assertThat(error.code()).isEqualTo("STATE_CONFLICT");
+                    assertThat(error.getMessage()).contains("Chưa có biểu giá");
+                });
+        assertThatThrownBy(() -> PricingServiceImpl.calculate(slot, 1, List.of(rule, rule)))
+                .isInstanceOfSatisfying(ContractException.class, error -> {
+                    assertThat(error.code()).isEqualTo("STATE_CONFLICT");
+                    assertThat(error.getMessage()).contains("nhiều biểu giá");
+                });
+    }
 }

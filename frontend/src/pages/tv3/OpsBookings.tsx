@@ -1,126 +1,271 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { bookingCode, seriesCode } from '../../utils/format';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { UserPlus } from 'lucide-react';
-import { localDate, opsBranch, vnd } from '../../api/tv2';
-import type { Court, CourtType } from '../../api/tv2';
-import { addMinutes, fmtDate, HALF_HOURS, newRequestId, page, staffApi, bookingApi } from '../../api/tv3';
-import type { Booking } from '../../api/tv3';
+import { localDate, opsBranch, quotePath, vnd } from '../../api/tv2';
+import type { Availability, Court, CourtType } from '../../api/tv2';
+import { addMinutes, fmtDate, page, staffApi, bookingApi } from '../../api/tv3';
+import type { Booking, Series } from '../../api/tv3';
 import { Button, SelectInput, StatCard, TextInput } from '../../components/ui/Primitives';
 import { ConfirmModal, Modal } from '../../components/ui/Overlays';
-import { Access, Cell, DataPanel, Heading, Notice, Table, useList, useRemote, useWrite } from '../tv2/Shared';
+import { bookingDurations, bookingStartTimes } from '../../utils/bookingSelection';
+import { Access, Cell, DataPanel, Heading, Notice, Table, useJson, useList, useRemote, useWrite } from '../tv2/Shared';
+import { bookingThrough } from '../tv2/availabilityState';
 import { OperatorBranch } from '../tv2/Operations';
-import { BookingStatusBadge, useRequestId } from './Bookings';
+import { BookingDetailModal, BookingStatusBadge, useRequestId } from './Bookings';
+import { RecurringSeriesDetailModal } from './Recurring';
 
-export const OpsBookingsPage = () => <Access roles={['admin', 'staff']}>{account =>
-  <div className="space-y-6">
-    <Heading title="Booking tại chi nhánh" />
-    <OperatorBranch account={account}>{branchId => <BranchDay key={branchId} branchId={branchId} />}</OperatorBranch>
-  </div>}</Access>;
+export const OpsBookingsPage = () => {
+  const [params] = useSearchParams();
+  return <Access roles={['admin', 'staff']}>{account =>
+    <div className="space-y-6">
+      <Heading title="Booking tại chi nhánh" />
+      <OperatorBranch account={account}>{branchId => <BranchDay key={branchId + ':' + params.toString()} branchId={branchId} />}</OperatorBranch>
+    </div>}</Access>;
+};
 
-type Pending = { booking: Booking; action: 'collect' | 'check-in' | 'check-out' | 'no-show' | 'cancel' };
+type Pending = { booking: Booking; action: 'collect' | 'check-in' | 'start-use' | 'check-out' | 'no-show' | 'cancel' };
 const ACTION_TEXT: Record<Pending['action'], [string, string]> = {
   collect: ['Thu tiền tại quầy', 'Xác nhận đã thu đủ tiền sân cho booking này?'],
-  'check-in': ['Check-in', 'Khách đã có mặt và nhận sân?'],
+  'check-in': ['Check-in', 'Xác nhận khách đã có mặt?'],
+  'start-use': ['Bàn giao sân', 'Xác nhận giao toàn bộ sân được phân cho khách?'],
   'check-out': ['Check-out', 'Khách đã trả sân? Sân sẽ được giải phóng.'],
   'no-show': ['Đánh dấu vắng mặt', 'Khách không đến sau 15 phút kể từ giờ bắt đầu?'],
   cancel: ['Hủy booking', 'Hủy booking và trả sân?'],
 };
 
 function BranchDay({ branchId }: { branchId: string }) {
-  const [date, setDate] = useState(localDate);
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const requestedBranch = params.get('branchId');
+  const scopedLink = !requestedBranch || requestedBranch === branchId;
+  const walkInLink = scopedLink && requestedBranch === branchId && params.get('walkIn') === '1';
+  const [date, setDate] = useState(() => params.get('date') || localDate());
   const rows = useRemote<Booking[]>(`${opsBranch(branchId)}/bookings?date=${date}`, page);
   const courts = useList<Court>(opsBranch(branchId) + '/courts');
   const action = useWrite();
   const [pending, setPending] = useState<Pending>();
-  const [walkIn, setWalkIn] = useState(false);
+  const [walkIn, setWalkIn] = useState(walkInLink);
+  const [channel, setChannel] = useState('cash');
+  const [evidence, setEvidence] = useState('');
   const [replace, setReplace] = useState<Booking>();
+  const [detailBookingId, setDetailBookingId] = useState<string | undefined>(
+    () => (scopedLink && (params.get('detailBookingId') || params.get('bookingId'))) || undefined);
+  const [detailSeriesId, setDetailSeriesId] = useState<string | undefined>(
+    () => (scopedLink && params.get('detailSeriesId')) || undefined);
+  const [showSeries, setShowSeries] = useState(false);
+  const series = useRemote<Series[]>(showSeries ? opsBranch(branchId) + '/recurring-series' : null, page);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 5_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const list = rows.data ?? [];
   const count = (...s: string[]) => list.filter(b => s.includes(b.status)).length;
 
   const run = (p: Pending) => action.write(() => p.action === 'cancel'
     ? bookingApi.cancel(p.booking.bookingId, 'Nhân viên hủy tại quầy')
-    : staffApi.action(branchId, p.booking.bookingId, p.action), rows.refresh);
+    : p.action === 'collect'
+      ? staffApi.collect(branchId, p.booking.bookingId, channel, p.booking.total ?? '', evidence.trim())
+      : staffApi.action(branchId, p.booking.bookingId, p.action), () => {
+        setPending(undefined);
+        rows.refresh();
+        series.refresh();
+      });
 
   return <div className="space-y-5">
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="max-w-xs"><TextInput label="Ngày" type="date" value={date} onChange={e => setDate(e.target.value)} /></div>
-      <Button leftIcon={<UserPlus size={16} />} onClick={() => setWalkIn(true)}>Tạo booking walk-in</Button>
+      <div className="flex flex-wrap gap-2">
+        <Link to={`/recurring/new?branch=${encodeURIComponent(branchId)}`}
+          className="px-3 py-2 text-sm font-semibold text-brand hover:underline">Xem trước lịch định kỳ</Link>
+        <Button variant="secondary" onClick={() => setShowSeries(value => !value)}>
+          {showSeries ? 'Ẩn chuỗi định kỳ' : 'Danh sách chuỗi định kỳ'}
+        </Button>
+        <Button leftIcon={<UserPlus size={16} />} onClick={() => setWalkIn(true)}>Tạo booking walk-in</Button>
+      </div>
     </div>
+    {showSeries && <section className="space-y-3">
+      <h2 className="font-semibold">Chuỗi định kỳ của chi nhánh</h2>
+      <DataPanel {...series} empty={!series.data?.length}>
+        <Table headings={['Chuỗi', 'Loại sân', 'Kỳ đặt', 'Trạng thái']}>
+          {series.data?.map(item => <tr key={item.seriesId}>
+            <Cell><button type="button" className="font-semibold text-brand hover:underline"
+              onClick={() => setDetailSeriesId(item.seriesId)}>{seriesCode(item.seriesId)}</button></Cell>
+            <Cell>{item.courtTypeName}</Cell>
+            <Cell>{fmtDate(item.periodStart)} – {fmtDate(item.periodEnd)}</Cell>
+            <Cell><BookingStatusBadge status={item.status} /></Cell>
+          </tr>)}
+        </Table>
+      </DataPanel>
+    </section>}
     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
       <StatCard label="Chờ khách" value={String(count('confirmed', 'held'))} />
-      <StatCard label="Đang trên sân" value={String(count('checked_in'))} />
+      <StatCard label="Đã check-in" value={String(count('checked_in'))} />
       <StatCard label="Hoàn thành" value={String(count('completed'))} />
       <StatCard label="Hủy / vắng / hết hạn" value={String(count('cancelled', 'no_show', 'expired'))} />
     </div>
     <Notice error={action.error} />
     <DataPanel {...rows} empty={!list.length}>
       <Table headings={['Mã', 'Giờ', 'Khách', 'Sân', 'Tiền', 'Trạng thái', 'Thao tác']}>
-        {list.map(b => <tr key={b.bookingId}>
-          <Cell><Link className="text-brand font-semibold" to={'/bookings/' + b.bookingId}>#{b.bookingId}</Link>
-            {b.seriesId && <span className="block text-xs text-ink-secondary">Định kỳ #{b.seriesId}</span>}</Cell>
+        {list.map(b => {
+          const start = Date.parse(b.startsAt);
+          const end = Date.parse(b.endsAt);
+          const courtInUse = b.courts?.some(court => court.allocationStatus === 'in_use');
+          const inCheckInWindow = Math.abs(start - now) <= 15 * 60_000;
+          return <tr key={b.bookingId}>
+          <Cell>
+            <button
+              type="button"
+              onClick={() => setDetailBookingId(b.bookingId)}
+              className="text-brand font-semibold hover:underline cursor-pointer"
+            >
+              {bookingCode(b.bookingId)}
+            </button>
+            {b.seriesId && (
+              <button
+                type="button"
+                onClick={() => setDetailSeriesId(b.seriesId!)}
+                className="block text-xs text-ink-secondary hover:text-brand hover:underline cursor-pointer"
+              >
+                Định kỳ {seriesCode(b.seriesId)}
+              </button>
+            )}
+          </Cell>
           <Cell>{b.slot.startTime}–{b.slot.endTime}<span className="block text-xs text-ink-secondary">{b.courtTypeName}</span></Cell>
           <Cell>{b.walkInName ? <>{b.walkInName}<span className="block text-xs text-ink-secondary">{b.walkInPhone} · walk-in</span></>
             : <>Khách #{b.customerAccountId}<span className="block text-xs text-ink-secondary">{b.collectionMode === 'online' ? 'Online' : 'Trả tại sân'}</span></>}</Cell>
           <Cell>{(b.courts ?? []).map(c => c.courtCode).join(', ') || b.courtCodes.join(', ') || '—'}</Cell>
           <Cell>{b.total ? vnd(b.total) : '—'}<span className={`block text-xs ${b.paid ? 'text-state-success' : 'text-state-warning'}`}>
             {b.paid ? 'Đã thu' : 'Chưa thu'}</span></Cell>
-          <Cell><BookingStatusBadge status={b.status} /></Cell>
+          <Cell><BookingStatusBadge status={b.status} courtInUse={courtInUse} /></Cell>
           <Cell><div className="flex flex-wrap gap-1.5">
-            {b.status === 'confirmed' && !b.paid && <Button size="sm" variant="secondary" onClick={() => setPending({ booking: b, action: 'collect' })}>Thu tiền</Button>}
-            {b.status === 'confirmed' && <Button size="sm" onClick={() => setPending({ booking: b, action: 'check-in' })}>Check-in</Button>}
+            <Button size="sm" variant="secondary" onClick={() => setDetailBookingId(b.bookingId)}>Chi tiết</Button>
+            {b.status === 'confirmed' && b.collectionMode === 'at_venue' && !b.paid &&
+              <Button size="sm" variant="secondary" onClick={() => {
+                setChannel('cash');
+                setEvidence('');
+                setPending({booking:b, action:'collect'});
+              }}>Thu tiền</Button>}
+            {b.status === 'checked_in' && b.collectionMode === 'at_venue' && !b.paid && b.orderId &&
+              <Button size="sm" variant="secondary" onClick={() => navigate(`/ops/orders/${b.orderId}/collections?branchId=${encodeURIComponent(branchId)}`)}>Thu tiền</Button>}
+            {b.status === 'confirmed' && b.paid && inCheckInWindow &&
+              <Button size="sm" onClick={() => setPending({ booking: b, action: 'check-in' })}>Check-in</Button>}
+            {b.status === 'checked_in' && !courtInUse && start <= now && now < end &&
+              <Button size="sm" onClick={() => setPending({ booking: b, action: 'start-use' })}>Bàn giao sân</Button>}
             {b.status === 'checked_in' && <Button size="sm" onClick={() => setPending({ booking: b, action: 'check-out' })}>Check-out</Button>}
             {(b.status === 'confirmed' || b.status === 'checked_in') && <Button size="sm" variant="ghost" onClick={() => setReplace(b)}>Đổi sân</Button>}
-            {b.status === 'confirmed' && <Button size="sm" variant="ghost" onClick={() => setPending({ booking: b, action: 'no-show' })}>Vắng mặt</Button>}
-            {['held', 'confirmed'].includes(b.status) && Date.parse(b.startsAt) > Date.now() &&
+            {b.status === 'confirmed' && now > start + 15 * 60_000 &&
+              <Button size="sm" variant="ghost" onClick={() => setPending({ booking: b, action: 'no-show' })}>Vắng mặt</Button>}
+            {['held', 'confirmed'].includes(b.status) && start > now &&
               <Button size="sm" variant="ghost" onClick={() => setPending({ booking: b, action: 'cancel' })}>Hủy</Button>}
           </div></Cell>
-        </tr>)}
+        </tr>; })}
       </Table>
     </DataPanel>
-    <ConfirmModal open={!!pending} onClose={() => setPending(undefined)} danger={pending?.action === 'cancel' || pending?.action === 'no-show'}
+    {pending?.action === 'collect' && <Modal open title={'Thu tiền Booking ' + bookingCode(pending.booking.bookingId)}
+      onClose={() => setPending(undefined)}>
+      <div className="space-y-4">
+        <p>Số tiền cần thu <strong>{vnd(pending.booking.total ?? '0')}</strong></p>
+        <SelectInput label="Hình thức thu" value={channel} onChange={e => setChannel(e.target.value)}
+          options={[{value:'cash', label:'Tiền mặt'}, {value:'bank_transfer', label:'Chuyển khoản đã xác minh'}]} />
+        {channel === 'bank_transfer' && <TextInput label="Mã giao dịch ngân hàng" value={evidence} maxLength={200}
+          onChange={e => setEvidence(e.target.value)} />}
+        <Notice error={action.error} />
+        <Button loading={action.pending} disabled={!pending.booking.total || (channel === 'bank_transfer' && !evidence.trim())}
+          onClick={() => run(pending)}>Xác nhận đã thu đủ</Button>
+      </div>
+    </Modal>}
+    <ConfirmModal open={!!pending && pending.action !== 'collect'} onClose={() => setPending(undefined)} danger={pending?.action === 'cancel' || pending?.action === 'no-show'}
       title={pending ? ACTION_TEXT[pending.action][0] : ''} confirmLabel={pending ? ACTION_TEXT[pending.action][0] : ''}
-      description={pending ? `#${pending.booking.bookingId} · ${pending.booking.slot.startTime}–${pending.booking.slot.endTime} ${fmtDate(pending.booking.slot.date)}. ${ACTION_TEXT[pending.action][1]}` : ''}
+      description={pending ? `${bookingCode(pending.booking.bookingId)} · ${pending.booking.slot.startTime}–${pending.booking.slot.endTime} ${fmtDate(pending.booking.slot.date)}. ${ACTION_TEXT[pending.action][1]}` : ''}
       onConfirm={() => pending && run(pending)} />
-    {walkIn && <WalkInModal branchId={branchId} date={date} onClose={() => setWalkIn(false)}
+    {walkIn && (!walkInLink || !courts.loading) && <WalkInModal branchId={branchId} date={date}
+      initialTime={walkInLink ? params.get('startTime') ?? undefined : undefined}
+      initialType={walkInLink ? courts.data?.find(item => item.courtId === params.get('courtId'))?.courtTypeId : undefined}
+      onClose={() => setWalkIn(false)}
       onDone={() => { setWalkIn(false); rows.refresh(); }} />}
     {replace && <ReplaceCourtModal branchId={branchId} booking={replace} courts={courts.data ?? []}
       onClose={() => setReplace(undefined)} onDone={() => { setReplace(undefined); rows.refresh(); }} />}
+    {detailBookingId && (
+      <BookingDetailModal
+        bookingId={detailBookingId}
+        onClose={() => setDetailBookingId(undefined)}
+        onChanged={() => { rows.refresh(); series.refresh(); }}
+        onOpenSeries={(seriesId) => {
+          setDetailBookingId(undefined);
+          setDetailSeriesId(seriesId);
+        }}
+      />
+    )}
+    {detailSeriesId && (
+      <RecurringSeriesDetailModal
+        seriesId={detailSeriesId}
+        onClose={() => setDetailSeriesId(undefined)}
+        onChanged={() => { rows.refresh(); series.refresh(); }}
+        onOpenBooking={(bookingId) => {
+          setDetailSeriesId(undefined);
+          setDetailBookingId(bookingId);
+        }}
+      />
+    )}
   </div>;
 }
 
-function WalkInModal({ branchId, date: initialDate, onClose, onDone }: { branchId: string; date: string; onClose: () => void; onDone: () => void }) {
+function WalkInModal({ branchId, date: initialDate, initialTime, initialType, onClose, onDone }: {
+  branchId: string; date: string; initialTime?: string; initialType?: string; onClose: () => void; onDone: () => void;
+}) {
   const types = useList<CourtType>(`/branches/${encodeURIComponent(branchId)}/court-types`);
-  const [typeChoice, setType] = useState('');
-  const courtTypeId = typeChoice || types.data?.[0]?.courtTypeId || '';
+  const [typeChoice, setType] = useState(initialType ?? '');
+  const type = typeChoice ? types.data?.find(row => row.courtTypeId === typeChoice) : types.data?.[0];
+  const courtTypeId = type?.courtTypeId ?? '';
   const [date, setDate] = useState(initialDate);
   const [startTime, setStart] = useState(() => {
-    const now = new Date();
-    return addMinutes(`${String(now.getHours()).padStart(2, '0')}:00`, now.getMinutes() < 30 ? 30 : 60);
+    if (initialTime && bookingStartTimes.includes(initialTime)) return initialTime;
+    const now = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' }).format();
+    return bookingStartTimes.find(time => time > now) ?? '08:00';
   });
   const [duration, setDuration] = useState(60);
   const [courtCount, setCourts] = useState('1');
   const [contactName, setName] = useState('');
   const [contactPhone, setPhone] = useState('');
   const payload = { courtTypeId, date, startTime, endTime: addMinutes(startTime, duration), courtCount: Number(courtCount), contactName, contactPhone };
-  const bookingRequestId = useRequestId(payload) || newRequestId();
+  const bookingRequestId = useRequestId(payload);
   const save = useWrite();
+  const today = localDate();
+  const through = bookingThrough(today);
+  const durations = bookingDurations(startTime);
+  const valid = courtTypeId && date >= today && date <= through && durations.includes(duration)
+    && Number.isInteger(payload.courtCount) && payload.courtCount >= 1 && payload.courtCount <= 20;
+  const quote = useJson<Availability>(valid ? quotePath(branchId, {
+    courtTypeId, date, startTime, endTime: payload.endTime, courtCount,
+  }) : null);
   return <Modal open onClose={onClose} title="Booking walk-in" description="Khách đặt trực tiếp tại quầy. Booking được xác nhận ngay; thu tiền trước khi check-in."
     footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button>
-      <Button loading={save.pending} disabled={!courtTypeId || !contactName.trim() || !contactPhone.trim()}
+      <Button loading={save.pending} disabled={!quote.data?.available || !contactName.trim() || !contactPhone.trim()}
         onClick={() => save.write(() => staffApi.walkIn(branchId, { ...payload, bookingRequestId }), onDone)}>Tạo booking</Button></>}>
     <div className="grid sm:grid-cols-2 gap-3">
       <SelectInput label="Loại sân" value={courtTypeId} onChange={e => setType(e.target.value)}
-        options={(types.data ?? []).map(t => ({ value: t.courtTypeId, label: t.name }))} />
-      <TextInput label="Ngày" type="date" min={localDate()} value={date} onChange={e => setDate(e.target.value)} />
-      <SelectInput label="Bắt đầu" value={startTime} onChange={e => setStart(e.target.value)}
-        options={HALF_HOURS.map(t => ({ value: t, label: t }))} />
+        options={[...(!courtTypeId ? [{ value: '', label: 'Chọn loại sân' }] : []),
+          ...(types.data ?? []).map(t => ({ value: t.courtTypeId, label: t.name }))]} />
+      <TextInput label="Ngày" type="date" min={today} max={through} value={date} onChange={e => setDate(e.target.value)} />
+      <SelectInput label="Bắt đầu" value={startTime} onChange={e => {
+        const time = e.target.value;
+        setStart(time);
+        if (!bookingDurations(time).includes(duration)) setDuration(60);
+      }} options={bookingStartTimes.map(t => ({ value: t, label: t }))} />
       <SelectInput label="Thời lượng" value={String(duration)} onChange={e => setDuration(Number(e.target.value))}
-        options={[60, 90, 120, 150, 180].map(m => ({ value: String(m), label: `${m} phút` }))} />
+        options={durations.map(m => ({ value: String(m), label: `${m} phút` }))} />
       <TextInput label="Số sân" type="number" min={1} max={20} value={courtCount} onChange={e => setCourts(e.target.value)} />
       <TextInput label="Tên khách" value={contactName} maxLength={160} onChange={e => setName(e.target.value)} required />
       <TextInput label="Số điện thoại" value={contactPhone} placeholder="09xxxxxxxx" onChange={e => setPhone(e.target.value)} required />
     </div>
-    <div className="mt-3"><Notice error={save.error} /></div>
+    <div className="mt-3 space-y-2">
+      {quote.loading && <p role="status">Đang kiểm tra sân trống…</p>}
+      {quote.data && <p className="text-sm">{quote.data.quote
+        ? `Tạm tính ${vnd(quote.data.quote.total)}` : `Số sân trống ${quote.data.availableCourtCount}`}</p>}
+      <Notice error={types.error || quote.error || save.error} />
+    </div>
   </Modal>;
 }
 
@@ -133,7 +278,7 @@ function ReplaceCourtModal({ branchId, booking, courts, onClose, onDone }: {
   const options = courts.filter(c => c.courtTypeId === booking.courtTypeId && c.courtStatus === 'active' && !used.has(c.courtId));
   const [to, setTo] = useState(options[0]?.courtId ?? '');
   const save = useWrite();
-  return <Modal open onClose={onClose} title={`Đổi sân cho booking #${booking.bookingId}`}
+  return <Modal open onClose={onClose} title={`Đổi sân cho booking ${bookingCode(booking.bookingId)}`}
     description="Sân thay thế phải cùng loại và trống trong khung giờ còn lại."
     footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button>
       <Button loading={save.pending} disabled={!from || !to}

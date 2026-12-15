@@ -1,3 +1,4 @@
+import { bookingCode } from '../utils/format';
 import type { Branch, Order, OrderLineItem, ServiceCatalogItem, UserAccount } from '../types/domain';
 import { list, type Id } from './tv2';
 
@@ -53,6 +54,19 @@ export type OrderRecord = {
   amountDue: number | string;
   createdAt: string;
   items: OrderItemRecord[];
+  collection?: {
+    financialTransactionId: string;
+    collectedAmount: number | string;
+    currency: string;
+    recordedAt: string;
+    channel?: string;
+    refundedAmount: number | string;
+  };
+};
+
+export type LiveOrder = Order & {
+  collection?: OrderRecord['collection'];
+  collectionUnverified: boolean;
 };
 
 export function toManagedAccount(account: AccountRecord): UserAccount {
@@ -115,13 +129,23 @@ export function toService(offering: OfferingRecord): ServiceCatalogItem {
   };
 }
 
-export function toOrder(order: OrderRecord, offerings: OfferingRecord[] = []): Order {
+export function toOrder(order: OrderRecord, offerings: OfferingRecord[] = []): LiveOrder {
   const byOfferingId = new Map(offerings.map(offering => [offering.offeringId, offering]));
+  const nonNegativeAmount = (value: number | string, label: string) => {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      throw new Error(`Dữ liệu ${label} của Order không hợp lệ.`);
+    }
+    return parsed;
+  };
   const items: OrderLineItem[] = order.items.map(item => {
     const offeringId = item.branchServiceOfferingId == null ? undefined : String(item.branchServiceOfferingId);
     const offering = offeringId ? byOfferingId.get(offeringId) : undefined;
-    const quantity = Number(item.quantity);
-    const returnedQuantity = Number(item.returnedQuantity || 0);
+    const quantity = nonNegativeAmount(item.quantity, 'số lượng');
+    const returnedQuantity = nonNegativeAmount(item.returnedQuantity ?? 0, 'số lượng trả');
+    if (quantity <= 0 || returnedQuantity > quantity) {
+      throw new Error('Dữ liệu số lượng của Order không hợp lệ.');
+    }
     const itemType = item.itemKind === 'rental' ? 'rent'
       : item.itemKind === 'sale' ? 'sale'
       : item.itemKind === 'court_fee' ? 'court' : 'coach';
@@ -141,13 +165,16 @@ export function toOrder(order: OrderRecord, offerings: OfferingRecord[] = []): O
       quantity,
       returnedQuantity: itemType === 'rent' ? returnedQuantity : undefined,
       unit: offering?.unitLabel || 'đơn vị',
-      unitPrice: Number(item.unitPrice),
-      subtotal: Number(item.lineAmount),
+      unitPrice: nonNegativeAmount(item.unitPrice, 'đơn giá'),
+      subtotal: nonNegativeAmount(item.lineAmount, 'thành tiền'),
       fulfillmentStatus,
     };
   });
   const orderStatus = order.orderStatus.toLowerCase();
-  const paid = orderStatus === 'collected' || orderStatus === 'completed';
+  const collection = order.collection;
+  const paidAmount = collection ? nonNegativeAmount(collection.collectedAmount, 'số tiền đã thu') : 0;
+  const refundedAmount = collection ? nonNegativeAmount(collection.refundedAmount, 'số tiền đã hoàn') : 0;
+  const amountDue = nonNegativeAmount(order.amountDue, 'tổng tiền');
   return {
     id: String(order.id),
     code: `ORD-${order.id}`,
@@ -155,7 +182,7 @@ export function toOrder(order: OrderRecord, offerings: OfferingRecord[] = []): O
     type: order.orderKind === 'principal' ? 'main'
       : order.orderKind === 'additional' ? 'supplementary' : 'standalone',
     bookingId: order.bookingId == null ? undefined : String(order.bookingId),
-    bookingCode: order.bookingId == null ? undefined : `BK-${order.bookingId}`,
+    bookingCode: order.bookingId == null ? undefined : bookingCode(order.bookingId),
     customerId: order.customerAccountId == null ? undefined : String(order.customerAccountId),
     customerName: order.serviceGuestName || (order.customerAccountId == null
       ? 'Khách tại sân' : `Tài khoản #${order.customerAccountId}`),
@@ -164,10 +191,14 @@ export function toOrder(order: OrderRecord, offerings: OfferingRecord[] = []): O
     items,
     subtotal: items.reduce((sum, item) => sum + item.subtotal, 0),
     voucherDiscount: 0,
-    totalDue: Number(order.amountDue),
-    paidAmount: paid ? Number(order.amountDue) : 0,
-    refundedAmount: 0,
-    paymentStatus: orderStatus === 'cancelled' ? 'cancelled' : paid ? 'paid' : 'unpaid',
+    totalDue: amountDue,
+    collection,
+    collectionUnverified: !collection && (orderStatus === 'collected' || orderStatus === 'completed'),
+    paidAmount,
+    refundedAmount,
+    paymentStatus: collection
+      ? refundedAmount >= paidAmount ? 'refunded' : refundedAmount > 0 ? 'partially_refunded' : 'paid'
+      : orderStatus === 'cancelled' ? 'cancelled' : 'unpaid',
     events: [],
   };
 }

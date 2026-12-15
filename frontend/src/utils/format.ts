@@ -4,6 +4,9 @@ const vndFormatter = new Intl.NumberFormat('vi-VN', {
   maximumFractionDigits: 0,
 });
 
+export const bookingCode = (id: string | number) => 'BK-' + String(id).padStart(6, '0');
+export const seriesCode = (id: string | number) => 'LD-' + String(id).padStart(6, '0');
+
 export function formatVND(amount: number): string {
   const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
   return `${vndFormatter.format(safe)}\u00A0đ`;

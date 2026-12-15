@@ -76,13 +76,43 @@ public class BookingViews {
                 Long.toString(b.getCourtTypeId()), name("court_type", b.getCourtTypeId()), b.getRequestedCourtCount(),
                 new Slot(local.toLocalDate(), local.format(HH_MM), localEnd.format(HH_MM)),
                 instant(b.getStartsAt()), instant(b.getEndsAt()), b.getStatus().code(), b.getSourceKind().code(),
-                b.getCollectionMode().code(), money(b.getConfirmedTotal()), order.map(o -> o.currency()).orElse("VND"),
+                b.getCollectionMode().code(), money(order.map(o -> o.amountDue()).orElse(b.getConfirmedTotal())), order.map(o -> o.currency()).orElse("VND"),
                 order.map(o -> Long.toString(o.orderId())).orElse(null), order.map(o -> o.status()).orElse(null),
                 order.map(o -> o.collected()).orElse(false), codes, courts, holdExpiresAt,
                 id(b.getCustomerAccountId()), b.getWalkInName(), operator ? b.getWalkInPhone() : mask(b.getWalkInPhone()),
                 id(b.getOccurrenceId()), seriesId, instant(b.getConfirmedAt()), instant(b.getCheckedInAt()),
                 instant(b.getCheckedOutAt()), b.canCancel(now) && b.qualifiesForFullRefund(now),
-                detail ? priceBlocks(b.getId()) : null, detail ? history(b.getId()) : null);
+                detail ? priceBlocks(b.getId()) : null, detail ? history(b.getId()) : null,
+                detail && order.isPresent() ? priceSummary(b.getId()) : null);
+    }
+
+    private PriceSummary priceSummary(long bookingId) {
+        // Aggregate each order once so joining multiple items never multiplies the amount due.
+        return sql.query("""
+                WITH charges AS (
+                    SELECT o.order_id, o.amount_due,
+                        SUM(CASE WHEN i.item_kind = 'court_fee' THEN i.line_amount ELSE 0 END) AS courts,
+                        SUM(CASE WHEN i.item_kind = 'coach_fee' THEN i.line_amount ELSE 0 END) AS coaches,
+                        SUM(CASE WHEN i.item_kind = 'rental' THEN i.line_amount ELSE 0 END) AS rentals,
+                        SUM(CASE WHEN i.item_kind = 'sale' THEN i.line_amount ELSE 0 END) AS sales
+                    FROM dbo.orders o
+                    LEFT JOIN dbo.order_item i ON i.order_id = o.order_id AND i.fulfillment_status <> 'cancelled'
+                    WHERE o.booking_id = ? AND o.order_kind IN ('principal','additional')
+                      AND o.order_status <> 'cancelled'
+                    GROUP BY o.order_id, o.amount_due
+                )
+                SELECT SUM(courts), SUM(coaches), SUM(rentals), SUM(sales),
+                       COALESCE(SUM(v.discount_snapshot), 0), SUM(c.amount_due)
+                FROM charges c
+                OUTER APPLY (
+                    SELECT SUM(voucher.discount_snapshot) AS discount_snapshot
+                    FROM dbo.voucher_usage u JOIN dbo.voucher voucher ON voucher.voucher_id = u.voucher_id
+                    WHERE u.order_id = c.order_id AND u.usage_status IN ('held','used','restored')
+                ) v
+                HAVING COUNT(*) > 0
+                """, (row, index) -> new PriceSummary(money(row.getBigDecimal(1)), money(row.getBigDecimal(2)),
+                money(row.getBigDecimal(3)), money(row.getBigDecimal(4)), money(row.getBigDecimal(5)),
+                money(row.getBigDecimal(6))), bookingId).stream().findFirst().orElse(null);
     }
 
     /** The current price snapshot: the blocks of the latest reschedule, otherwise the original quote. */

@@ -19,30 +19,42 @@ import vn.edu.hsf302.pickleball.entity.order.Order;
 import vn.edu.hsf302.pickleball.entity.order.OrderItem;
 import vn.edu.hsf302.pickleball.exception.ContractException;
 import vn.edu.hsf302.pickleball.repository.order.OrderItemRepository;
+import vn.edu.hsf302.pickleball.repository.order.OrderReceiptRepository;
 import vn.edu.hsf302.pickleball.repository.order.OrderRepository;
+import vn.edu.hsf302.pickleball.repository.payment.PaymentAttemptRepository;
 import vn.edu.hsf302.pickleball.repository.venue.BranchRepository;
 import vn.edu.hsf302.pickleball.service.ServiceCatalog;
+import vn.edu.hsf302.pickleball.service.loyalty.LoyaltyEffects;
 
 @Service
 public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPaymentPort {
 
     private static final String DEFAULT_CURRENCY = "VND";
+    private static final int MAX_SERVICE_ITEM_QUANTITY = 999;
 
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final BranchRepository branchRepository;
     private final ServiceCatalog serviceCatalog;
+    private final OrderReceiptRepository orderReceipts;
+    private final PaymentAttemptRepository paymentAttempts;
+    private final LoyaltyEffects loyaltyEffects;
 
     public OrderServiceImpl(
             OrderRepository orderRepository,
             OrderItemRepository orderItemRepository,
             BranchRepository branchRepository,
-            ServiceCatalog serviceCatalog
+            ServiceCatalog serviceCatalog,
+            OrderReceiptRepository orderReceipts,
+            PaymentAttemptRepository paymentAttempts, LoyaltyEffects loyaltyEffects
     ) {
         this.orderRepository = orderRepository;
         this.orderItemRepository = orderItemRepository;
         this.branchRepository = branchRepository;
         this.serviceCatalog = serviceCatalog;
+        this.orderReceipts = orderReceipts;
+        this.paymentAttempts = paymentAttempts;
+        this.loyaltyEffects = loyaltyEffects;
     }
 
     @Override
@@ -108,6 +120,9 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
     public OrderPayableSnapshot getPayableSnapshot(Long orderId) {
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(ContractException::notFound);
+        if (!"additional".equals(order.getOrderKind())) {
+            ensureServicesReadyForCollection(orderId);
+        }
         return new OrderPayableSnapshot(
                 order.getId(),
                 order.getBranchId(),
@@ -122,11 +137,15 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
     @Override
     @Transactional
     public void markOrderCollected(Long orderId) {
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(ContractException::notFound);
         if (!"awaiting_collection".equals(order.getOrderStatus())) {
             throw ContractException.stateConflict("Order is not awaiting collection.");
         }
+        if ("additional".equals(order.getOrderKind())) {
+            acceptRequestedServices(orderId);
+        }
+        ensureServicesReadyForCollection(orderId);
         order.markCollected();
         maybeCompleteOrder(order, orderItemRepository.findByOrderIdOrderByIdAsc(order.getId()), LocalDateTime.now());
         orderRepository.save(order);
@@ -139,27 +158,40 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
             Long actorAccountId,
             CreateAdditionalOrderRequest request
     ) {
+        validateServiceLines(request.items());
         ensureBranchExists(branchId);
-        Order principalOrder = orderRepository.findByBookingIdAndOrderKind(request.bookingId(), "principal")
+        Order principalOrder = orderRepository.findPrincipalForUpdate(request.bookingId())
                 .orElseThrow(ContractException::notFound);
         if (!Objects.equals(principalOrder.getBranchId(), branchId)
                 || (request.customerAccountId() != null
                 && !Objects.equals(principalOrder.getCustomerAccountId(), request.customerAccountId()))) {
             throw ContractException.notFound();
         }
-        ensureOrderModifiable(principalOrder);
+        return addBookingServices(principalOrder, actorAccountId, request.items());
+    }
 
-        Order order = orderRepository.save(Order.additionalForBooking(
-                branchId,
-                request.bookingId(),
-                principalOrder.getCustomerAccountId(),
-                actorAccountId,
-                BigDecimal.ZERO,
-                DEFAULT_CURRENCY,
-                LocalDateTime.now()
-        ));
+    private OrderView addBookingServices(Order principal, Long actorAccountId, List<ServiceLineRequest> requests) {
+        String status = principal.getOrderStatus();
+        boolean alreadyCollected = "collected".equals(status) || "completed".equals(status);
+        if (!alreadyCollected && !"draft".equals(status) && !"awaiting_collection".equals(status)) {
+            throw ContractException.stateConflict("Đơn chính không còn nhận yêu cầu dịch vụ.");
+        }
+        if (!alreadyCollected && paymentAttempts.existsByOrderId(principal.getId())) {
+            throw ContractException.stateConflict("Đơn chính đã bắt đầu thanh toán. Vui lòng hoàn tất thanh toán trước khi thêm dịch vụ.");
+        }
 
-        List<OrderItem> items = saveServiceItems(order, branchId, request.items());
+        Order order = alreadyCollected ? orderRepository.save(Order.additionalForBooking(
+                principal.getBranchId(), principal.getBookingId(), principal.getCustomerAccountId(),
+                actorAccountId, BigDecimal.ZERO, principal.getCurrency(), LocalDateTime.now())) : principal;
+        List<OrderItem> added = saveServiceItems(order, order.getBranchId(), requests);
+        if (alreadyCollected) {
+            LocalDateTime now = LocalDateTime.now();
+            for (OrderItem item : added) {
+                item.confirmAvailability(null, now);
+            }
+            orderItemRepository.saveAll(added);
+        }
+        List<OrderItem> items = orderItemRepository.findByOrderIdOrderByIdAsc(order.getId());
         return toView(order, items);
     }
 
@@ -170,19 +202,20 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
             Long parentOrderId,
             CreateCustomerAdditionalOrderRequest request
     ) {
-        Order parentOrder = orderRepository.findById(parentOrderId)
+        validateServiceLines(request.items());
+        Order parentOrder = orderRepository.findByIdForUpdate(parentOrderId)
                 .filter(order -> Objects.equals(order.getCustomerAccountId(), customerAccountId))
                 .orElseThrow(ContractException::notFound);
         if (parentOrder.getBookingId() == null) {
             throw ContractException.validation("Service requests must be linked to a booking.");
         }
-        ensureOrderModifiable(parentOrder);
-
-        return createAdditionalOrder(
-                parentOrder.getBranchId(),
-                customerAccountId,
-                new CreateAdditionalOrderRequest(parentOrder.getBookingId(), customerAccountId, request.items())
-        );
+        if ("cancelled".equals(parentOrder.getOrderStatus())) {
+            throw ContractException.stateConflict("Đơn đã hủy không nhận yêu cầu dịch vụ.");
+        }
+        Order principal = "principal".equals(parentOrder.getOrderKind()) ? parentOrder
+                : orderRepository.findPrincipalForUpdate(parentOrder.getBookingId())
+                        .orElseThrow(ContractException::notFound);
+        return addBookingServices(principal, customerAccountId, request.items());
     }
 
     @Override
@@ -192,6 +225,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
             Long actorAccountId,
             CreateStandaloneOrderRequest request
     ) {
+        validateServiceLines(request.items());
         ensureBranchExists(branchId);
 
         String guestName = normalizeNullable(request.guestName());
@@ -248,7 +282,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
     @Override
     @Transactional
     public OrderView confirmItemAvailability(Long branchId, Long orderId, Long itemId, Long staffAccountId) {
-        Order order = findBranchOrder(branchId, orderId);
+        Order order = findBranchOrderForUpdate(branchId, orderId);
         ensureOrderModifiable(order);
 
         OrderItem item = findOrderItem(order.getId(), itemId);
@@ -264,15 +298,12 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
     @Override
     @Transactional
     public OrderView fulfillItem(Long branchId, Long orderId, Long itemId) {
-        Order order = findBranchOrder(branchId, orderId);
+        Order order = findBranchOrderForUpdate(branchId, orderId);
         ensureOrderModifiable(order);
 
         OrderItem item = findOrderItem(order.getId(), itemId);
-        if ("fulfilled".equals(item.getFulfillmentStatus())
-                || "partially_returned".equals(item.getFulfillmentStatus())
-                || "returned".equals(item.getFulfillmentStatus())
-                || "cancelled".equals(item.getFulfillmentStatus())) {
-            throw ContractException.stateConflict("Item cannot be fulfilled in its current status.");
+        if (!"confirmed".equals(item.getFulfillmentStatus())) {
+            throw ContractException.stateConflict("Chỉ dịch vụ đã xác nhận còn hàng mới được ghi nhận phục vụ.");
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -293,26 +324,35 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
             Long itemId,
             RecordRentalReturnRequest request
     ) {
-        Order order = findBranchOrder(branchId, orderId);
+        Order order = findBranchOrderForUpdate(branchId, orderId);
         if ("cancelled".equals(order.getOrderStatus())) {
             throw ContractException.stateConflict("Cancelled order cannot accept rental returns.");
         }
 
         OrderItem item = findOrderItem(order.getId(), itemId);
         if (!"rental".equals(item.getItemKind())) {
-            throw ContractException.validation("Only rental items can record returns.");
+            throw ContractException.validation("Chỉ dịch vụ thuê vợt mới được ghi nhận trả.");
         }
-        if (!"fulfilled".equals(item.getFulfillmentStatus())
-                && !"partially_returned".equals(item.getFulfillmentStatus())) {
-            throw ContractException.stateConflict("Rental item must be fulfilled before returning.");
+        if (request == null || !isValidWholeQuantity(request.returnedQuantity())) {
+            throw ContractException.validation("Tổng số lượng đã trả phải là số nguyên từ 1 đến 999.");
         }
 
         BigDecimal alreadyReturned = item.getReturnedQuantity() == null
                 ? BigDecimal.ZERO
                 : item.getReturnedQuantity();
-        BigDecimal newTotalReturned = alreadyReturned.add(request.returnedQuantity());
+        BigDecimal newTotalReturned = request.returnedQuantity();
+        if (newTotalReturned.compareTo(alreadyReturned) == 0) {
+            return toView(order, orderItemRepository.findByOrderIdOrderByIdAsc(order.getId()));
+        }
+        if (!"fulfilled".equals(item.getFulfillmentStatus())
+                && !"partially_returned".equals(item.getFulfillmentStatus())) {
+            throw ContractException.stateConflict("Vợt phải được giao trước khi ghi nhận trả.");
+        }
+        if (newTotalReturned.compareTo(alreadyReturned) < 0) {
+            throw ContractException.stateConflict("Tổng số lượng đã trả không được giảm.");
+        }
         if (newTotalReturned.compareTo(item.getQuantity()) > 0) {
-            throw ContractException.validation("Returned quantity exceeds rented quantity.");
+            throw ContractException.validation("Tổng số lượng trả không được vượt quá số vợt đã thuê.");
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -337,16 +377,19 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
     }
 
     private List<OrderItem> saveServiceItems(Order order, Long branchId, List<ServiceLineRequest> requests) {
+        validateServiceLines(requests);
         BigDecimal total = BigDecimal.ZERO;
         List<OrderItem> items = new ArrayList<>();
         for (ServiceLineRequest line : requests) {
             ServiceCatalog.Offering offering = serviceCatalog
                     .findAvailableOffering(branchId, line.branchServiceOfferingId())
-                    .orElseThrow(() -> ContractException.validation("Service offering is not available at this branch."));
+                    .orElseThrow(() -> ContractException.validation(
+                            "Dịch vụ không tồn tại, đã ngừng hoạt động hoặc không thuộc chi nhánh này."
+                    ));
 
             String kind = offering.kind() == null ? "" : offering.kind().trim().toLowerCase(Locale.ROOT);
             if (!"rental".equals(kind) && !"sale".equals(kind)) {
-                throw ContractException.validation("Unsupported service offering kind: " + offering.kind());
+                throw ContractException.validation("Loại dịch vụ không được hỗ trợ.");
             }
 
             OrderItem item = OrderItem.serviceOffering(
@@ -361,36 +404,59 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
         }
 
         List<OrderItem> saved = orderItemRepository.saveAll(items);
-        order.updateAmountDue(total);
+        order.updateAmountDue(order.getAmountDue().add(total));
         orderRepository.save(order);
         return saved;
     }
 
+    private void validateServiceLines(List<ServiceLineRequest> requests) {
+        if (requests == null || requests.isEmpty()) {
+            throw ContractException.validation("Đơn hàng phải có ít nhất một dịch vụ.");
+        }
+        for (ServiceLineRequest line : requests) {
+            if (line == null || line.branchServiceOfferingId() == null
+                    || line.branchServiceOfferingId() <= 0
+                    || !isValidWholeQuantity(line.quantity())) {
+                throw ContractException.validation(
+                        "Mỗi dịch vụ phải hợp lệ và có số lượng nguyên từ 1 đến "
+                                + MAX_SERVICE_ITEM_QUANTITY + "."
+                );
+            }
+        }
+    }
+
+    private boolean isValidWholeQuantity(BigDecimal quantity) {
+        return quantity != null
+                && quantity.compareTo(BigDecimal.ONE) >= 0
+                && quantity.compareTo(BigDecimal.valueOf(MAX_SERVICE_ITEM_QUANTITY)) <= 0
+                && quantity.stripTrailingZeros().scale() <= 0;
+    }
+
     private OrderItem buildPrincipalItem(Long orderId, PrincipalOrderLine line) {
         if (line.quantity() == null || line.quantity().compareTo(BigDecimal.ZERO) <= 0) {
-            throw ContractException.validation("Order item quantity must be positive.");
+            throw ContractException.validation("Số lượng món hàng phải lớn hơn 0.");
         }
         if (line.unitPrice() == null || line.unitPrice().compareTo(BigDecimal.ZERO) < 0) {
-            throw ContractException.validation("Order item unit price cannot be negative.");
+            throw ContractException.validation("Đơn giá món hàng không được âm.");
         }
 
         String kind = line.itemKind() == null ? "" : line.itemKind().trim().toLowerCase(Locale.ROOT);
         return switch (kind) {
             case "court_fee" -> {
                 if (line.branchServiceOfferingId() != null || line.coachReservationId() != null) {
-                    throw ContractException.validation("Court fee item must not reference service or coach.");
+                    throw ContractException.validation("Phí sân không được tham chiếu dịch vụ hoặc huấn luyện viên.");
                 }
                 yield OrderItem.courtFee(orderId, line.quantity(), line.unitPrice());
             }
             case "coach_fee" -> {
                 if (line.coachReservationId() == null || line.branchServiceOfferingId() != null) {
-                    throw ContractException.validation("Coach fee item requires coachReservationId only.");
+                    throw ContractException.validation("Phí huấn luyện viên cần đúng mã đặt huấn luyện viên.");
                 }
                 yield OrderItem.coachFee(orderId, line.coachReservationId(), line.quantity(), line.unitPrice());
             }
             case "rental", "sale" -> {
                 if (line.branchServiceOfferingId() == null || line.coachReservationId() != null) {
-                    throw ContractException.validation("Service item requires branchServiceOfferingId only.");
+                    throw ContractException.validation("Món dịch vụ cần đúng mã dịch vụ tại chi nhánh.");
                 }
                 yield OrderItem.serviceOffering(
                         orderId,
@@ -400,7 +466,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
                         line.unitPrice()
                 );
             }
-            default -> throw ContractException.validation("Unsupported order item kind: " + line.itemKind());
+            default -> throw ContractException.validation("Loại món hàng không được hỗ trợ.");
         };
     }
 
@@ -437,6 +503,8 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
                 });
         if (allDone) {
             order.markCompleted(now);
+            orderRepository.flush();
+            loyaltyEffects.awardIfEligible(order.getId());
         }
     }
 
@@ -453,6 +521,33 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
             throw ContractException.notFound();
         }
         return order;
+    }
+
+    private Order findBranchOrderForUpdate(Long branchId, Long orderId) {
+        return orderRepository.findByIdForUpdate(orderId)
+                .filter(order -> order.getBranchId().equals(branchId))
+                .orElseThrow(ContractException::notFound);
+    }
+
+    private void ensureServicesReadyForCollection(Long orderId) {
+        if (orderItemRepository.existsByOrderIdAndFulfillmentStatusAndItemKindIn(
+                orderId, "pending", List.of("rental", "sale"))) {
+            throw ContractException.stateConflict("Cần xác nhận khả dụng của dịch vụ trước khi thu tiền.");
+        }
+    }
+
+    /** Amenities added after the court is paid already come from an available offering, so collection can proceed. */
+    private void acceptRequestedServices(Long orderId) {
+        List<OrderItem> pending = orderItemRepository.findByOrderIdOrderByIdAsc(orderId).stream()
+                .filter(item -> "pending".equals(item.getFulfillmentStatus())
+                        && ("rental".equals(item.getItemKind()) || "sale".equals(item.getItemKind())))
+                .toList();
+        if (pending.isEmpty()) return;
+        LocalDateTime now = LocalDateTime.now();
+        for (OrderItem item : pending) {
+            item.confirmAvailability(null, now);
+        }
+        orderItemRepository.saveAll(pending);
     }
 
     private OrderItem findOrderItem(Long orderId, Long itemId) {
@@ -489,7 +584,8 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
                 order.getCurrency(),
                 order.getServiceCompletedAt(),
                 order.getCreatedAt(),
-                items.stream().map(this::toItemView).toList()
+                items.stream().map(this::toItemView).toList(),
+                orderReceipts.findVerifiedCollection(order.getId()).orElse(null)
         );
     }
 

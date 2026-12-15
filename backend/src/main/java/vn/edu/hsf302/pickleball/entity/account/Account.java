@@ -7,9 +7,11 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.Nationalized;
 
 @Entity
+@DynamicUpdate
 @Table(schema = "dbo", name = "account")
 public class Account {
     @Id
@@ -78,6 +80,13 @@ public class Account {
     public String getStatus() { return status; }
     public LocalDateTime getEmailVerifiedAt() { return emailVerifiedAt; }
     public boolean isActive() { return "active".equals(status); }
+
+    public void assignBranch(Long branchId) {
+        if (!"staff".equals(role)) {
+            throw new IllegalStateException("Only staff accounts can be assigned a branch.");
+        }
+        staffBranchId = branchId;
+    }
 
     public void markVerified(LocalDateTime now) {
         this.emailVerifiedAt = now;

@@ -6,14 +6,15 @@ import {
   CheckCircle2,
   Clock,
   Info,
-  MapPin,
   ShieldCheck,
   Sparkles,
   Trophy,
-  Users,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { DataPanel, useJson } from './tv2/Shared';
+import { VenueDataPanel as DataPanel, VenueNotice as Notice, useJson, useList } from './tv2/Shared';
+import { VenueDateInput } from './tv2/Fields';
+import { bookBranch, localDate } from '../api/tv2';
+import type { BranchOption, CourtType } from '../api/tv2';
 import { TODAY_STR } from '../data/mockData';
 import {
   addMinutesToTime,
@@ -25,149 +26,128 @@ import {
   getVietnameseWeekday,
   timeToMinutes,
 } from '../utils/format';
-import { Button, InlineBanner, SelectInput, StatusBadge } from '../components/ui/Primitives';
+import { Button, InlineBanner, SelectInput } from '../components/ui/Primitives';
 import { PageStateBoundary } from '../components/ui/Overlays';
 import { PickleballCourtSvg } from '../components/domain/PickleballCourtSvg';
 import type { CourtZoneKey } from '../components/domain/PickleballCourtSvg';
+import { PublishedTournamentHighlights } from './TournamentLifecyclePages';
 
 /* =========================================================
    1. TRANG CHỦ CÔNG KHAI (/) — Mode: Persuade
 ========================================================= */
-export const HomePage: React.FC = () => {
-  const { branches, courts, courtTypes, tournaments, simState, setSimState } = useApp();
-  const navigate = useNavigate();
+const branchPhotos = new Map([
+  ['Chi nhánh Thủ Đức', '/branch-td.png'],
+  ['Chi nhánh Bình Thạnh', '/branch-bt.png'],
+]);
 
-  const [branchId, setBranchId] = useState('b-q1');
-  const [courtTypeId, setCourtTypeId] = useState('ct-vip');
-  const [date, setDate] = useState(TODAY_STR);
+export const HomePage: React.FC = () => {
+  const navigate = useNavigate();
+  const branchList = useList<BranchOption>('/branches');
+  const branches = branchList.data ?? [];
+  const [branchChoice, setBranchChoice] = useState('');
+  const branchId = (branches.find(branch => branch.branchId === branchChoice) ?? branches[0])?.branchId ?? '';
+  const typeList = useList<CourtType>(branchId ? bookBranch(branchId) + '/court-types' : null);
+  const courtTypes = typeList.data ?? [];
+  const [typeChoice, setTypeChoice] = useState('');
+  const courtTypeId = (courtTypes.find(type => type.courtTypeId === typeChoice) ?? courtTypes[0])?.courtTypeId ?? '';
+  const [date, setDate] = useState(localDate);
   const [startTime, setStartTime] = useState('17:00');
   const [duration, setDuration] = useState('90');
+  const endsOnSameDay = timeToMinutes(startTime) + Number(duration) < 24 * 60;
+
+  function selectBranch(id: string) {
+    setBranchChoice(id);
+    setTypeChoice('');
+  }
 
   const handleQuickSearch = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!branchId || !courtTypeId || !date || !endsOnSameDay) return;
     const params = new URLSearchParams({
       branch: branchId,
-      type: courtTypeId,
+      courtTypeId,
       date,
-      time: startTime,
-      duration,
+      startTime,
+      endTime: addMinutesToTime(startTime, Number(duration)),
+      courtCount: '1',
     });
-    navigate(`/demo/availability?${params.toString()}`);
+    navigate(`/availability?${params.toString()}`);
   };
 
-  const openTournaments = tournaments.filter((t) => t.status !== 'draft');
-
   return (
-    <PageStateBoundary simState={simState} onResetSim={() => setSimState('normal')}>
       <div className="space-y-16">
-        {/* HERO SECTION: Architectural Court Precision + Working Quick Availability Mechanism */}
-        <section className="border-b border-line bg-surface">
-          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-5 sm:py-10 lg:py-14 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-10 items-center">
-            {/* Left 7 Cols: Value thesis & Live branch status */}
-            <div className="lg:col-span-7 space-y-3 sm:space-y-6">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-soft border border-[#B8DFCE] text-brand text-xs font-semibold">
-                <span className="w-2 h-2 rounded-full bg-brand shrink-0" aria-hidden="true" />
-                <span>3 cụm sân chuẩn USAPA · Quận 1 · Thủ Đức · Bình Thạnh</span>
-              </div>
-
-              <h1 className="text-[26px] sm:text-4xl lg:text-[42px] font-bold text-ink leading-[1.16] tracking-tight">
-                Đặt sân Pickleball theo khung 30 phút, báo giá minh bạch từng ca chơi.
+        {/* HERO + SCROLLING TICKER */}
+        <div>
+        <section
+          className="relative border-b border-line bg-[#073B2A] overflow-hidden"
+          style={{
+            backgroundImage:
+              "linear-gradient(90deg, rgba(7, 59, 42, 0.86) 0%, rgba(7, 59, 42, 0.64) 55%, rgba(7, 59, 42, 0.40) 100%), url('/hero.png')",
+            backgroundSize: 'cover',
+            backgroundPosition: 'center bottom',
+          }}
+        >
+          <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-8 sm:py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
+            {/* Left 7 Cols: Concise Headline & Key Highlights */}
+            <div className="lg:col-span-7 space-y-4 sm:space-y-5 text-white">
+              <h1 className="text-[28px] sm:text-4xl lg:text-[44px] font-bold leading-[1.15] tracking-tight max-w-xl">
+                Đặt sân Pickleball nhanh chóng, minh bạch.
               </h1>
 
-              <p className="text-sm sm:text-base text-ink-secondary max-w-2xl leading-relaxed">
-                Chọn loại sân tiêu chuẩn hoặc sân VIP có mái che — hệ thống tự động tính giá chính xác ngay cả khi ca chơi vắt qua khung cao điểm 17:00 và cấp mã sân ngay khi xác nhận.
-              </p>
-
-              {/* Live Court Readiness Strip (Desktop/Tablet inside hero left; keeps mobile first-viewport compact for immediate booking form access) */}
-              <div className="hidden sm:grid grid-cols-3 gap-3 max-w-xl pt-1">
-                {branches.map((b) => {
-                  const branchCourts = courts.filter((c) => c.branchId === b.id && c.status === 'ready');
-                  return (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => setBranchId(b.id)}
-                      className={`text-left p-3.5 rounded-control border transition-colors duration-150 cursor-pointer ${
-                        branchId === b.id
-                          ? 'border-brand bg-brand-soft/60'
-                          : 'border-line bg-canvas hover:border-line-strong'
-                      }`}
-                    >
-                      <p className="text-xs font-bold text-ink">{b.district}</p>
-                      <p className="text-xs text-brand font-semibold mt-0.5 num-tabular">
-                        {branchCourts.length} sân sẵn sàng
-                      </p>
-                      <p className="text-[11px] text-ink-secondary mt-0.5 num-tabular">
-                        Từ {formatVND(b.minPricePerHour)}/giờ
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="hidden sm:flex flex-wrap items-center gap-6 text-xs text-ink-secondary pt-1">
+              <div className="hidden sm:flex flex-wrap items-center gap-x-6 gap-y-2 text-xs sm:text-sm text-white/90 pt-1">
                 <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-brand" aria-hidden="true" />
+                  <CheckCircle2 className="w-4 h-4 text-lime-ball" aria-hidden="true" />
+                  Đặt theo khung 30 phút
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-lime-ball" aria-hidden="true" />
                   Giữ sân online 15 phút
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-brand" aria-hidden="true" />
-                  Đặt lịch cố định hàng tuần tự kiểm xung đột
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="w-4 h-4 text-brand" aria-hidden="true" />
-                  Tích 1 điểm mỗi 10.000 đ đổi voucher
+                  <CheckCircle2 className="w-4 h-4 text-lime-ball" aria-hidden="true" />
+                  Tích điểm đổi voucher
                 </span>
               </div>
             </div>
 
-            {/* Right 5 Cols: Deep Court Quick Booking & Instant Quote Panel */}
+            {/* Right 5 Cols: Elevated Crisp White Quick Booking & Instant Quote Panel */}
             <div className="lg:col-span-5">
-              <div className="rounded-card bg-[#073B2A] p-1.5 shadow-elevated border border-[#125841]">
-                <div className="px-3.5 py-2 flex items-center justify-between text-xs text-white/90">
-                  <span className="font-semibold flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-lime-ball" aria-hidden="true" />
+              <div className="rounded-card bg-surface border border-white/80 border-t-4 border-t-lime-ball shadow-[0_20px_50px_rgba(0,0,0,0.35)] overflow-hidden">
+                <div className="px-5 py-3.5 bg-surface-muted/60 border-b border-line flex items-center justify-between gap-3">
+                  <span className="text-sm font-bold text-ink flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-brand shrink-0" aria-hidden="true" />
                     Tra cứu sân trống & Báo giá nhanh
                   </span>
-                  <span className="num-tabular text-white/70">06:00 – 22:00</span>
+                  <span className="px-2 py-0.5 rounded-control bg-brand-soft text-brand text-[11px] font-semibold num-tabular shrink-0">
+                    Khung 30 phút
+                  </span>
                 </div>
 
                 <form
                   onSubmit={handleQuickSearch}
-                  className="bg-surface rounded-[12px] p-4 sm:p-5 space-y-3 sm:space-y-4 text-ink"
+                  className="bg-surface p-5 space-y-4 text-ink"
                 >
                   <SelectInput
                     label="Chi nhánh"
                     value={branchId}
-                    onChange={(e) => setBranchId(e.target.value)}
-                    options={branches.map((b) => ({
-                      value: b.id,
-                      label: `${b.name} (${b.address})`,
-                    }))}
+                    onChange={(e) => selectBranch(e.target.value)}
+                    disabled={branchList.loading || !branches.length}
+                    options={branches.length
+                      ? branches.map(branch => ({ value: branch.branchId, label: branch.name }))
+                      : [{ value: '', label: branchList.loading ? 'Đang tải chi nhánh…' : 'Chưa có chi nhánh khả dụng' }]}
                   />
 
                   <div className="grid grid-cols-2 gap-3">
                     <SelectInput
                       label="Loại sân"
                       value={courtTypeId}
-                      onChange={(e) => setCourtTypeId(e.target.value)}
-                      options={courtTypes.map((ct) => ({
-                        value: ct.id,
-                        label: ct.name,
-                      }))}
+                      onChange={(e) => setTypeChoice(e.target.value)}
+                      disabled={typeList.loading || !courtTypes.length}
+                      options={courtTypes.length
+                        ? courtTypes.map(type => ({ value: type.courtTypeId, label: type.name }))
+                        : [{ value: '', label: typeList.loading ? 'Đang tải loại sân…' : 'Chưa có loại sân khả dụng' }]}
                     />
-                    <div>
-                      <label htmlFor="hero-date" className="block text-sm font-medium text-ink mb-1.5">
-                        Ngày chơi
-                      </label>
-                      <input
-                        id="hero-date"
-                        type="date"
-                        value={date}
-                        onChange={(e) => setDate(e.target.value)}
-                        className="w-full h-10 rounded-control border border-line px-2.5 text-sm num-tabular bg-surface"
-                      />
-                    </div>
+                    <VenueDateInput id="hero-date" label="Ngày chơi" min={localDate()} value={date} onChange={setDate}/>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
@@ -175,7 +155,7 @@ export const HomePage: React.FC = () => {
                       label="Giờ bắt đầu"
                       value={startTime}
                       onChange={(e) => setStartTime(e.target.value)}
-                      options={generateHalfHourSlots('06:00', '21:00').map((s) => ({
+                      options={generateHalfHourSlots('00:00', '23:59').map((s) => ({
                         value: s,
                         label: s,
                       }))}
@@ -193,11 +173,19 @@ export const HomePage: React.FC = () => {
                     />
                   </div>
 
+                  <Notice error={branchList.error} retry={branchList.refresh} />
+                  <Notice error={typeList.error} retry={typeList.refresh} />
+                  {!endsOnSameDay && (
+                    <p role="alert" className="text-sm text-state-danger">
+                      Vui lòng chọn khung giờ kết thúc trong cùng ngày.
+                    </p>
+                  )}
                   <Button
                     type="submit"
                     variant="primary"
                     size="lg"
                     fullWidth
+                    disabled={!branchId || !courtTypeId || !date || !endsOnSameDay}
                     rightIcon={<ArrowRight className="w-4 h-4" />}
                   >
                     Xem khung sân trống & báo giá
@@ -208,101 +196,111 @@ export const HomePage: React.FC = () => {
           </div>
         </section>
 
-        {/* SECTION 2: 3 BRANCHES */}
-        <section className="max-w-[1360px] mx-auto px-4 sm:px-6 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <div>
-              <h2 className="text-2xl font-bold text-ink">Hệ thống 3 cụm sân tại TP.HCM</h2>
-              <p className="text-sm text-ink-secondary mt-1">
-                Đồng bộ mặt sân tiêu chuẩn thi đấu, khu thuê vợt Carbon T700 và đội ngũ huấn luyện viên chứng chỉ quốc tế.
+        {/* SCROLLING MARQUEE STRIP */}
+        <div
+          aria-label="Điểm nổi bật hệ thống"
+          className="bg-[#073B2A] border-b border-[#125841] text-white/90 py-2.5 overflow-hidden select-none"
+        >
+          <div className="animate-marquee items-center gap-8 text-xs font-medium tracking-wide">
+            {[0, 1].map((loop) => (
+              <div key={loop} className="flex items-center gap-8 shrink-0 pr-8">
+                {[
+                  'Đặt sân theo khung 30 phút',
+                  branches.map(branch => branch.name).join(' · ') || 'Tra cứu sân trống theo chi nhánh',
+                  'Giữ sân online 15 phút',
+                  'Đặt sân cố định hàng tuần tự kiểm xung đột',
+                  'Thuê vợt Carbon T700 & HLV chuẩn quốc tế',
+                  'Tích 1 điểm mỗi 10.000 đ đổi voucher',
+                ].map((text) => (
+                  <span key={`${loop}-${text}`} className="inline-flex items-center gap-2.5 whitespace-nowrap">
+                    <span className="w-1.5 h-1.5 rounded-full bg-lime-ball shrink-0" aria-hidden="true" />
+                    <span>{text}</span>
+                  </span>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+        </div>
+
+        {/* SECTION 2: BRANCHES */}
+        <section className="max-w-[1360px] mx-auto px-4 sm:px-6 space-y-7">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1.5">
+              <span className="inline-block text-[11px] font-bold uppercase tracking-wider text-brand">
+                Cụm sân tiêu chuẩn
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-bold text-ink tracking-tight">
+                Hệ thống cụm sân tại CourtLine
+              </h2>
+              <p className="text-sm text-ink-secondary max-w-2xl">
+                Chọn chi nhánh để xem loại sân, khung giờ còn trống và báo giá.
               </p>
             </div>
-            <Link to="/demo/availability" className="text-sm font-semibold text-brand hover:underline inline-flex items-center gap-1">
-              <span>So sánh khung trống cả 3 chi nhánh</span>
+            <Link
+              to="/availability"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control border border-line bg-surface hover:border-brand hover:text-brand text-sm font-semibold text-ink transition-colors duration-150 shrink-0"
+            >
+              <span>So sánh khung trống các chi nhánh</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {branches.map((b) => {
-              const bCourts = courts.filter((c) => c.branchId === b.id);
-              const vipCount = bCourts.filter((c) => c.courtTypeId === 'ct-vip').length;
-              const stdCount = bCourts.filter((c) => c.courtTypeId === 'ct-std').length;
-
-              return (
-                <article key={b.id} className="card-surface overflow-hidden flex flex-col interactive-lift">
-                  {/* Architectural Court Graphic Header */}
-                  <div className="h-32 bg-[#073B2A] p-4 flex flex-col justify-between relative overflow-hidden">
-                    <svg
-                      viewBox="0 0 240 90"
-                      className="absolute right-2 bottom-0 w-44 h-24 opacity-25 pointer-events-none"
+          <DataPanel {...branchList} empty={!branches.length}>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {branches.map(branch => (
+                <article
+                  key={branch.branchId}
+                  className="group card-surface overflow-hidden flex flex-col interactive-lift hover:shadow-elevated transition-shadow duration-200"
+                >
+                  <div className="h-56 bg-[#073B2A] relative overflow-hidden">
+                    <img
+                      src={branchPhotos.get(branch.name) ?? '/hero.png'}
+                      alt=""
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
+                    <div
+                      className="absolute inset-0 bg-gradient-to-t from-[#073B2A]/95 via-[#073B2A]/30 to-black/20"
                       aria-hidden="true"
-                    >
-                      <rect x="8" y="8" width="224" height="74" fill="none" stroke="#FFFFFF" strokeWidth="2.5" />
-                      <line x1="86" y1="8" x2="86" y2="82" stroke="#FFFFFF" strokeWidth="2" />
-                      <line x1="154" y1="8" x2="154" y2="82" stroke="#FFFFFF" strokeWidth="2" />
-                      <line x1="120" y1="2" x2="120" y2="88" stroke="#C6F432" strokeWidth="2.5" strokeDasharray="4 3" />
-                      <line x1="8" y1="45" x2="86" y2="45" stroke="#FFFFFF" strokeWidth="2" />
-                      <line x1="154" y1="45" x2="232" y2="45" stroke="#FFFFFF" strokeWidth="2" />
-                    </svg>
-
-                    <div className="flex items-center justify-between relative z-10">
-                      <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-white text-xs font-semibold num-tabular">
-                        Mã cụm: {b.code}
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-full bg-lime-ball text-ink text-xs font-bold num-tabular">
-                        {bCourts.length} sân
-                      </span>
-                    </div>
-                    <div className="relative z-10">
-                      <h3 className="text-lg font-bold text-white">{b.name}</h3>
-                    </div>
+                    />
+                    <h3 className="absolute bottom-3.5 left-4 right-4 z-10 text-xl font-bold text-white leading-tight">
+                      {branch.name}
+                    </h3>
                   </div>
-
-                  <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
-                    <div className="space-y-2.5">
-                      <p className="text-xs text-ink-secondary flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-brand shrink-0" aria-hidden="true" />
-                        <span>{b.address}</span>
-                      </p>
-                      <p className="text-xs text-ink-secondary flex items-center gap-1.5 num-tabular">
-                        <Clock className="w-3.5 h-3.5 text-brand shrink-0" aria-hidden="true" />
-                        <span>Giờ mở cửa: {b.openTime} – {b.closeTime} (T2–CN)</span>
-                      </p>
-                      <p className="text-xs text-ink-secondary leading-relaxed pt-1">{b.description}</p>
-                    </div>
-
-                    <div className="pt-3 border-t border-line space-y-3">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-ink-secondary">
-                          {stdCount} Tiêu chuẩn · {vipCount} VIP mái che
-                        </span>
-                        <span className="font-bold text-brand num-tabular">
-                          Từ {formatVND(b.minPricePerHour)}/h
-                        </span>
-                      </div>
+                  <div className="p-5 flex-1 flex flex-col justify-between space-y-4 bg-surface">
+                    <p className="flex items-center gap-2 text-sm text-ink-secondary">
+                      <Clock className="w-4 h-4 text-brand shrink-0" aria-hidden="true" />
+                      Tra cứu sân trống và báo giá theo khung giờ.
+                    </p>
+                    <div className="pt-3.5 border-t border-line flex justify-end">
                       <Button
-                        variant="secondary"
+                        variant="primary"
                         size="sm"
-                        fullWidth
-                        onClick={() => navigate(`/demo/availability?branch=${b.id}`)}
+                        rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
+                        onClick={() => navigate(`/availability?${new URLSearchParams({ branch: branch.branchId })}`)}
                       >
-                        Đặt sân tại {b.district}
+                        Đặt sân ngay
                       </Button>
                     </div>
                   </div>
                 </article>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          </DataPanel>
         </section>
 
+
         {/* SECTION 3: 3-STEP BOOKING WORKFLOW */}
-        <section className="bg-surface border-y border-line py-12">
+        <section className="bg-surface border-y border-line py-14">
           <div className="max-w-[1360px] mx-auto px-4 sm:px-6 space-y-8">
-            <div className="max-w-2xl">
-              <h2 className="text-2xl font-bold text-ink">Quy trình đặt sân 3 bước rõ ràng</h2>
-              <p className="text-sm text-ink-secondary mt-1">
+            <div className="space-y-1.5 max-w-2xl">
+              <span className="inline-block text-[11px] font-bold uppercase tracking-wider text-brand">
+                Đặt sân trong 3 bước
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-bold text-ink tracking-tight">
+                Quy trình đặt sân 3 bước rõ ràng
+              </h2>
+              <p className="text-sm text-ink-secondary">
                 Không cần tự dò từng mã sân lẻ — chỉ chọn loại sân và khung giờ mong muốn, hệ thống lo phần còn lại.
               </p>
             </div>
@@ -310,100 +308,83 @@ export const HomePage: React.FC = () => {
             <ol className="grid grid-cols-1 md:grid-cols-3 gap-6">
               {[
                 {
+                  num: '01',
                   step: 'Bước 1',
+                  icon: Calendar,
                   title: 'Chọn loại sân & khung 30 phút',
                   desc: 'Xem ngay số lượng sân còn trống theo từng khung 30 phút và bảng bóc tách giá chi tiết khi vắt qua giờ cao điểm.',
                 },
                 {
+                  num: '02',
                   step: 'Bước 2',
+                  icon: Sparkles,
                   title: 'Thêm HLV, dịch vụ & giữ chỗ 15 phút',
                   desc: 'Tùy chọn thuê kèm HLV chi nhánh, đặt trước vợt Carbon hoặc nước uống. Áp voucher tích điểm trực tiếp vào đơn.',
                 },
                 {
+                  num: '03',
                   step: 'Bước 3',
+                  icon: ShieldCheck,
                   title: 'Nhận mã sân tự động & QR Check-in',
-                  desc: 'Thanh toán online nhận ngay mã sân cố định (như Q1-04) và mã QR check-in tại quầy, hoặc chọn thanh toán tại sân.',
+                  desc: 'Thanh toán online hoặc tại sân. Xem thông tin sân và mã đặt chỗ trong chi tiết booking.',
                 },
-              ].map((item) => (
-                <li key={item.step} className="p-6 rounded-card bg-canvas border border-line space-y-2.5">
-                  <span className="inline-block text-xs font-bold px-2.5 py-1 rounded-full bg-brand-soft text-brand num-tabular">
-                    {item.step}
-                  </span>
-                  <h3 className="text-base font-semibold text-ink">{item.title}</h3>
-                  <p className="text-xs text-ink-secondary leading-relaxed">{item.desc}</p>
-                </li>
-              ))}
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <li
+                    key={item.step}
+                    className="card-surface p-6 space-y-4 border-t-4 border-t-brand interactive-lift hover:shadow-elevated transition-shadow duration-200"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-8 h-8 rounded-control bg-[#073B2A] text-lime-ball text-xs font-bold flex items-center justify-center num-tabular">
+                          {item.num}
+                        </span>
+                        <span className="text-xs font-bold uppercase tracking-wider text-brand">
+                          {item.step}
+                        </span>
+                      </div>
+                      <span className="w-8 h-8 rounded-control bg-brand-soft text-brand flex items-center justify-center">
+                        <Icon className="w-4 h-4" aria-hidden="true" />
+                      </span>
+                    </div>
+                    <div className="space-y-1.5">
+                      <h3 className="text-base font-bold text-ink leading-snug">{item.title}</h3>
+                      <p className="text-xs text-ink-secondary leading-relaxed">{item.desc}</p>
+                    </div>
+                  </li>
+                );
+              })}
             </ol>
           </div>
         </section>
 
         {/* SECTION 4: UPCOMING DOUBLES TOURNAMENTS */}
-        <section className="max-w-[1360px] mx-auto px-4 sm:px-6 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <div>
-              <h2 className="text-2xl font-bold text-ink">Giải đấu Đôi cộng đồng tại chi nhánh</h2>
-              <p className="text-sm text-ink-secondary mt-1">
+        <section className="max-w-[1360px] mx-auto px-4 sm:px-6 space-y-7">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1.5">
+              <span className="inline-block text-[11px] font-bold uppercase tracking-wider text-brand">
+                Cộng đồng & Giải đấu
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-bold text-ink tracking-tight">
+                Giải đấu Đôi cộng đồng tại chi nhánh
+              </h2>
+              <p className="text-sm text-ink-secondary max-w-2xl">
                 Thể thức Đôi loại trực tiếp miễn phí lệ phí tham gia, kết nối cộng đồng người chơi tại từng cụm sân.
               </p>
             </div>
-            <Button variant="secondary" size="sm" onClick={() => navigate('/tournaments')}>
-              Xem tất cả giải đấu
-            </Button>
+            <Link
+              to="/tournaments"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control border border-line bg-surface hover:border-brand hover:text-brand text-sm font-semibold text-ink transition-colors duration-150 shrink-0"
+            >
+              <span>Xem tất cả giải đấu</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {openTournaments.map((trn) => {
-              const branch = branches.find((b) => b.id === trn.branchId);
-              const approvedOrPending = trn.teams.filter((t) => t.status !== 'rejected').length;
-              return (
-                <div key={trn.id} className="card-surface p-6 flex flex-col justify-between gap-5 interactive-lift">
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <StatusBadge status={trn.status} />
-                      <span className="text-xs font-medium text-ink-secondary num-tabular">
-                        Thi đấu: {formatDateVN(trn.tournamentDate)} · {branch?.name}
-                      </span>
-                    </div>
-                    <h3 className="text-lg font-bold text-ink">{trn.name}</h3>
-                    <p className="text-xs text-ink-secondary line-clamp-2 leading-relaxed">
-                      {trn.formatDescription}
-                    </p>
-                  </div>
-
-                  <div className="space-y-3 pt-3 border-t border-line">
-                    <div className="flex items-center justify-between text-xs num-tabular">
-                      <span className="text-ink-secondary">Số đội đăng ký</span>
-                      <span className="font-semibold text-ink">
-                        {approvedOrPending}/{trn.maxTeams} đội · Miễn phí tham gia
-                      </span>
-                    </div>
-                    <div className="w-full h-2 rounded-full bg-surface-muted overflow-hidden">
-                      <div
-                        className="h-full bg-brand rounded-full"
-                        style={{ width: `${Math.min(100, (approvedOrPending / trn.maxTeams) * 100)}%` }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-xs text-ink-secondary num-tabular">
-                        Hạn đăng ký: {formatDateVN(trn.registrationDeadline)}
-                      </span>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        className="whitespace-nowrap shrink-0"
-                        onClick={() => navigate(`/tournaments/${trn.id}`)}
-                      >
-                        Chi tiết & Đăng ký
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <PublishedTournamentHighlights branches={branches} />
         </section>
       </div>
-    </PageStateBoundary>
   );
 };
 

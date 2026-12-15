@@ -77,6 +77,18 @@ class TournamentServiceTest {
         verifyNoInteractions(tournaments, branches);
     }
 
+    @Test
+    void reportsAllInvalidDraftFieldsBeforeSaving() {
+        var request = new TournamentRequest(null, Instant.parse("2027-01-01T10:00:00Z"), 0, "a".repeat(1001));
+
+        assertThatThrownBy(() -> service.saveTournament(admin, 5L, null, request))
+                .isInstanceOf(ContractException.class)
+                .hasMessageContaining("Số đội tối đa")
+                .hasMessageContaining("Thiếu thời điểm mở đăng ký")
+                .hasMessageContaining("Mô tả giải thưởng");
+        verifyNoInteractions(tournaments, branches);
+    }
+
     /** Kiểm tra sửa giải đã đóng mà vẫn giữ trạng thái hiện tại. */
     @Test
     void closedTournamentCanBeEditedWithoutReopeningRegistration() {

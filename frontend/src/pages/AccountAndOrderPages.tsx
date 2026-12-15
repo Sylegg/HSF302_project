@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
-  ArrowLeft,
   Check,
   Eye,
   Lock,
@@ -15,15 +14,18 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAccountSession } from '../context/foundationSessionContext';
-import { api, apiMessage, list } from '../api/tv2';
-import { branchOfferingsPath, branchOrdersPath, listBranches, toBranch, toManagedAccount, toOrder, toService } from '../api/tv1';
-import type { AccountRecord, BranchRecord, OfferingRecord, OrderRecord } from '../api/tv1';
+import { api, apiFieldErrors, apiMessage, list } from '../api/tv2';
+import { branchOfferingsPath, branchOrdersPath, toBranch, toManagedAccount, toOrder, toService } from '../api/tv1';
+import { syncBranchPayment, syncMyPayment } from '../api/finance';
+import type { AccountRecord, LiveOrder, OfferingRecord, OrderRecord } from '../api/tv1';
+import { useBranchScope } from '../context/BranchScope';
 import {
-  Order,
   OrderLineItem,
   UserAccount,
 } from '../types/domain';
 import { formatNumber, formatVND } from '../utils/format';
+
+const MAX_ORDER_QUANTITY = 999;
 import {
   Button,
   InlineBanner,
@@ -36,7 +38,6 @@ import {
 } from '../components/ui/Primitives';
 import {
   ConfirmModal,
-  Drawer,
   EmptyStateBox,
   ErrorStateScreen,
   Modal,
@@ -49,8 +50,10 @@ import {
 export const AdminAccountsPage: React.FC = () => {
   const { role, simState, setSimState, addToast } = useApp();
   const accountSession = useAccountSession();
+  const { catalog, branchId } = useBranchScope();
   const [accounts, setAccounts] = useState<UserAccount[]>([]);
-  const [branches, setBranches] = useState<ReturnType<typeof toBranch>[]>([]);
+  const branches = (catalog.data ?? []).map(toBranch);
+  const activeBranches = branches.filter(branch => branch.isActive);
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -69,6 +72,8 @@ export const AdminAccountsPage: React.FC = () => {
   const [staffErr, setStaffErr] = useState<Record<string, string>>({});
 
   const [detailAccount, setDetailAccount] = useState<UserAccount | null>(null);
+  const [newBranch, setNewBranch] = useState('');
+  const [assignmentError, setAssignmentError] = useState('');
   const [lockTarget, setLockTarget] = useState<UserAccount | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
@@ -76,15 +81,9 @@ export const AdminAccountsPage: React.FC = () => {
     if (!accountSession || accountSession.loading || role !== 'Admin') return;
     const controller = new AbortController();
     setLoading(true);
-    Promise.all([
-      api<AccountRecord[]>('/admin/accounts', 'GET', undefined, controller.signal),
-      listBranches(controller.signal),
-    ]).then(([accountRows, branchRows]) => {
+    api<AccountRecord[]>('/admin/accounts', 'GET', undefined, controller.signal).then(accountRows => {
       if (controller.signal.aborted) return;
       setAccounts(accountRows.map(toManagedAccount));
-      setBranches(branchRows.map(toBranch));
-      setStaffBranch(current => branchRows.some(branch => branch.branchId === current)
-        ? current : branchRows[0]?.branchId || '');
       setApiError('');
     }).catch(error => {
       if (!controller.signal.aborted) setApiError(apiMessage(error));
@@ -94,12 +93,24 @@ export const AdminAccountsPage: React.FC = () => {
     return () => controller.abort();
   }, [accountSession?.loading, role]);
 
+  useEffect(() => {
+    if (!createStaffOpen || !catalog.data) return;
+    const active = catalog.data.filter(row => row.operatingStatus === 'active');
+    setStaffBranch(current => active.some(row => row.branchId === current) ? current :
+      active.find(row => row.branchId === branchId)?.branchId ?? active[0]?.branchId ?? '');
+  }, [createStaffOpen, catalog.data, branchId]);
+
+  useEffect(() => {
+    setNewBranch('');
+    setAssignmentError('');
+  }, [detailAccount?.id]);
+
   if (role !== 'Admin') {
     return (
       <ErrorStateScreen
         code="403"
-        title="403 — Chỉ Quản trị viên (Admin) mới được quản lý tài khoản"
-        description="Nhân viên vận hành hoặc Khách hàng không có quyền xem danh sách tài khoản hệ thống. Bạn có thể chuyển sang vai trò Admin ở thanh Demo góc dưới phải để kiểm thử."
+        title="Chỉ quản trị viên mới được quản lý tài khoản"
+        description="Bạn có thể quay về trang chủ để tiếp tục."
       />
     );
   }
@@ -119,11 +130,21 @@ export const AdminAccountsPage: React.FC = () => {
 
   const handleCreateStaff = async () => {
     const errs: Record<string, string> = {};
-    if (staffName.trim().length < 3) errs.name = 'Nhập họ tên đầy đủ của nhân viên.';
-    if (!/^\+?\d{9,15}$/.test(staffPhone.replace(/\s+/g, ''))) errs.phone = 'Số điện thoại không hợp lệ.';
-    if (!/^\S+@\S+\.\S+$/.test(staffEmail)) errs.email = 'Email công việc không hợp lệ.';
-    if (staffTempPw.length < 8) errs.pw = 'Mật khẩu tạm tối thiểu 8 ký tự.';
-    if (!staffBranch) errs.branch = 'Chọn chi nhánh phân công.';
+    const name = staffName.trim();
+    const phone = staffPhone.replace(/\s+/g, '');
+    const email = staffEmail.trim().toLowerCase();
+    if (name.length < 2 || name.length > 100) errs.name = 'Họ và tên phải dài từ 2 đến 100 ký tự.';
+    if (!/^(?:0\d{9}|\+[1-9]\d{1,14})$/.test(phone)) errs.phone = 'Nhập SĐT Việt Nam 10 số hoặc số E.164 hợp lệ.';
+    if (email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      errs.email = 'Email bắt buộc, đúng định dạng và tối đa 150 ký tự.';
+    }
+    if (staffTempPw.length < 8 || staffTempPw.length > 72 || !staffTempPw.trim()
+        || !/\p{L}/u.test(staffTempPw) || !/\d/.test(staffTempPw)) {
+      errs.pw = 'Mật khẩu phải dài 8–72 ký tự và có ít nhất một chữ cái cùng một chữ số.';
+    }
+    if (!staffBranch || !activeBranches.some(branch => branch.id === staffBranch)) {
+      errs.branch = 'Chọn một chi nhánh hợp lệ đang hoạt động.';
+    }
     setStaffErr(errs);
     if (Object.keys(errs).length > 0) return;
 
@@ -131,9 +152,9 @@ export const AdminAccountsPage: React.FC = () => {
     setApiError('');
     try {
       const created = await api<AccountRecord>('/admin/accounts/staff', 'POST', {
-        name: staffName.trim(),
-        phone: staffPhone.replace(/\s+/g, ''),
-        email: staffEmail.trim(),
+        name,
+        phone,
+        email,
         password: staffTempPw,
         branchId: Number(staffBranch),
       });
@@ -144,7 +165,46 @@ export const AdminAccountsPage: React.FC = () => {
       setStaffEmail('');
       addToast(`Đã tạo tài khoản Staff cho ${created.name || created.phone}`, 'success');
     } catch (error) {
-      setApiError(apiMessage(error));
+      const fieldErrors = apiFieldErrors(error);
+      if (Object.keys(fieldErrors).length > 0) {
+        setStaffErr(current => ({
+          ...current,
+          name: fieldErrors.name || current.name,
+          phone: fieldErrors.phone || current.phone,
+          email: fieldErrors.email || current.email,
+          pw: fieldErrors.password || current.pw,
+          branch: fieldErrors.branchId || current.branch,
+        }));
+      }
+      const message = apiMessage(error);
+      if (message.includes('Số điện thoại đã')) {
+        setStaffErr(current => ({ ...current, phone: message }));
+      } else if (message.includes('Email đã')) {
+        setStaffErr(current => ({ ...current, email: message }));
+      } else {
+        setApiError(message);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleBranchAssignment = async () => {
+    if (saving || detailAccount?.role !== 'Staff' || newBranch === detailAccount.branchId
+        || !activeBranches.some(branch => branch.id === newBranch)) return;
+    setSaving(true);
+    setAssignmentError('');
+    try {
+      const account = await api<AccountRecord>(`/admin/staff/${encodeURIComponent(detailAccount.id)}/branch`, 'PUT', {
+        branchId: Number(newBranch),
+      });
+      const staff = toManagedAccount(account);
+      setAccounts(current => current.map(row => row.id === staff.id ? staff : row));
+      setDetailAccount(staff);
+      setNewBranch('');
+      addToast(`Đã chuyển chi nhánh cho ${staff.name}`, 'success');
+    } catch (error) {
+      setAssignmentError(apiMessage(error));
     } finally {
       setSaving(false);
     }
@@ -184,6 +244,7 @@ export const AdminAccountsPage: React.FC = () => {
           <Button
             variant="primary"
             leftIcon={<UserPlus className="w-4 h-4" />}
+            disabled={!activeBranches.length}
             onClick={() => setCreateStaffOpen(true)}
           >
             Tạo tài khoản Staff
@@ -191,6 +252,7 @@ export const AdminAccountsPage: React.FC = () => {
         </div>
 
         {apiError && <InlineBanner tone="danger" title="Không thể xử lý yêu cầu" description={apiError} />}
+        {Boolean(catalog.error) && <InlineBanner tone="danger" title="Không tải được chi nhánh" description={apiMessage(catalog.error)} />}
         {loading && <div className="card-surface p-6 text-sm text-ink-secondary">Đang tải tài khoản và chi nhánh…</div>}
 
         <Tabs
@@ -353,12 +415,13 @@ export const AdminAccountsPage: React.FC = () => {
           </div>
         )}
 
-        {/* Drawer: Tạo Staff (chọn ĐÚNG MỘT chi nhánh) */}
-        <Drawer
+        {/* Modal: Tạo Staff (chọn ĐÚNG MỘT chi nhánh) */}
+        <Modal
           open={createStaffOpen}
           onClose={() => setCreateStaffOpen(false)}
           title="Tạo tài khoản Nhân viên (Staff)"
-          subtitle="Cấp tài khoản vận hành quầy lễ tân tại một chi nhánh cụ thể."
+          description="Cấp tài khoản vận hành quầy lễ tân tại một chi nhánh cụ thể."
+          size="lg"
           footer={
             <>
               <Button variant="secondary" onClick={() => setCreateStaffOpen(false)}>
@@ -416,7 +479,7 @@ export const AdminAccountsPage: React.FC = () => {
               columns={1}
               value={staffBranch}
               onChange={setStaffBranch}
-              options={branches.map((b) => ({
+              options={activeBranches.map((b) => ({
                 value: b.id,
                 title: b.name,
                 badge: b.code,
@@ -430,14 +493,20 @@ export const AdminAccountsPage: React.FC = () => {
               description="Staff chỉ thao tác lịch sân, check-in, thu tiền và giải đấu trong đúng một chi nhánh được phân công."
             />
           </div>
-        </Drawer>
+        </Modal>
 
-        {/* Drawer: Chi tiết tài khoản */}
-        <Drawer
+        {/* Modal: Chi tiết tài khoản */}
+        <Modal
           open={Boolean(detailAccount)}
-          onClose={() => setDetailAccount(null)}
+          onClose={() => { if (!saving) setDetailAccount(null); }}
           title={detailAccount ? `Hồ sơ: ${detailAccount.name}` : 'Chi tiết tài khoản'}
-          subtitle={detailAccount ? `${detailAccount.role} · Tạo ngày ${detailAccount.createdAt}` : ''}
+          description={detailAccount ? `${detailAccount.role} · Tạo ngày ${detailAccount.createdAt}` : ''}
+          size="md"
+          footer={
+            <Button variant="secondary" disabled={saving} onClick={() => setDetailAccount(null)}>
+              Đóng
+            </Button>
+          }
         >
           {detailAccount && (
             <div className="space-y-6">
@@ -458,11 +527,24 @@ export const AdminAccountsPage: React.FC = () => {
                   <div className="flex justify-between">
                     <span className="text-ink-secondary">Chi nhánh trực thuộc</span>
                     <span className="font-semibold text-brand">
-                      {branches.find((b) => b.id === detailAccount.branchId)?.name}
+                      {branches.find((b) => b.id === detailAccount.branchId)?.name ?? (detailAccount.branchId ? `#${detailAccount.branchId}` : '—')}
                     </span>
                   </div>
                 )}
               </div>
+
+              {detailAccount.role === 'Staff' && (
+                <form className="space-y-3" onSubmit={event => { event.preventDefault(); void handleBranchAssignment(); }}>
+                  <SelectInput label="Chuyển đến chi nhánh" value={newBranch} disabled={saving}
+                    onChange={event => setNewBranch(event.target.value)}
+                    options={[{ value: '', label: 'Chọn chi nhánh mới' },
+                      ...activeBranches.filter(branch => branch.id !== detailAccount.branchId)
+                        .map(branch => ({ value: branch.id, label: branch.name }))]} />
+                  <p className="text-xs text-ink-secondary">Staff cần đăng nhập lại để sử dụng quyền ở chi nhánh mới.</p>
+                  {assignmentError && <InlineBanner tone="danger" title="Chưa chuyển được chi nhánh" description={assignmentError} />}
+                  <Button type="submit" disabled={!newBranch} loading={saving}>Lưu phân công</Button>
+                </form>
+              )}
 
               <div className="space-y-3">
                 <h3 className="text-sm font-bold text-ink">Lịch sử đăng nhập gần đây</h3>
@@ -484,7 +566,7 @@ export const AdminAccountsPage: React.FC = () => {
               </div>
             </div>
           )}
-        </Drawer>
+        </Modal>
 
         {/* Confirm Modal: Khóa / Mở khóa tài khoản */}
         <ConfirmModal
@@ -518,17 +600,21 @@ export const AdminAccountsPage: React.FC = () => {
    2. DANH SÁCH ORDER (/orders cho Customer & /ops/orders cho Staff/Admin)
 ========================================================= */
 export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false }) => {
-  const { role, branches, simState, setSimState, addToast } = useApp();
+  const { role, simState, setSimState, addToast } = useApp();
   const accountSession = useAccountSession();
+  const { catalog, branchId, chooseBranch, nameOf } = useBranchScope();
   const navigate = useNavigate();
+  const { id: detailOrderId } = useParams<{ id?: string }>();
+  const [searchParams] = useSearchParams();
+  const urlBranchId = searchParams.get('branchId') || '';
 
   const [payFilter, setPayFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [query, setQuery] = useState('');
-  const [apiOrders, setApiOrders] = useState<Order[]>([]);
+  const [apiOrders, setApiOrders] = useState<LiveOrder[]>([]);
   const [offerings, setOfferings] = useState<OfferingRecord[]>([]);
-  const [branchChoices, setBranchChoices] = useState<BranchRecord[]>([]);
-  const [branchId, setBranchId] = useState('');
+  const [loadedBranch, setLoadedBranch] = useState('');
+  const branchChoices = catalog.data ?? [];
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -540,59 +626,40 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
   const [serviceBookingId, setServiceBookingId] = useState('');
 
   useEffect(() => {
-    if (!accountSession || accountSession.loading) return;
+    if (!accountSession || accountSession.loading || opsMode) return;
     const controller = new AbortController();
     setLoading(true);
     setApiError('');
 
-    if (!opsMode) {
-      api<OrderRecord[]>('/orders/me', 'GET', undefined, controller.signal)
-        .then(rows => {
-          if (!controller.signal.aborted) setApiOrders(rows.map(row => toOrder(row)));
-        })
-        .catch(error => {
-          if (!controller.signal.aborted) setApiError(apiMessage(error));
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setLoading(false);
-        });
-    } else if (role === 'Admin') {
-      listBranches(controller.signal)
-        .then(rows => {
-          if (controller.signal.aborted) return;
-          setBranchChoices(rows);
-          setBranchId(current => rows.some(branch => branch.branchId === current)
-            ? current : rows[0]?.branchId || '');
-          setLoading(false);
-        })
-        .catch(error => {
-          if (!controller.signal.aborted) {
-            setApiError(apiMessage(error));
-            setLoading(false);
+    api<OrderRecord[]>('/orders/me', 'GET', undefined, controller.signal)
+      .then(async rows => {
+        if (controller.signal.aborted) return;
+        const waiting = rows.filter(row => row.orderStatus === 'awaiting_collection' && !row.collection);
+        let current = rows;
+        if (waiting.length > 0) {
+          for (const row of waiting) {
+            if (controller.signal.aborted) return;
+            await syncMyPayment(String(row.id), controller.signal).catch(error => {
+              if (controller.signal.aborted) throw error;
+              return null;
+            });
           }
-        });
-    } else if (role === 'Staff') {
-      const assigned = accountSession?.account?.staffBranchId || '';
-      setBranchId(assigned);
-      setBranchChoices(assigned
-        ? [{ branchId: assigned, name: `Chi nhánh #${assigned}`, operatingStatus: 'active', slots: [] }]
-        : []);
-      if (!assigned) {
-        setApiError('Tài khoản Staff chưa được gán chi nhánh.');
-        setLoading(false);
-      }
-    } else {
-      setApiError('Chỉ Staff hoặc Admin mới được quản lý Order tại chi nhánh.');
-      setLoading(false);
-    }
-
+          if (controller.signal.aborted) return;
+          current = await api<OrderRecord[]>('/orders/me', 'GET', undefined, controller.signal);
+        }
+        if (!controller.signal.aborted) setApiOrders(current.map(row => toOrder(row)));
+      })
+      .catch(error => { if (!controller.signal.aborted) setApiError(apiMessage(error)); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [accountSession?.account?.staffBranchId, accountSession?.loading, opsMode, role]);
+  }, [accountSession?.loading, opsMode]);
 
   useEffect(() => {
     if (!opsMode || !branchId || (role !== 'Staff' && role !== 'Admin')) return;
     const controller = new AbortController();
     setLoading(true);
+    setApiError('');
+    setLoadedBranch('');
     Promise.all([
       api<OrderRecord[]>(branchOrdersPath(branchId), 'GET', undefined, controller.signal),
       list<OfferingRecord>(branchOfferingsPath(branchId), controller.signal),
@@ -600,7 +667,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
       if (controller.signal.aborted) return;
       setOfferings(branchOfferings);
       setApiOrders(orders.map(order => toOrder(order, branchOfferings)));
-      setApiError('');
+      setLoadedBranch(branchId);
     }).catch(error => {
       if (!controller.signal.aborted) setApiError(apiMessage(error));
     }).finally(() => {
@@ -612,8 +679,19 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
   if (opsMode && (role === 'Guest' || role === 'Customer')) {
     return <ErrorStateScreen code="403" onRetryOrBack={() => navigate('/orders')} />;
   }
+  if (!opsMode && detailOrderId && (role === 'Staff' || role === 'Admin')) {
+    return (
+      <Navigate
+        to={`/ops/orders/${encodeURIComponent(detailOrderId)}${urlBranchId ? `?branchId=${encodeURIComponent(urlBranchId)}` : ''}`}
+        replace
+      />
+    );
+  }
 
-  const filteredOrders = apiOrders.filter((ord) => {
+  const scopeReady = Boolean(branchId && branchId === loadedBranch);
+  const inactiveBranch = branchChoices.some(branch => branch.branchId === branchId && branch.operatingStatus === 'inactive');
+  const branchLoading = opsMode && (catalog.loading || Boolean(branchId && !scopeReady && !apiError));
+  const filteredOrders = (opsMode && !scopeReady ? [] : apiOrders).filter((ord) => {
     if (payFilter !== 'all' && ord.paymentStatus !== payFilter) return false;
     if (typeFilter !== 'all' && ord.type !== typeFilter) return false;
     if (query.trim()) {
@@ -630,7 +708,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
   });
 
   const branchForService = branchId;
-  const availableServices = offerings.filter(offering => offering.availabilityStatus === 'available').map(toService);
+  const availableServices = (scopeReady ? offerings : []).filter(offering => offering.availabilityStatus === 'available').map(toService);
   const cartTotal = availableServices.reduce((sum, sv) => {
     const qty = cart[sv.id] || 0;
     const price = sv.branchConfigs[branchForService]?.price || sv.defaultPrice;
@@ -638,7 +716,10 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
   }, 0);
 
   const handleCreateOpsServiceOrder = async () => {
-    if (cartTotal <= 0) {
+    if (!scopeReady || inactiveBranch || saving) return;
+    const selectedQuantities = Object.values(cart).filter(quantity => quantity > 0);
+    if (selectedQuantities.length === 0 || selectedQuantities.some(quantity =>
+      !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ORDER_QUANTITY)) {
       addToast('Vui lòng chọn ít nhất 1 dịch vụ', 'warning');
       return;
     }
@@ -646,7 +727,8 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
       addToast('Vui lòng nhập tên khách vãng lai mua lẻ', 'warning');
       return;
     }
-    if (serviceOrderKind === 'additional' && !/^[1-9]\d*$/.test(serviceBookingId.trim())) {
+    if (serviceOrderKind === 'additional' && (!/^[1-9]\d*$/.test(serviceBookingId.trim())
+        || !Number.isSafeInteger(Number(serviceBookingId)))) {
       addToast('Vui lòng nhập mã Booking hợp lệ', 'warning');
       return;
     }
@@ -668,13 +750,13 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
           items: lines,
         });
       const mapped = toOrder(created, offerings);
-      setApiOrders(current => [mapped, ...current]);
+      setApiOrders(current => [mapped, ...current.filter(order => order.id !== mapped.id)]);
       setStandaloneOpen(false);
       setCart({});
       setGuestName('');
       setGuestPhone('');
       setServiceBookingId('');
-      addToast(`Đã tạo ${mapped.code}`, 'success');
+      addToast(`Đã ghi dịch vụ vào ${mapped.code}`, 'success');
       navigate(`/ops/orders/${mapped.id}?branchId=${encodeURIComponent(branchId)}`);
     } catch (error) {
       setApiError(apiMessage(error));
@@ -700,6 +782,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
           {opsMode && (
             <Button
               variant="primary"
+              disabled={!scopeReady || inactiveBranch}
               leftIcon={<Plus className="w-4 h-4" />}
               onClick={() => setStandaloneOpen(true)}
             >
@@ -743,14 +826,21 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
             <SelectInput
               label="Chi nhánh"
               value={branchId}
-              onChange={(event) => setBranchId(event.target.value)}
-              options={branchChoices.map(branch => ({ value: branch.branchId, label: branch.name }))}
+              disabled={saving || standaloneOpen || Boolean(detailOrderId)}
+              onChange={(event) => chooseBranch(event.target.value)}
+              options={[...(!branchId ? [{ value: '', label: 'Chọn chi nhánh' }] : []),
+                ...branchChoices.map(branch => ({ value: branch.branchId, label: branch.name }))]}
             />
           )}
         </div>
 
         {apiError && <InlineBanner tone="danger" title="Không thể tải hoặc xử lý Order" description={apiError} />}
-        {loading ? (
+        {opsMode && Boolean(catalog.error) && <InlineBanner tone="danger" title="Không tải được chi nhánh" description={apiMessage(catalog.error)} />}
+        {opsMode && !catalog.loading && !branchId && !catalog.error &&
+          <InlineBanner tone="warning" title={role === 'Staff' ? 'Tài khoản chưa được phân công chi nhánh' : 'Chọn chi nhánh khả dụng để xem Order'} />}
+        {opsMode && inactiveBranch && <InlineBanner tone="warning" title="Chi nhánh đang ngừng hoạt động"
+          description="Bạn vẫn có thể tra cứu các Order đã tạo tại chi nhánh này." />}
+        {(opsMode ? branchLoading : loading) ? (
           <div className="card-surface p-6 text-sm text-ink-secondary">Đang tải Order…</div>
         ) : filteredOrders.length === 0 ? (
           <EmptyStateBox
@@ -786,9 +876,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
               </thead>
               <tbody className="divide-y divide-line text-sm">
                 {filteredOrders.map((ord) => {
-                  const br = branches.find((b) => b.id === ord.branchId);
-                  const branchLabel = br?.code || branchChoices.find(item => item.branchId === ord.branchId)?.name
-                    || `Chi nhánh #${ord.branchId}`;
+                  const branchLabel = nameOf(ord.branchId);
                   const remaining = Math.max(0, ord.totalDue - ord.paidAmount);
                   return (
                     <tr key={ord.id} className="hover:bg-surface-muted/50">
@@ -818,20 +906,20 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                       </td>
                       <td className="py-3.5 px-4 text-right text-xs num-tabular">
                         <span className="block text-state-success font-semibold">
-                          Thu: {formatVND(ord.paidAmount)}
+                          {ord.collectionUnverified ? 'Chưa có khoản thu xác minh' : `Thu: ${formatVND(ord.paidAmount)}`}
                         </span>
                         {ord.refundedAmount > 0 ? (
                           <span className="block text-state-orange font-medium">
                             Hoàn: {formatVND(ord.refundedAmount)}
                           </span>
-                        ) : remaining > 0 ? (
+                        ) : remaining > 0 && !ord.collectionUnverified ? (
                           <span className="block text-state-warning font-semibold">
                             Còn thiếu: {formatVND(remaining)}
                           </span>
                         ) : null}
                       </td>
                       <td className="py-3.5 px-4">
-                        <StatusBadge status={ord.paymentStatus} />
+                        {ord.collectionUnverified ? 'Chờ xác minh khoản thu' : <StatusBadge status={ord.paymentStatus} />}
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <div className="inline-flex items-center gap-1.5">
@@ -854,21 +942,22 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
           </div>
         )}
 
-        {/* Drawer: Staff Ghi dịch vụ tại sân & Tạo Order bán độc lập */}
-        <Drawer
+        {/* Modal: Staff Ghi dịch vụ tại sân & Tạo Order bán độc lập */}
+        <Modal
           open={standaloneOpen}
           onClose={() => setStandaloneOpen(false)}
           title={serviceOrderKind === 'additional'
             ? 'Ghi nhận dịch vụ bổ sung cho Booking'
             : 'Ghi dịch vụ tại sân / Bán lẻ độc lập'}
-          subtitle={`Chi nhánh áp dụng: ${branchChoices.find(b => b.branchId === branchForService)?.name || `#${branchForService}`}`}
+          description={`Chi nhánh áp dụng: ${nameOf(branchForService)}`}
+          size="lg"
           footer={
             <>
               <Button variant="secondary" onClick={() => setStandaloneOpen(false)}>
                 Hủy
               </Button>
               <Button variant="primary" loading={saving} onClick={() => void handleCreateOpsServiceOrder()}>
-                {serviceOrderKind === 'additional' ? 'Ghi Order bổ sung' : 'Tạo Order lẻ'} ({formatVND(cartTotal)})
+                {serviceOrderKind === 'additional' ? 'Ghi dịch vụ cho Booking' : 'Tạo Order lẻ'} ({formatVND(cartTotal)})
               </Button>
             </>
           }
@@ -941,7 +1030,8 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                     <button
                       type="button"
                       aria-label={`Tăng số lượng ${sv.name}`}
-                      onClick={() => setCart((c) => ({ ...c, [sv.id]: (c[sv.id] || 0) + 1 }))}
+                      disabled={qty >= MAX_ORDER_QUANTITY}
+                      onClick={() => setCart((c) => ({ ...c, [sv.id]: Math.min(MAX_ORDER_QUANTITY, (c[sv.id] || 0) + 1) }))}
                       className="w-8 h-8 rounded-control border border-line bg-surface font-bold text-ink hover:bg-surface-muted cursor-pointer"
                     >
                       +
@@ -951,33 +1041,60 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
               );
             })}
           </div>
-        </Drawer>
+        </Modal>
+
+        {detailOrderId && (
+          <OrderDetailModal
+            orderId={detailOrderId}
+            branchId={branchId}
+            onClose={() =>
+              navigate(
+                opsMode
+                  ? branchId
+                    ? `/ops/orders?branchId=${encodeURIComponent(branchId)}`
+                    : '/ops/orders'
+                  : '/orders'
+              )
+            }
+            onOrderUpdated={(updated) =>
+              setApiOrders((prev) =>
+                prev.some((o) => o.id === updated.id)
+                  ? prev.map((o) => (o.id === updated.id ? updated : o))
+                  : [updated, ...prev]
+              )
+            }
+          />
+        )}
       </div>
     </PageStateBoundary>
   );
 };
 
 /* =========================================================
-   3. CHI TIẾT ORDER & XỬ LÝ DỊCH VỤ (/orders/:id)
+   3. POPUP CHI TIẾT ORDER & XỬ LÝ DỊCH VỤ (/orders/:id & /ops/orders/:id)
       (Bao gồm: Yêu cầu dịch vụ, Xác nhận → Giao → Trả vợt từng phần, In chứng từ)
 ========================================================= */
-export const OrderDetailPage: React.FC = () => {
-  const { id } = useParams<{ id: string }>();
-  const [searchParams] = useSearchParams();
+export const OrderDetailModal: React.FC<{
+  orderId: string;
+  branchId?: string;
+  onClose: () => void;
+  onOrderUpdated?: (order: LiveOrder) => void;
+}> = ({ orderId: id, branchId: requestedBranchId = '', onClose, onOrderUpdated }) => {
   const navigate = useNavigate();
-  const { role, branches, simState, setSimState, addToast } = useApp();
+  const { role, addToast } = useApp();
+  const { nameOf } = useBranchScope();
   const accountSession = useAccountSession();
-  const [order, setOrder] = useState<Order | null>(null);
+  const [order, setOrder] = useState<LiveOrder | null>(null);
   const [offerings, setOfferings] = useState<OfferingRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [apiError, setApiError] = useState('');
   const [returnModalItem, setReturnModalItem] = useState<OrderLineItem | null>(null);
   const [returnInputQty, setReturnInputQty] = useState(1);
+  const [returnInputError, setReturnInputError] = useState('');
   const [customerOfferings, setCustomerOfferings] = useState<OfferingRecord[]>([]);
   const [customerCart, setCustomerCart] = useState<Record<string, number>>({});
   const [customerRequestOpen, setCustomerRequestOpen] = useState(false);
-  const requestedBranchId = searchParams.get('branchId');
 
   useEffect(() => {
     if (!accountSession || accountSession.loading || !id) return;
@@ -991,10 +1108,21 @@ export const OrderDetailPage: React.FC = () => {
         api<OrderRecord>(`/orders/me/${encodeURIComponent(id)}`, 'GET', undefined, controller.signal),
         list<OfferingRecord>(`/orders/me/${encodeURIComponent(id)}/service-offerings`, controller.signal),
       ])
-        .then(([row, customerServiceOfferings]) => {
+        .then(async ([row, customerServiceOfferings]) => {
           if (controller.signal.aborted) return;
+          let current = row;
+          if (current.orderStatus === 'awaiting_collection' && !current.collection) {
+            await syncMyPayment(id, controller.signal).catch(error => {
+              if (controller.signal.aborted) throw error;
+              return null;
+            });
+            if (controller.signal.aborted) return;
+            current = await api<OrderRecord>(`/orders/me/${encodeURIComponent(id)}`, 'GET', undefined, controller.signal);
+          }
           setCustomerOfferings(customerServiceOfferings);
-          setOrder(toOrder(row, customerServiceOfferings));
+          const mapped = toOrder(current, customerServiceOfferings);
+          setOrder(mapped);
+          if (current !== row) onOrderUpdated?.(mapped);
         })
         .catch(error => {
           if (!controller.signal.aborted) setApiError(apiMessage(error));
@@ -1007,17 +1135,29 @@ export const OrderDetailPage: React.FC = () => {
         ? accountSession?.account?.staffBranchId || ''
         : requestedBranchId || '';
       if (!branchId) {
-        setApiError('Thiếu chi nhánh của Order. Hãy mở chi tiết từ danh sách Order.');
+        setApiError('Đang xác định chi nhánh của Order… Vui lòng chọn chi nhánh trên danh sách Order.');
         setLoading(false);
         return () => controller.abort();
       }
       Promise.all([
         api<OrderRecord>(`${branchOrdersPath(branchId)}/${encodeURIComponent(id)}`, 'GET', undefined, controller.signal),
         list<OfferingRecord>(branchOfferingsPath(branchId), controller.signal),
-      ]).then(([row, branchOfferings]) => {
+      ]).then(async ([row, branchOfferings]) => {
         if (controller.signal.aborted) return;
+        let current = row;
+        if (current.orderStatus === 'awaiting_collection' && !current.collection) {
+          await syncBranchPayment(branchId, id, controller.signal).catch(error => {
+            if (controller.signal.aborted) throw error;
+            return null;
+          });
+          if (controller.signal.aborted) return;
+          current = await api<OrderRecord>(
+            `${branchOrdersPath(branchId)}/${encodeURIComponent(id)}`, 'GET', undefined, controller.signal);
+        }
         setOfferings(branchOfferings);
-        setOrder(toOrder(row, branchOfferings));
+        const mapped = toOrder(current, branchOfferings);
+        setOrder(mapped);
+        if (current !== row) onOrderUpdated?.(mapped);
       }).catch(error => {
         if (!controller.signal.aborted) setApiError(apiMessage(error));
       }).finally(() => {
@@ -1032,7 +1172,7 @@ export const OrderDetailPage: React.FC = () => {
   }, [accountSession?.account?.staffBranchId, accountSession?.loading, id, requestedBranchId, role]);
 
   const isStaffOrAdmin = role === 'Staff' || role === 'Admin';
-  const branch = order ? branches.find((b) => b.id === order.branchId) : undefined;
+  const branchName = order ? nameOf(order.branchId) : '';
   const remainingDue = order ? Math.max(0, order.totalDue - order.paidAmount) : 0;
   const customerAvailableServices = customerOfferings
     .filter(offering => offering.availabilityStatus === 'available')
@@ -1041,7 +1181,9 @@ export const OrderDetailPage: React.FC = () => {
     total + (customerCart[service.id] || 0) * (service.branchConfigs[order?.branchId || '']?.price || service.defaultPrice), 0);
 
   const requestCustomerServices = async () => {
-    if (!order || customerCartTotal <= 0) {
+    const selectedQuantities = Object.values(customerCart).filter(quantity => quantity > 0);
+    if (!order || selectedQuantities.length === 0 || selectedQuantities.some(quantity =>
+      !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ORDER_QUANTITY)) {
       addToast('Vui lòng chọn ít nhất một dịch vụ.', 'warning');
       return;
     }
@@ -1062,7 +1204,13 @@ export const OrderDetailPage: React.FC = () => {
       setCustomerRequestOpen(false);
       setCustomerCart({});
       addToast('Đã gửi yêu cầu dịch vụ bổ sung.', 'success');
-      navigate(`/orders/${created.id}`);
+      const mapped = toOrder(created, role === 'Customer' ? customerOfferings : offerings);
+      onOrderUpdated?.(mapped);
+      if (String(created.id) === order.id) {
+        setOrder(mapped);
+      } else {
+        navigate(`/orders/${created.id}`);
+      }
     } catch (error) {
       setApiError(apiMessage(error));
     } finally {
@@ -1084,7 +1232,9 @@ export const OrderDetailPage: React.FC = () => {
         'POST',
         action === 'return' ? { returnedQuantity: returnedQty } : undefined,
       );
-      setOrder(toOrder(updated, offerings));
+      const mapped = toOrder(updated, offerings);
+      setOrder(mapped);
+      onOrderUpdated?.(mapped);
       addToast(action === 'confirm' ? 'Đã xác nhận còn hàng'
         : action === 'fulfill' ? 'Đã ghi nhận giao vợt/dịch vụ'
         : 'Đã ghi nhận số lượng trả', 'success');
@@ -1095,65 +1245,106 @@ export const OrderDetailPage: React.FC = () => {
     }
   };
 
-  if (loading) return <div className="card-surface p-6 text-sm text-ink-secondary">Đang tải Order…</div>;
-  if (apiError && !order) return <ErrorStateScreen code="404" title="Không thể mở Order" description={apiError}
-    onRetryOrBack={() => navigate(isStaffOrAdmin ? '/ops/orders' : '/orders')} />;
-  if (!order) return <ErrorStateScreen code="404" onRetryOrBack={() => navigate('/orders')} />;
+  const collection = order?.collection;
+  const channelLabels: Record<string, string> = {
+    online: 'Trực tuyến',
+    cash: 'Tiền mặt',
+    bank_transfer: 'Chuyển khoản',
+  };
 
   return (
-    <PageStateBoundary simState={simState} onResetSim={() => setSimState('normal')}>
-      <div className={isStaffOrAdmin ? 'space-y-6' : 'max-w-[1280px] mx-auto px-4 sm:px-6 py-8 space-y-6'}>
-        {apiError && <InlineBanner tone="danger" title="Không thể cập nhật Order" description={apiError} />}
-        {/* Top Breadcrumb & Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <button
-              type="button"
-              onClick={() => navigate(isStaffOrAdmin ? '/ops/orders' : '/orders')}
-              className="text-xs font-semibold text-brand inline-flex items-center gap-1 hover:underline cursor-pointer no-print"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" /> Quay lại danh sách Order
-            </button>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-2xl sm:text-[28px] font-bold text-ink num-tabular">{order.code}</h1>
-              <StatusBadge status={order.type} />
-              <StatusBadge status={order.paymentStatus} />
-            </div>
-            <p className="text-xs text-ink-secondary num-tabular">
-              {branch?.name || `Chi nhánh #${order.branchId}`} · Khách hàng: <strong className="text-ink">{order.customerName}</strong> ({order.customerPhone})
-              {order.bookingId && (
-                <>
-                  {' '}
-                  · Liên kết Booking:{' '}
-                  <Link to={`/bookings/${order.bookingId}`} className="text-brand font-semibold hover:underline">
-                    {order.bookingCode}
-                  </Link>
-                </>
+    <>
+      <Modal
+        open
+        onClose={onClose}
+        size="xl" height="tall"
+        title={order ? `Chi tiết Order ${order.code}` : `Chi tiết Order #${id}`}
+        description={
+          order
+            ? `${branchName} · Khách hàng: ${order.customerName} (${order.customerPhone})`
+            : undefined
+        }
+        footer={
+          <div className="w-full flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {order && order.paymentStatus === 'unpaid' && !order.collectionUnverified && role === 'Customer' && (
+                <Button variant="primary" size="sm" onClick={() => navigate(`/orders/${order.id}/payment`)}>
+                  Thanh toán online
+                </Button>
               )}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 no-print">
-            {role === 'Customer' && order.bookingId && (
-              <Button
-                variant="primary"
-                size="sm"
-                leftIcon={<Plus className="w-4 h-4" />}
-                onClick={() => setCustomerRequestOpen(true)}
-              >
-                Yêu cầu thêm dịch vụ
-              </Button>
-            )}
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={<Printer className="w-4 h-4" />}
-              onClick={() => window.print()}
-            >
-              In chứng từ
+              {order && order.paymentStatus === 'unpaid' && !order.collectionUnverified && isStaffOrAdmin && (
+                <Button variant="primary" size="sm" onClick={() => navigate(`/ops/orders/${order.id}/collections?branchId=${encodeURIComponent(order.branchId)}`)}>
+                  Ghi thu tại quầy
+                </Button>
+              )}
+              {order && role === 'Customer' && order.bookingId && (
+                <Button
+                  variant={order.paymentStatus === 'unpaid' && !order.collectionUnverified ? 'secondary' : 'primary'}
+                  size="sm"
+                  leftIcon={<Plus className="w-4 h-4" />}
+                  onClick={() => setCustomerRequestOpen(true)}
+                >
+                  Yêu cầu thêm dịch vụ
+                </Button>
+              )}
+              {order && collection && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<Printer className="w-4 h-4" />}
+                  onClick={() => window.print()}
+                >
+                  In chứng từ
+                </Button>
+              )}
+            </div>
+            <Button variant="secondary" onClick={onClose}>
+              Đóng
             </Button>
           </div>
-        </div>
+        }
+      >
+        {loading ? (
+          <div className="p-6 text-sm text-ink-secondary">Đang tải chi tiết Order…</div>
+        ) : apiError && !order ? (
+          <InlineBanner tone="danger" title="Không thể mở Order" description={apiError} />
+        ) : !order ? (
+          <InlineBanner tone="warning" title="Không tìm thấy Order" description="Mã Order không tồn tại hoặc bạn không có quyền xem." />
+        ) : (
+          <div className="space-y-6">
+            {apiError && <InlineBanner tone="danger" title="Không thể cập nhật Order" description={apiError} />}
+
+            {/* Header Status Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <StatusBadge status={order.type} />
+                {order.collectionUnverified ? (
+                  <span className="text-xs font-semibold text-state-warning">Chờ xác minh khoản thu</span>
+                ) : (
+                  <StatusBadge status={order.paymentStatus} />
+                )}
+              </div>
+              {isStaffOrAdmin && order.type !== 'main' && order.paymentStatus === 'unpaid' && !order.collectionUnverified && (
+                <Link className="text-brand font-semibold hover:underline" to={`/ops/orders/${order.id}/collections?branchId=${order.branchId}`}>
+                  Thu tiền dịch vụ
+                </Link>
+              )}
+              {order.bookingId && (
+                <p className="text-xs text-ink-secondary num-tabular">
+                  Liên kết Booking:{' '}
+                  <Link
+                    to={
+                      isStaffOrAdmin
+                        ? `/ops/bookings?detailBookingId=${encodeURIComponent(order.bookingId)}&branchId=${encodeURIComponent(order.branchId)}`
+                        : `/bookings/${order.bookingId}`
+                    }
+                    className="text-brand font-semibold hover:underline"
+                  >
+                    {order.bookingCode}
+                  </Link>
+                </p>
+              )}
+            </div>
 
         {/* FINANCIAL LEDGER STRIP: Crystal clear separation of Total / Paid / Remaining / Refunded */}
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1168,7 +1359,9 @@ export const OrderDetailPage: React.FC = () => {
           </div>
           <div className="card-surface p-4 bg-state-success-bg/40 border-state-success-border">
             <p className="text-xs font-medium text-state-success">Đã thu thực tế</p>
-            <p className="text-xl font-bold text-state-success num-tabular mt-1">{formatVND(order.paidAmount)}</p>
+            <p className="text-xl font-bold text-state-success num-tabular mt-1">
+              {order.collectionUnverified ? 'Chưa xác minh' : formatVND(order.paidAmount)}
+            </p>
           </div>
           <div
             className={`card-surface p-4 ${
@@ -1181,7 +1374,7 @@ export const OrderDetailPage: React.FC = () => {
                 remainingDue > 0 ? 'text-state-warning' : 'text-ink'
               }`}
             >
-              {formatVND(remainingDue)}
+              {order.collectionUnverified ? 'Chờ xác minh' : formatVND(remainingDue)}
             </p>
           </div>
         </div>
@@ -1263,6 +1456,7 @@ export const OrderDetailPage: React.FC = () => {
                                   onClick={() => {
                                     setReturnModalItem(item);
                                     setReturnInputQty(item.quantity - (item.returnedQuantity || 0));
+                                    setReturnInputError('');
                                   }}
                                 >
                                   Ghi trả đồ thuê
@@ -1278,12 +1472,12 @@ export const OrderDetailPage: React.FC = () => {
             </section>
 
             {/* Printable Receipt Card */}
-            <section className="card-surface p-6 space-y-4">
+            {collection && <section className="card-surface p-6 space-y-4">
               <div className="flex items-center justify-between border-b border-dashed border-line-strong pb-3">
                 <div>
                   <p className="text-sm font-bold text-ink">PHIẾU CHỨNG TỪ / BIÊN LAI COURTLINE</p>
                   <p className="text-xs text-ink-secondary num-tabular">
-                    Mã chứng từ: {order.code} ·                     {branch?.name || `Chi nhánh #${order.branchId}`} {branch?.address ? `(${branch.address})` : ''}
+                    Giao dịch #{collection.financialTransactionId} · Đơn {order.code} · {branchName}
                   </p>
                 </div>
                 <Button
@@ -1302,15 +1496,27 @@ export const OrderDetailPage: React.FC = () => {
                   <strong className="text-ink">{order.customerName}</strong>
                 </div>
                 <div>
-                  <span className="text-ink-secondary block">Thời điểm lập</span>
-                  <strong className="text-ink">{order.createdAt}</strong>
+                  <span className="text-ink-secondary block">Thời điểm ghi thu</span>
+                  <strong className="text-ink">
+                    {new Date(`${collection.recordedAt}Z`).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-ink-secondary block">Phương thức</span>
+                  <strong className="text-ink">
+                    {collection.channel ? channelLabels[collection.channel] ?? collection.channel : 'Chưa ghi nhận'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-ink-secondary block">Đã thu</span>
+                  <strong className="text-brand">{formatNumber(order.paidAmount)} {collection.currency}</strong>
                 </div>
                 <div>
                   <span className="text-ink-secondary block">Thực thu ròng</span>
-                  <strong className="text-brand">{formatVND(order.paidAmount - order.refundedAmount)}</strong>
+                  <strong className="text-brand">{formatNumber(order.paidAmount - order.refundedAmount)} {collection.currency}</strong>
                 </div>
               </div>
-            </section>
+            </section>}
           </div>
 
           {/* Right 4 Cols: Totals Summary + Apply Voucher + Financial Timeline */}
@@ -1356,13 +1562,18 @@ export const OrderDetailPage: React.FC = () => {
             </section>
           </div>
         </div>
+          </div>
+        )}
+      </Modal>
 
-        {/* Modal: Trả vợt / đồ thuê từng phần (Partial Return Modal with Progress Bar & Warning) */}
-        <Drawer
+      {/* Sub-Modal: Yêu cầu dịch vụ bổ sung */}
+      {order && (
+        <Modal
           open={customerRequestOpen}
           onClose={() => setCustomerRequestOpen(false)}
           title="Yêu cầu dịch vụ bổ sung"
-          subtitle={`Yêu cầu gắn với Booking ${order.bookingCode || `#${order.bookingId}`}`}
+          description={`Yêu cầu gắn với Booking ${order.bookingCode || `#${order.bookingId}`}`}
+          size="md"
           footer={
             <>
               <Button variant="secondary" onClick={() => setCustomerRequestOpen(false)}>Hủy</Button>
@@ -1396,8 +1607,9 @@ export const OrderDetailPage: React.FC = () => {
                   <button
                     type="button"
                     aria-label={`Tăng số lượng ${service.name}`}
+                    disabled={quantity >= MAX_ORDER_QUANTITY}
                     onClick={() => setCustomerCart(current => ({
-                      ...current, [service.id]: (current[service.id] || 0) + 1,
+                    ...current, [service.id]: Math.min(MAX_ORDER_QUANTITY, (current[service.id] || 0) + 1),
                     }))}
                     className="w-8 h-8 rounded-control border border-line"
                   >+</button>
@@ -1405,102 +1617,111 @@ export const OrderDetailPage: React.FC = () => {
               </div>
             );
           })}
-        </Drawer>
-
-        <Modal
-          open={Boolean(returnModalItem)}
-          onClose={() => setReturnModalItem(null)}
-          title="Ghi nhận hoàn trả dụng cụ thuê"
-          description={returnModalItem ? returnModalItem.name : ''}
-          size="sm"
-          footer={
-            <>
-              <Button variant="secondary" onClick={() => setReturnModalItem(null)}>
-                Đóng
-              </Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  if (!returnModalItem) return;
-                  const already = returnModalItem.returnedQuantity || 0;
-                  void updateItemStatus(returnModalItem.id, 'return', returnInputQty);
-                  setReturnModalItem(null);
-                }}
-                loading={saving}
-              >
-                Lưu số lượng đã trả
-              </Button>
-            </>
-          }
-        >
-          {returnModalItem && (() => {
-            const already = returnModalItem.returnedQuantity || 0;
-            const remainingToReturn = returnModalItem.quantity - already;
-            const projectedTotal = Math.min(returnModalItem.quantity, already + returnInputQty);
-            const stillMissing = returnModalItem.quantity - projectedTotal;
-            const pct = Math.round((projectedTotal / returnModalItem.quantity) * 100);
-
-            return (
-              <div className="space-y-4">
-                <div className="p-3.5 rounded-control bg-canvas border border-line space-y-2 text-xs num-tabular">
-                  <div className="flex justify-between">
-                    <span className="text-ink-secondary">Tổng số lượng khách đã nhận</span>
-                    <strong className="text-ink">{returnModalItem.quantity} {returnModalItem.unit}</strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-ink-secondary">Đã trả trước đó</span>
-                    <strong className="text-state-success">{already}</strong>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-ink-secondary">Còn đang giữ trên sân</span>
-                    <strong className="text-state-warning">{remainingToReturn}</strong>
-                  </div>
-                </div>
-
-                <TextInput
-                  label="Số lượng bàn giao trả đợt này"
-                  type="number"
-                  min={1}
-                  max={remainingToReturn}
-                  value={String(returnInputQty)}
-                  onChange={(e) =>
-                    setReturnInputQty(Math.max(0, Math.min(remainingToReturn, Number(e.target.value) || 0)))
-                  }
-                />
-
-                {/* Progress Bar */}
-                <div className="space-y-1.5">
-                  <div className="flex justify-between text-xs num-tabular">
-                    <span className="text-ink-secondary">Tiến độ thu hồi dụng cụ</span>
-                    <span className="font-semibold text-ink">
-                      {projectedTotal}/{returnModalItem.quantity} ({pct}%)
-                    </span>
-                  </div>
-                  <div className="w-full h-2.5 rounded-full bg-surface-muted overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-[width] duration-150 ${
-                        stillMissing === 0 ? 'bg-state-success' : 'bg-state-warning'
-                      }`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                </div>
-
-                {stillMissing > 0 && (
-                  <div className="p-3 rounded-control bg-state-warning-bg border border-state-warning-border text-xs text-state-warning flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                    <span>
-                      Cảnh báo thiếu dụng cụ: Sau lần ghi này khách vẫn còn giữ{' '}
-                      <strong>{stillMissing}</strong> đơn vị chưa hoàn trả. Chưa nên hoàn tất check-out sân.
-                    </span>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
         </Modal>
+      )}
 
-      </div>
-    </PageStateBoundary>
+      {/* Sub-Modal: Ghi nhận hoàn trả dụng cụ thuê từng phần */}
+      <Modal
+        open={Boolean(returnModalItem)}
+        onClose={() => setReturnModalItem(null)}
+        title="Ghi nhận hoàn trả dụng cụ thuê"
+        description={returnModalItem ? returnModalItem.name : ''}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setReturnModalItem(null)}>
+              Đóng
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                if (!returnModalItem) return;
+                const already = returnModalItem.returnedQuantity || 0;
+                const remaining = returnModalItem.quantity - already;
+                if (!Number.isInteger(returnInputQty) || returnInputQty < 1 || returnInputQty > remaining) {
+                  setReturnInputError(`Nhập số nguyên từ 1 đến ${remaining}.`);
+                  return;
+                }
+                void updateItemStatus(returnModalItem.id, 'return', already + returnInputQty);
+                setReturnModalItem(null);
+              }}
+              loading={saving}
+            >
+              Lưu số lượng đã trả
+            </Button>
+          </>
+        }
+      >
+        {returnModalItem && (() => {
+          const already = returnModalItem.returnedQuantity || 0;
+          const remainingToReturn = returnModalItem.quantity - already;
+          const projectedTotal = Math.min(returnModalItem.quantity, already + returnInputQty);
+          const stillMissing = returnModalItem.quantity - projectedTotal;
+          const pct = Math.round((projectedTotal / returnModalItem.quantity) * 100);
+
+          return (
+            <div className="space-y-4">
+              <div className="p-3.5 rounded-control bg-canvas border border-line space-y-2 text-xs num-tabular">
+                <div className="flex justify-between">
+                  <span className="text-ink-secondary">Tổng số lượng khách đã nhận</span>
+                  <strong className="text-ink">{returnModalItem.quantity} {returnModalItem.unit}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-ink-secondary">Đã trả trước đó</span>
+                  <strong className="text-state-success">{already}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-ink-secondary">Còn đang giữ trên sân</span>
+                  <strong className="text-state-warning">{remainingToReturn}</strong>
+                </div>
+              </div>
+
+              <TextInput
+                label="Số lượng bàn giao trả đợt này"
+                type="number"
+                min={1}
+                max={remainingToReturn}
+                step={1}
+                value={String(returnInputQty)}
+                error={returnInputError || undefined}
+                onChange={(e) => {
+                  const value = Number(e.target.value);
+                  setReturnInputQty(Number.isFinite(value) ? value : 0);
+                  setReturnInputError('');
+                }}
+              />
+
+              {/* Progress Bar */}
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs num-tabular">
+                  <span className="text-ink-secondary">Tiến độ thu hồi dụng cụ</span>
+                  <span className="font-semibold text-ink">
+                    {projectedTotal}/{returnModalItem.quantity} ({pct}%)
+                  </span>
+                </div>
+                <div className="w-full h-2.5 rounded-full bg-surface-muted overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-[width] duration-150 ${
+                      stillMissing === 0 ? 'bg-state-success' : 'bg-state-warning'
+                    }`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              </div>
+
+              {stillMissing > 0 && (
+                <div className="p-3 rounded-control bg-state-warning-bg border border-state-warning-border text-xs text-state-warning flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    Cảnh báo thiếu dụng cụ: Sau lần ghi này khách vẫn còn giữ{' '}
+                    <strong>{stillMissing}</strong> đơn vị chưa hoàn trả. Chưa nên hoàn tất check-out sân.
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+      </Modal>
+    </>
   );
 };

@@ -1,0 +1,201 @@
+package vn.edu.hsf302.pickleball.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
+import vn.edu.hsf302.pickleball.dto.Actor;
+import vn.edu.hsf302.pickleball.dto.VenueApi.BranchRequest;
+import vn.edu.hsf302.pickleball.dto.VenueApi.CourtRequest;
+import vn.edu.hsf302.pickleball.dto.VenueApi.CourtTypeRequest;
+import vn.edu.hsf302.pickleball.dto.VenueApi.Hour;
+import vn.edu.hsf302.pickleball.dto.VenueApi.HoursRequest;
+import vn.edu.hsf302.pickleball.dto.VenueApi.PriceRequest;
+import vn.edu.hsf302.pickleball.dto.VenueSlot;
+import vn.edu.hsf302.pickleball.dto.booking.BookingApi.*;
+import vn.edu.hsf302.pickleball.exception.ContractException;
+import vn.edu.hsf302.pickleball.repository.venue.VenueStore;
+import vn.edu.hsf302.pickleball.service.booking.BookingService;
+import vn.edu.hsf302.pickleball.service.booking.RecurringBookingService;
+
+@SpringBootTest(properties = {
+        "spring.datasource.url=${DB_TEST_URL}",
+        "spring.datasource.username=${DB_TEST_USER:}",
+        "spring.datasource.password=${DB_TEST_PASSWORD:}"
+})
+@Transactional
+@EnabledIfEnvironmentVariable(named = "DB_TEST_URL",
+        matches = "(?i)jdbc:sqlserver://[^;]*;(?:(?!database(?:Name)?=)[^;]+;)*"
+                + "databaseName=HSF302_Foundation_Test(?:;(?!(?:database(?:Name)?=))[^;]+)*;?")
+class BookingLifecycleSqlServerTest {
+    @Autowired JdbcTemplate sql;
+    @Autowired VenueStore store;
+    @Autowired VenueConfigurationService venue;
+    @Autowired BookingService bookings;
+    @Autowired RecurringBookingService recurring;
+    private long branch;
+    private long court;
+    private String type;
+    private Actor customer;
+    private Actor staff;
+    private LocalDate today;
+
+    @BeforeEach
+    void fixture() {
+        assertThat(sql.queryForObject("SELECT DB_NAME()", String.class)).isEqualTo("HSF302_Foundation_Test");
+        today = VenueSlot.local(store.now()).toLocalDate();
+        branch = Long.parseLong(venue.saveBranch(null, new BranchRequest("TV3 lifecycle", "active")).branchId());
+        type = venue.saveCourtType(null, new CourtTypeRequest("TV3 court", null)).courtTypeId();
+        venue.saveHours(branch, new HoursRequest(java.util.stream.IntStream.rangeClosed(1, 7)
+                .mapToObj(day -> new Hour(day, "07:00", "22:00")).toList()));
+        court = Long.parseLong(venue.saveCourt(branch, null, new CourtRequest(type, "TV3-1", "active")).courtId());
+        for (String group : List.of("weekday", "weekend")) {
+            venue.savePrice(branch, null, new PriceRequest(type, group, "07:00", "22:00", today, null, "50000"));
+        }
+        customer = new Actor(account("customer", null, "0901999921"), "customer", null);
+        staff = new Actor(account("staff", branch, "0901999922"), "staff", branch);
+    }
+
+    @Test
+    void customerCannotCancelAfterStaffCollectsAtVenue() {
+        var created = bookings.create(customer, request(today.plusDays(3)));
+        long id = Long.parseLong(created.bookingId());
+        assertThat(bookings.collect(staff, branch, id).paid()).isTrue();
+        assertThatThrownBy(() -> bookings.cancel(customer, id, null))
+                .isInstanceOfSatisfying(ContractException.class, e -> assertThat(e.code()).isEqualTo("VENUE_PAYMENT_COLLECTED"));
+    }
+
+    @Test
+    void paidRecurringSessionBlocksCustomerSeriesCancellation() {
+        var first = today.plusDays(2);
+        var request = seriesRequest(first, first.plusWeeks(1), "09:00", "10:00");
+        var created = recurring.confirm(customer, new RecurringConfirmRequest(request, List.of()));
+        var paid = created.occurrences().getFirst();
+        bookings.collect(staff, branch, Long.parseLong(paid.bookingId()));
+        long seriesId = Long.parseLong(created.seriesId());
+        assertThatThrownBy(() -> recurring.cancelSeries(customer, seriesId, null))
+                .isInstanceOfSatisfying(ContractException.class, e -> assertThat(e.code()).isEqualTo("VENUE_PAYMENT_COLLECTED"));
+    }
+
+    @Test
+    void bookingAndRescheduleUseTheSameThirtyDayWindow() {
+        var within = today.plusDays(30);
+        var later = today.plusDays(31);
+        var created = bookings.create(customer, request(within));
+        long bookingId = Long.parseLong(created.bookingId());
+        assertThat(created.status()).isEqualTo("confirmed");
+        assertThatThrownBy(() -> bookings.create(customer, request(later)))
+                .isInstanceOf(ContractException.class).hasMessageContaining("30 ngày");
+        assertThatThrownBy(() -> bookings.createWalkIn(staff, branch, new WalkInRequest(type, later,
+                "18:00", "19:00", 1, "Khách thử", "0901999923", UUID.randomUUID().toString())))
+                .isInstanceOf(ContractException.class).hasMessageContaining("30 ngày");
+        assertThatThrownBy(() -> bookings.reschedule(customer, bookingId, new RescheduleRequest(later, "18:00", "19:00")))
+                .isInstanceOf(ContractException.class).hasMessageContaining("30 ngày");
+        assertThat(bookings.get(customer, bookingId).slot().date()).isEqualTo(within);
+        assertThat(sql.queryForObject("SELECT COUNT(*) FROM dbo.booking WHERE branch_id=?", Integer.class, branch))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void previewSuggestsPricedReplacementAndCreatesOneOrderForEachKeptSession() {
+        var first = today.plusDays(1);
+        var request = seriesRequest(first, first.plusWeeks(1), "22:30", "23:30");
+        var preview = recurring.preview(staff, request);
+        assertThat(preview.occurrences()).hasSize(2).allSatisfy(row -> {
+            assertThat(row.conflictCode()).isEqualTo("OUT_OF_HOURS");
+            assertThat(row.proposedSlot().startTime()).isEqualTo("21:00");
+            assertThat(row.proposedSlot().endTime()).isEqualTo("22:00");
+            assertThat(row.proposedQuote()).isEqualTo("100000");
+        });
+        var choices = preview.occurrences().stream().map(row -> new OccurrenceChoice(row.originalSlot().date(),
+                row.originalSlot().startTime(), row.originalSlot().endTime(), "replace",
+                new SlotInput(row.proposedSlot().date(), row.proposedSlot().startTime(), row.proposedSlot().endTime()))).toList();
+        var confirmation = new RecurringConfirmRequest(request, choices);
+        var created = recurring.confirm(customer, confirmation);
+        long seriesId = Long.parseLong(created.seriesId());
+        assertThat(recurring.confirm(customer, confirmation).seriesId()).isEqualTo(created.seriesId());
+        assertThat(created.occurrences()).extracting(OccurrenceView::orderId).doesNotContainNull().doesNotHaveDuplicates();
+        long firstId = Long.parseLong(created.occurrences().getFirst().occurrenceId());
+        var cancelled = recurring.cancelOccurrence(staff, seriesId, firstId, null);
+        assertThat(cancelled.occurrences()).extracting(OccurrenceView::bookingStatus).containsExactly("cancelled", "confirmed");
+        assertThat(recurring.cancelSeries(customer, seriesId, null).occurrences())
+                .extracting(OccurrenceView::bookingStatus).containsOnly("cancelled");
+    }
+
+    @Test
+    void recurringPreviewFlagsOutOfWindowAndRejectsWrongBranchStaff() {
+        var later = today.plusDays(40);
+        var request = seriesRequest(later, later, "18:00", "19:00");
+        var row = recurring.preview(customer, request).occurrences().getFirst();
+        assertThat(row.available()).isFalse();
+        assertThat(row.conflictCode()).isEqualTo("OUTSIDE_WINDOW");
+        assertThat(row.proposedSlot()).isNull();
+        assertThatThrownBy(() -> recurring.preview(new Actor(staff.accountId(), "staff", branch + 1), request))
+                .isInstanceOf(ContractException.class);
+        assertThatThrownBy(() -> recurring.confirm(customer, new RecurringConfirmRequest(request, List.of())))
+                .isInstanceOf(ContractException.class).hasMessageContaining("30 ngày");
+        assertThat(sql.queryForObject("SELECT COUNT(*) FROM dbo.recurring_series WHERE branch_id=?", Integer.class, branch))
+                .isZero();
+    }
+
+    @Test
+    void checkInRecordsArrivalAndHandoverWaitsForThePreviousCourtUser() {
+        var start = store.now().minusMinutes(2);
+        long previous = fixtureBooking(start.minusHours(1), start, "checked_in", "in_use");
+        long next = fixtureBooking(start, start.plusHours(1), "confirmed", "allocated");
+        var arrival = bookings.checkIn(staff, branch, next);
+        assertThat(arrival.status()).isEqualTo("checked_in");
+        assertThat(arrival.courts().getFirst().allocationStatus()).isEqualTo("allocated");
+        assertThatThrownBy(() -> bookings.startCourtUse(staff, branch, next))
+                .isInstanceOfSatisfying(ContractException.class, error -> assertThat(error.code()).isEqualTo("COURT_NOT_READY"));
+        bookings.checkOut(staff, branch, previous);
+        var handedOver = bookings.startCourtUse(staff, branch, next);
+        assertThat(handedOver.courts().getFirst().allocationStatus()).isEqualTo("in_use");
+        var replay = bookings.startCourtUse(staff, branch, next);
+        assertThat(replay.history().stream().filter(event -> "court_use_started".equals(event.eventKind()))).hasSize(1);
+    }
+
+    private BookingRequest request(LocalDate date) {
+        return new BookingRequest(Long.toString(branch), type, date, "18:00", "19:00", 1,
+                "at_venue", UUID.randomUUID().toString(), null);
+    }
+
+    private RecurringRequest seriesRequest(LocalDate first, LocalDate last, String start, String end) {
+        return new RecurringRequest(Long.toString(branch), type, 1, first, last,
+                List.of(new WeeklySlot(first.getDayOfWeek().getValue(), start, end)), UUID.randomUUID().toString());
+    }
+
+    private long account(String role, Long staffBranch, String phone) {
+        return sql.queryForObject("""
+                INSERT dbo.account (role,staff_branch_id,phone_normalized,password_hash,account_status)
+                OUTPUT INSERTED.account_id VALUES (?,?,?,'inert-test-fixture','active')
+                """, Long.class, role, staffBranch, phone);
+    }
+
+    private long fixtureBooking(LocalDateTime start, LocalDateTime end, String status, String allocationStatus) {
+        long booking = sql.queryForObject("""
+                INSERT dbo.booking (branch_id,court_type_id,customer_account_id,source_kind,requested_court_count,
+                    starts_at,ends_at,booking_status,collection_mode)
+                OUTPUT INSERTED.booking_id VALUES (?,?,?,'online',1,?,?,?,'at_venue')
+                """, Long.class, branch, Long.parseLong(type), customer.accountId(), start, end, status);
+        sql.update("""
+                INSERT dbo.court_allocation (court_id,booking_id,starts_at,ends_at,allocation_status)
+                VALUES (?,?,?,?,?)
+                """, court, booking, start, end, allocationStatus);
+        sql.update("""
+                INSERT dbo.orders (branch_id,booking_id,customer_account_id,order_kind,order_status,amount_due,currency,created_at)
+                VALUES (?,?,?,'principal','collected',100000,'VND',SYSUTCDATETIME())
+                """, branch, booking, customer.accountId());
+        return booking;
+    }
+}
