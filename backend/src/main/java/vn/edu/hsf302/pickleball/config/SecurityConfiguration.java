@@ -97,7 +97,8 @@ public class SecurityConfiguration {
                                 "/api/v1/branches/*/bookable-coaches", "/api/v1/booking-offers",
                                 "/api/v1/branches/*/availability", "/api/v1/tournaments", "/api/v1/tournaments/*")
                         .permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/register",
+                        .requestMatchers(HttpMethod.POST, "/api/v1/bookings/selections",
+                                "/api/v1/auth/login", "/api/v1/auth/register",
                                 "/api/v1/auth/register/verify", "/api/v1/auth/otp/resend",
                                 "/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm",
                                 "/api/v1/ai/chat")

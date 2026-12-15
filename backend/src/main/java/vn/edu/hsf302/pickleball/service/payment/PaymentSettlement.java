@@ -144,6 +144,7 @@ public class PaymentSettlement {
     @Transactional
     public ReconciliationView reconcile(long transactionId, VerifiedPaymentNotice lookup) {
         TransactionRow receipt = ledger.findTransaction(transactionId).orElseThrow(ContractException::notFound);
+        if (receipt.refund()) throw ContractException.stateConflict("Vui lòng xử lý tại trang Quản lý hoàn tiền.");
         Long orderId = orderOf(receipt);
         if (orderId != null) ledger.lockOrder(orderId);
         receipt = ledger.lockTransaction(transactionId).orElseThrow(ContractException::notFound);
@@ -162,11 +163,18 @@ public class PaymentSettlement {
     }
 
     public ReconciliationView view(TransactionRow transaction) {
-        Long orderId = orderOf(transaction);
+        var attempt = transaction.attemptId() == null ? null : ledger.findAttemptById(transaction.attemptId()).orElse(null);
+        Long orderId = transaction.contextOrderId();
+        if (orderId == null && attempt != null) orderId = attempt.orderId();
+        if (orderId == null) orderId = ledger.orderOfCollection(transaction.transactionId()).orElse(null);
+        boolean vnpay = "vnpay".equals(transaction.providerScope());
+        String channel = attempt != null ? attempt.channel() : vnpay ? "online" : null;
         return new ReconciliationView(Long.toString(transaction.transactionId()),
                 orderId == null ? null : orderId.toString(),
                 transaction.amountObserved() == null ? null : transaction.amountObserved().toPlainString(),
-                transaction.currency(), transaction.reconciliationStatus());
+                transaction.currency(), transaction.reconciliationStatus(), channel,
+                vnpay && attempt != null && "online".equals(channel) && attempt.providerReference() != null,
+                transaction.recordedAt(), transaction.verificationStatus());
     }
 
     private Long orderOf(TransactionRow transaction) {
@@ -175,9 +183,7 @@ public class PaymentSettlement {
             var attempt = ledger.findAttemptById(transaction.attemptId());
             if (attempt.isPresent()) return attempt.get().orderId();
         }
-        long receiptId = transaction.refund() && transaction.originalCollectionId() != null
-                ? transaction.originalCollectionId() : transaction.transactionId();
-        return ledger.orderOfCollection(receiptId).orElse(null);
+        return ledger.orderOfCollection(transaction.transactionId()).orElse(null);
     }
 
     /** A verified payment that matches no stored attempt is kept as evidence for reconciliation. */

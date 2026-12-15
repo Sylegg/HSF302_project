@@ -23,7 +23,6 @@ import {
   recordCollection,
   recordRefundResult,
   redeemOffer,
-  recheckReconciliation,
   rejectRefund,
   rememberOnlinePayment,
   requestRefund,
@@ -39,10 +38,11 @@ import type {
   SandboxCard,
   OrderView,
   PaymentStatusView,
-  ReconciliationView,
   RefundView,
   VoucherOfferView,
 } from '../api/finance';
+import { PayoutFields, validPayout, payoutLabel } from './RefundPayout';
+import type { Payout, Pickup } from '../api/finance';
 import { api, apiMessage, list, type Branch } from '../api/tv2';
 import { branchOrdersPath, type OrderRecord } from '../api/tv1';
 import { orderCode, bookingCode, orderStatusLabels as ORDER_STATUS } from '../utils/format';
@@ -88,21 +88,6 @@ function compareFinance(sort: string, aId: string, bId: string, aAmount?: string
 }
 
 const financeTable = 'w-full min-w-max text-left text-sm [&_th]:px-4 [&_th]:py-3 [&_td]:px-4 [&_td]:py-3';
-
-function OrderFacts({ order, orderId }: { order?: AdminOrder; orderId?: string | null }) {
-  if (!order) return <p className="text-sm text-ink-secondary">{orderId ? 'Chưa tải được thông tin đơn liên quan.' : 'Giao dịch chưa liên kết với đơn hàng.'}</p>;
-  return <div className="rounded-control bg-surface-muted p-4">
-    <dl className="grid grid-cols-2 gap-3 text-sm">
-      <div><dt className="text-ink-secondary">Mã đơn</dt><dd><Link className="font-semibold text-brand hover:underline"
-        to={`/ops/orders/${order.id}?branchId=${encodeURIComponent(order.branchId)}`}>{orderCode(order.id)}</Link></dd></div>
-      <div><dt className="text-ink-secondary">Chi nhánh</dt><dd className="font-semibold">{order.branchName}</dd></div>
-      <div><dt className="text-ink-secondary">Khách hàng</dt><dd className="font-semibold">{order.customerName || order.serviceGuestName || 'Chưa có tên'}</dd></div>
-      <div><dt className="text-ink-secondary">Số điện thoại</dt><dd>{order.customerPhone || order.serviceGuestPhone || '—'}</dd></div>
-      <div><dt className="text-ink-secondary">Giá trị đơn</dt><dd className="font-semibold num-tabular">{showMoney(order.amountDue)}</dd></div>
-      <div><dt className="text-ink-secondary">Phương thức thu</dt><dd>{COLLECTION_LABELS[order.collection?.channel ?? ''] ?? 'Chưa xác định'}</dd></div>
-    </dl>
-  </div>;
-}
 
 function orderSearchText(order?: AdminOrder) {
   return order ? [orderCode(order.id), order.customerName, order.serviceGuestName,
@@ -435,8 +420,8 @@ export function OnlinePaymentPage() {
                 <InlineBanner tone="success" title="Đơn đã được ghi có"
                   description="Bạn có thể xem khoản thu trong chi tiết đơn hàng." />
               ) : status.data?.attemptStatus === 'reconciliation' ? (
-                <InlineBanner tone="warning" title="Giao dịch đang đối soát"
-                  description="Tiền có thể đã về nhưng chưa được ghi có cho đơn. Admin kiểm tra tại màn đối soát." />
+                <InlineBanner tone="warning" title="Giao dịch cần kiểm tra"
+                  description="Đơn chưa ghi nhận thanh toán. Vui lòng liên hệ quầy để kiểm tra trước khi thanh toán lại." />
               ) : (
                 <>
                   {pendingAttempt && (
@@ -642,7 +627,7 @@ export function OnsiteCollectionPage() {
       setDone(view);
       status.refresh();
       order.refresh();
-      addToast(view.collectionStatus === 'collected' ? 'Đã ghi thu và ghi có cho đơn' : 'Số tiền chưa khớp, giao dịch chuyển đối soát', 
+      addToast(view.collectionStatus === 'collected' ? 'Đã ghi thu và ghi có cho đơn' : 'Số tiền chưa khớp. Hãy kiểm tra lại chứng từ.',
         view.collectionStatus === 'collected' ? 'success' : 'warning');
     }, () => undefined);
   }
@@ -655,7 +640,7 @@ export function OnsiteCollectionPage() {
           <ArrowLeft className="w-3.5 h-3.5" /> Quay lại đơn {orderCode(id)}
         </Link>
         <h1 className="text-2xl font-semibold mt-1">Ghi thu tại sân</h1>
-        <p className="text-sm text-ink-secondary">Tiền mặt hoặc chuyển khoản. Số tiền khớp mới được ghi có. Lệch số tiền sẽ vào đối soát.</p>
+        <p className="text-sm text-ink-secondary">Đơn chỉ được ghi nhận thanh toán khi số tiền khớp.</p>
       </div>
       {!branchId && <InlineBanner tone="warning" title="Chưa có chi nhánh" description="Chọn chi nhánh đang vận hành rồi mở lại đơn." />}
       <Notice error={save.error} />
@@ -677,8 +662,10 @@ export function OnsiteCollectionPage() {
             <InlineBanner tone={done.collectionStatus === 'collected' ? 'success' : 'warning'}
               title={done.collectionStatus === 'collected' ? 'Đã ghi có cho đơn' : 'Đã lưu chứng từ, chưa ghi có'}
               description={done.collectionStatus === 'collected'
-                ? 'Booking đủ điều kiện có thể check-in.'
-                : 'Admin tra cứu lại tại màn đối soát. Đơn vẫn chờ thu đúng số tiền.'} />
+                ? (order.data.bookingId && status.data?.bookingStatus === 'confirmed'
+                    ? 'Booking đủ điều kiện có thể check-in.'
+                    : 'Đã ghi nhận khoản thu. Bạn có thể in biên lai.')
+                : 'Đơn chưa ghi nhận khoản thu. Hãy kiểm tra chứng từ với quản lý trước khi thu thêm.'} />
             <p className="text-sm num-tabular">Mã yêu cầu {reference.current}</p>
             <Button variant="secondary" onClick={() => window.print()}>In biên lai</Button>
           </section>
@@ -709,7 +696,7 @@ export function OnsiteCollectionPage() {
               { value: 'bank_transfer', label: 'Chuyển khoản' },
             ]} />
             <TextInput label="Số tiền thực nhận" value={amount} required
-              hint={matches ? 'Khớp số phải thu, sẽ ghi có ngay.' : 'error' in parsed ? undefined : 'Khác số phải thu: lưu chứng từ và chuyển đối soát, không ghi có.'}
+              hint={matches ? 'Khớp số phải thu, sẽ ghi có ngay.' : 'error' in parsed ? undefined : 'Số tiền chưa khớp. Hệ thống chỉ lưu chứng từ.'}
               error={'error' in parsed ? parsed.error : undefined}
               onChange={(e) => { reference.current = newRequestId(); setAmount(e.target.value); }} />
             <TextInput label={channel === 'bank_transfer' ? 'Mã chứng từ chuyển khoản' : 'Mã chứng từ (nếu có)'}
@@ -730,14 +717,14 @@ export function OnsiteCollectionPage() {
       </DataPanel>
       <ConfirmModal open={confirmOpen} onClose={() => setConfirmOpen(false)} title="Xác nhận khoản thu"
         description={`Ghi nhận ${'amount' in parsed ? showMoney(parsed.amount) : amount} bằng ${channel === 'cash' ? 'tiền mặt' : 'chuyển khoản'} cho đơn ${orderCode(id)}.`}
-        consequenceNote={matches ? 'Số tiền khớp nên đơn được ghi có.' : 'Số tiền không khớp nên giao dịch vào đối soát, đơn chưa được ghi có.'}
+        consequenceNote={matches ? 'Số tiền khớp nên đơn được ghi có.' : 'Số tiền chưa khớp. Hệ thống chỉ lưu chứng từ và giữ đơn ở trạng thái chờ thu.'}
         confirmLabel="Xác nhận đã thu" onConfirm={submit} />
     </div>
   );
 }
 
 /* =========================================================
-   Đối soát — /admin/reconciliation
+   Quản lý hoàn tiền và ưu đãi
 ========================================================= */
 function FinanceHeader({ title, description, action }: { title: string; description: string; action?: React.ReactNode }) {
   return <header className="border-b-2 border-brand pb-4 flex flex-wrap items-end justify-between gap-3">
@@ -745,65 +732,6 @@ function FinanceHeader({ title, description, action }: { title: string; descript
       <p className="mt-1 text-sm text-ink-secondary">{description}</p></div>
     {action}
   </header>;
-}
-
-export function AdminReconciliationPage() {
-  const rows = useList<ReconciliationView>('/admin/reconciliation');
-  const orders = useRemote('/admin/branches', loadAdminOrders);
-  const byOrder = new Map(orders.data?.map(order => [String(order.id), order]));
-  const action = useWrite();
-  const [query, setQuery] = useState('');
-  const [sort, setSort] = useState('newest');
-  const [selected, setSelected] = useState<ReconciliationView>();
-  const current = selected;
-  const visible = (rows.data ?? []).filter(row =>
-    includesText(`${row.transactionId} ${row.orderId ? orderCode(row.orderId) : ''} ${orderSearchText(byOrder.get(row.orderId ?? ''))}`, query))
-    .sort((a, b) => compareFinance(sort, a.transactionId, b.transactionId, a.observedAmount, b.observedAmount));
-  const status = (row: ReconciliationView) =>
-    ({ pending: 'Chờ đối soát', resolved: 'Đã xử lý', closed: 'Đã đóng' })[row.reconciliationStatus] ?? row.reconciliationStatus;
-
-  return <div className="space-y-5">
-    <FinanceHeader title="Đối soát thanh toán" description="Kiểm tra số tiền, đơn liên quan và trạng thái từ cổng thanh toán." />
-    <ListControls query={query} onQuery={setQuery} queryLabel="Tìm giao dịch theo mã đơn, tên, SĐT hoặc chi nhánh"
-      sort={sort} onSort={setSort} sorts={financeSortOptions} />
-    <Notice error={orders.error} retry={orders.refresh} />
-    <DataPanel {...rows}>
-      {visible.length ? <div className="card-surface overflow-x-auto">
-        <table className={financeTable}>
-          <thead className="bg-surface-muted text-ink-secondary"><tr><th>Giao dịch</th><th>Đơn và khách hàng</th><th>Số tiền nhận</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead>
-          <tbody className="divide-y divide-line">{visible.map(row => {
-            const order = byOrder.get(row.orderId ?? '');
-            return <tr key={row.transactionId}>
-              <td className="font-semibold num-tabular">#{row.transactionId}</td>
-              <td>{row.orderId ? orderCode(row.orderId) : 'Chưa có đơn'}
-                {order && <p className="text-xs text-ink-secondary">{order.customerName || order.serviceGuestName || 'Chưa có tên'} · {order.branchName}</p>}
-              </td>
-              <td className="num-tabular">{showMoney(row.observedAmount)}</td>
-              <td>{status(row)}</td>
-              <td className="text-right"><Button size="sm" variant="secondary" onClick={() => { action.reset(); setSelected(row); }}>Chi tiết</Button></td>
-            </tr>;
-          })}</tbody>
-        </table>
-      </div> : <EmptyStateBox title={query ? 'Không khớp tìm kiếm' : 'Không có giao dịch chờ đối soát'}
-        description={query ? 'Thử mã đơn, tên khách hoặc chi nhánh khác.' : 'Giao dịch cần kiểm tra sẽ xuất hiện tại đây.'} />}
-    </DataPanel>
-    {current && <Modal open onClose={() => { if (!action.pending) setSelected(undefined); }} title={`Giao dịch #${current.transactionId}`}
-      size="lg" footer={<>
-        <Button variant="secondary" disabled={action.pending} onClick={() => setSelected(undefined)}>Đóng</Button>
-        {current.reconciliationStatus === 'pending' && <Button loading={action.pending}
-          onClick={() => void action.write(async () => {
-            setSelected(await recheckReconciliation(current.transactionId));
-          }, rows.refresh)}>Tra cứu VNPay</Button>}
-      </>}>
-      <div className="flex justify-between items-center gap-3 border-b border-line pb-3">
-        <div><span className="text-sm text-ink-secondary">Số tiền nhận</span><p className="text-xl font-bold num-tabular">{showMoney(current.observedAmount)}</p></div>
-        <strong className="text-sm">{status(current)}</strong>
-      </div>
-      <OrderFacts order={byOrder.get(current.orderId ?? '')} orderId={current.orderId} />
-      <Notice error={action.error} />
-      <p className="text-sm text-ink-secondary">Tra cứu VNPay cập nhật chứng từ giao dịch. Thao tác này chỉ tra cứu chứng từ tại cổng.</p>
-    </Modal>}
-  </div>;
 }
 
 export function AdminRefundsPage() {
@@ -822,7 +750,7 @@ export function AdminRefundsPage() {
   const refresh = () => { rows.refresh(); orders.refresh(); };
 
   return <div className="space-y-5">
-    <FinanceHeader title="Hoàn tiền" description="Chọn đơn đã thu và theo dõi từng yêu cầu hoàn."
+    <FinanceHeader title="Quản lý hoàn tiền" description="Chọn yêu cầu để duyệt hoặc xác nhận đã trả tiền."
       action={<Button onClick={() => setCreate(true)}>Tạo yêu cầu hoàn</Button>} />
     <Tabs activeId={tab} onChange={setTab} tabs={[
       { id: 'all', label: 'Tất cả', count: rows.data?.length },
@@ -834,17 +762,17 @@ export function AdminRefundsPage() {
     <Notice error={orders.error} retry={orders.refresh} />
     <DataPanel {...rows}>
       {visible.length ? <div className="card-surface overflow-x-auto">
-        <table className={financeTable}>
-          <thead className="bg-surface-muted text-ink-secondary"><tr><th>Yêu cầu</th><th>Đơn và khách hàng</th><th>Số tiền hoàn</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead>
+        <table className={financeTable + " admin-money-table"}>
+          <thead className="bg-surface-muted text-ink-secondary"><tr><th>Khách hàng</th><th>Ngày yêu cầu</th><th>Số tiền hoàn</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead>
           <tbody className="divide-y divide-line">{visible.map(row => {
             const order = byOrder.get(row.orderId ?? '');
             return <tr key={row.refundId}>
-              <td className="font-semibold num-tabular">#{row.refundId}
-                <p className="text-xs font-normal text-ink-secondary">{refundSources[row.source ?? ''] || 'Hồ sơ cũ'}</p></td>
-              <td>{row.orderId ? orderCode(row.orderId) : 'Chưa có đơn'}
-                {order && <p className="text-xs text-ink-secondary">{order.customerName || order.serviceGuestName || 'Chưa có tên'} · {order.branchName}</p>}
+              <td><strong>{order?.customerName || order?.serviceGuestName || (order ? 'Khách tại sân' : 'Chưa có tên')}</strong>
+                <p className="text-xs text-ink-secondary">{order?.branchName} {row.orderId && orderCode(row.orderId)}</p>
               </td>
-              <td className="num-tabular">{showMoney(row.completedAmount ?? row.requestedAmount)}</td>
+              <td>{fmtDateTime(row.requestedAt)}</td>
+              <td className="num-tabular"><span className="md:hidden text-ink-secondary font-normal">Số tiền hoàn </span>{showMoney(row.completedAmount ?? row.requestedAmount)}
+                <p className="text-xs text-ink-secondary">{payoutLabel(row)}</p></td>
               <td><StatusPill status={row.outcome} labels={REFUND_OUTCOME} /></td>
               <td className="text-right"><Button size="sm" variant="secondary" onClick={() => setSelected(row)}>Chi tiết</Button></td>
             </tr>;
@@ -870,6 +798,7 @@ function CreateRefundModal({ orders, refunds, close, onCreated }: {
   const [orderId, setOrderId] = useState('');
   const [reason, setReason] = useState('');
   const [customReason, setCustomReason] = useState('');
+  const [payout, setPayout] = useState<Payout>({method:'cash'});
   const [partial, setPartial] = useState(false);
   const [amount, setAmount] = useState('');
   const reserved = new Map<string, number>();
@@ -891,14 +820,14 @@ function CreateRefundModal({ orders, refunds, close, onCreated }: {
   const value = parsed && 'amount' in parsed ? parsed.amount : undefined;
   const ready = refunds.data !== undefined && !refunds.error && !refunds.loading && !orders.loading && !orders.error;
   const reasonText = reason === 'other' ? customReason.trim() : reason;
-  const valid = ready && selected && reasonText && (!partial || Boolean(value && Number(value) <= selected.remaining));
+  const valid = ready && selected && validPayout(payout) && reasonText && (!partial || Boolean(value && Number(value) <= selected.remaining));
   return <Modal open onClose={() => { if (!action.pending) close(); }} title="Tạo yêu cầu hoàn tiền" size="lg"
     footer={<><Button variant="secondary" disabled={action.pending} onClick={close}>Hủy</Button>
       <Button loading={action.pending} disabled={!valid} onClick={() => {
         if (!valid || !selected) return;
-        void action.write(async () => onCreated(await requestRefund(String(selected.order.id), reasonText, partial ? value : undefined)), () => {});
+        void action.write(async () => onCreated(await requestRefund(String(selected.order.id), reasonText, partial ? value : undefined, payout)), () => {});
       }}>Tạo yêu cầu hoàn</Button></>}>
-    <DataPanel {...orders}>
+    {!selected && <DataPanel {...orders}>
       <div className="grid sm:grid-cols-2 gap-3">
         <TextInput label="Tìm đơn đã thu" placeholder="Mã đơn, tên khách hoặc SĐT" value={query} onChange={event => setQuery(event.target.value)} />
         <SelectInput label="Chi nhánh" value={branch} onChange={event => { setBranch(event.target.value); setOrderId(''); }}
@@ -911,28 +840,35 @@ function CreateRefundModal({ orders, refunds, close, onCreated }: {
         {visible.length ? visible.map(({ order, remaining }) => <label key={order.id}
           className={`flex items-start gap-3 p-3 cursor-pointer ${orderId === String(order.id) ? 'bg-brand-soft' : 'hover:bg-surface-muted'}`}>
           <input className="mt-1 accent-brand" type="radio" name="refund-order" checked={orderId === String(order.id)}
-            onChange={() => { setOrderId(String(order.id)); setAmount(''); }} />
+            onChange={() => { setOrderId(String(order.id)); setPartial(false); setAmount(''); setPayout({method:'cash'}); setReason(''); setCustomReason(''); }} />
           <span className="min-w-0 flex-1 text-sm"><strong>{orderCode(order.id)} · {order.customerName || order.serviceGuestName || 'Chưa có tên'}</strong>
             <span className="block text-xs text-ink-secondary">{order.branchName}</span></span>
           <span className="text-sm font-semibold num-tabular shrink-0">{showMoney(remaining)}</span>
         </label>) : <p className="p-3 text-sm text-ink-secondary">Không có đơn đủ điều kiện trong danh sách này.</p>}
       </div>
-    </DataPanel>
+    </DataPanel>}
     <Notice error={refunds.error} retry={refunds.refresh} />
-    {selected && <><OrderFacts order={selected.order} />
+    {selected && <>
+      <div className="flex flex-wrap justify-between gap-2 rounded-lg bg-surface-muted p-3 text-sm">
+        <div><strong>{selected.order.customerName || selected.order.serviceGuestName || 'Khách tại sân'} · {showMoney(selected.remaining)}</strong>
+          <p>{selected.order.branchName} · {orderCode(selected.order.id)}</p>
+        </div>
+        <Button variant="secondary" size="sm" disabled={action.pending} onClick={()=>{action.reset(); setOrderId('');}}>Đổi đơn</Button>
+      </div>
       <div className="grid sm:grid-cols-2 gap-3">
         <SelectInput label="Lý do hoàn" value={reason} onChange={event => setReason(event.target.value)} options={[
           { value: '', label: 'Chọn lý do' },
           ...['Hủy lượt đặt đủ điều kiện hoàn', 'Thu trùng hoặc thu thừa', 'Dịch vụ không được cung cấp', 'Điều chỉnh theo đối soát'].map(label => ({ value: label, label })),
           { value: 'other', label: 'Lý do khác' },
         ]} />
-        <SelectInput label="Phạm vi hoàn" value={partial ? 'partial' : 'full'} onChange={event => setPartial(event.target.value === 'partial')}
-          options={[{ value: 'full', label: `Toàn bộ phần còn lại · ${showMoney(selected.remaining)}` }, { value: 'partial', label: 'Hoàn một phần' }]} />
+        <SelectInput label="Số tiền hoàn" value={partial ? 'partial' : 'full'} onChange={event => setPartial(event.target.value === 'partial')}
+          options={[{ value: 'full', label: `Hoàn hết · ${showMoney(selected.remaining)}` }, { value: 'partial', label: 'Hoàn một phần' }]} />
       </div>
       {reason === 'other' && <TextInput label="Nội dung lý do" required maxLength={500}
         value={customReason} onChange={event => setCustomReason(event.target.value)} />}
       {partial && <TextInput label="Số tiền hoàn một phần" inputMode="numeric" value={amount} onChange={event => setAmount(event.target.value)}
         error={parsed && 'error' in parsed ? parsed.error : Number(value) > selected.remaining ? 'Vượt số tiền có thể hoàn.' : undefined} />}
+      <PayoutFields orderId={String(selected.order.id)} value={payout} onChange={setPayout}/>
     </>}
     <Notice error={action.error} />
   </Modal>;
@@ -942,53 +878,129 @@ function RefundDetail({ row, order, close, onChanged }: {
   row: RefundView; order?: AdminOrder; close: () => void; onChanged: (row: RefundView) => void;
 }) {
   const action = useWrite();
-  const [mode, setMode] = useState<'approve' | 'record' | 'reject'>();
+  const [mode, setMode] = useState<'reject' | 'convert'>();
+  const [destination, setDestination] = useState<Payout>({method:'cash'});
+  const [confirmed, setConfirmed] = useState(false);
+  const [reference, setReference] = useState('');
   const [proof, setProof] = useState('');
   const requested = row.outcome === 'requested';
   const active = requested || row.outcome === 'approved' || row.outcome === 'reconciliation';
-  const online = order?.collection?.channel === 'online';
-  const canVerify = Boolean(order?.collection?.channel);
-  const requiresProof = mode === 'reject' || (mode === 'record' && !online);
-  function run() {
-    if (!mode || (requiresProof && !proof.trim())) return;
-    void action.write(async () => {
-      const updated = mode === 'approve' ? await approveRefund(row.refundId)
-        : mode === 'reject' ? await rejectRefund(row.refundId, proof.trim())
-        : await recordRefundResult(row.refundId, online ? undefined : proof.trim());
-      onChanged(updated);
-    }, () => { setMode(undefined); setProof(''); });
+  const legacy = row.payout?.method === 'legacy_gateway';
+  const transfer = row.payout?.method === 'transfer';
+  const recipient = useJson<Payout>(transfer && active ? `/admin/refunds/${row.refundId}/recipient` : null, row.outcome);
+  const pickup = useJson<Pickup>(row.orderId && row.payout?.method === 'cash' ? `/orders/${row.orderId}/refund-pickup` : null);
+  const canVerify = Boolean(order?.collection?.channel && row.payout?.method);
+  const canPay = (legacy || row.outcome !== 'reconciliation') && (!transfer || !!recipient.data);
+  const convertible = legacy && row.outcome === 'reconciliation' && !!row.orderId;
+  const conversionReady = convertible && confirmed && reference.trim().length >= 4 && validPayout(destination);
+  const cash = row.payout?.method === 'cash';
+  const paying = row.outcome === 'approved' && (cash || transfer);
+  const customer = order?.customerName || order?.serviceGuestName || 'Khách tại sân';
+  const phone = order?.customerPhone || order?.serviceGuestPhone;
+  const ready = canVerify && !action.pending && (mode === 'reject' ? !!proof.trim()
+    : mode === 'convert' ? conversionReady
+    : canPay && (requested || legacy || (paying && (cash || proof.trim().length >= 3))));
+  const label = mode === 'reject' ? 'Xác nhận từ chối' : mode === 'convert' ? 'Chuyển sang thủ công'
+    : legacy ? 'Kiểm tra VNPay' : requested ? 'Duyệt yêu cầu' : 'Xác nhận đã trả tiền';
+
+  function resetForm() {
+    setMode(undefined);
+    setProof('');
+    setReference('');
+    setConfirmed(false);
+    setDestination({method:'cash'});
+    action.reset();
   }
-  return <Modal open onClose={() => { if (!action.pending) close(); }} title={`Yêu cầu hoàn #${row.refundId}`} size="lg"
-    footer={<>
-      <Button variant="secondary" disabled={action.pending} onClick={() => mode ? setMode(undefined) : close()}>{mode ? 'Quay lại' : 'Đóng'}</Button>
-      {mode ? <Button variant={mode === 'reject' ? 'danger' : 'primary'} loading={action.pending} disabled={!canVerify || (requiresProof && !proof.trim())}
-        onClick={run}>{mode === 'approve' ? 'Xác nhận duyệt' : mode === 'reject' ? 'Xác nhận từ chối' : online ? 'Tra cứu VNPay' : 'Xác nhận đã trả tiền'}</Button>
-        : active && canVerify && <>
-          <Button variant="secondary" onClick={() => { action.reset(); setMode('reject'); }}>Từ chối</Button>
-          <Button onClick={() => { action.reset(); setMode(requested ? 'approve' : 'record'); }}>{requested ? 'Duyệt yêu cầu' : 'Ghi kết quả'}</Button>
-        </>}
-    </>}>
-    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-line">
-      <div><p className="text-sm text-ink-secondary">Số tiền yêu cầu</p><strong className="text-xl">{showMoney(row.requestedAmount)}</strong>
-        {row.completedAmount != null && <p className="text-sm text-brand">Đã hoàn {showMoney(row.completedAmount)}</p>}</div>
+
+  function run() {
+    if (!ready) return;
+    void action.write(async () => {
+      const updated = mode === 'convert'
+        ? await api<RefundView>(`/admin/refunds/${row.refundId}/convert-manual`, 'POST', {
+            payout: destination, reference: reference.trim(), confirmedClosedUnpaid: confirmed,
+          })
+        : mode === 'reject' ? await rejectRefund(row.refundId, proof.trim())
+        : requested ? await approveRefund(row.refundId)
+        : await recordRefundResult(row.refundId, legacy ? undefined : cash ? { cashPaid: true } : { evidenceRef: proof.trim() });
+      onChanged(updated);
+    }, resetForm);
+  }
+
+  return <Modal open onClose={() => { if (!action.pending) close(); }} size="md"
+    title={mode === 'convert' ? 'Chuyển sang hoàn thủ công' : mode === 'reject' ? 'Từ chối hoàn tiền' : 'Hoàn tiền'}
+    footer={<div className="flex flex-wrap justify-end gap-2 min-w-0">
+      <Button variant="secondary" disabled={action.pending} onClick={mode ? resetForm : close}>{mode ? 'Quay lại' : 'Đóng'}</Button>
+      {active && canVerify && <>
+        {!mode && requested && !legacy && <Button variant="secondary" disabled={action.pending}
+          onClick={() => { resetForm(); setMode('reject'); }}>Từ chối</Button>}
+        <Button variant={mode === 'reject' ? 'danger' : 'primary'} disabled={!ready} loading={action.pending}
+          onClick={run}>{label}</Button>
+      </>}
+    </div>}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <strong className="text-2xl num-tabular">{showMoney(row.completedAmount ?? row.requestedAmount)}</strong>
       <StatusPill status={row.outcome} labels={REFUND_OUTCOME} />
     </div>
-    <div className="rounded-lg bg-surface-muted p-3 text-sm space-y-1">
-      <p className="font-semibold">{refundSources[row.source ?? ''] || 'Hồ sơ cũ'}
-        {row.requestedAt && ' · ' + new Date(row.requestedAt).toLocaleString('vi-VN', {timeZone: 'Asia/Ho_Chi_Minh'})}</p>
-      <p className="break-words whitespace-pre-wrap">{row.reason || 'Chưa lưu lý do'}</p>
-      {row.source === 'customer' && <p className="text-ink-secondary">Khách gửi yêu cầu riêng. Kiểm tra dịch vụ đã cung cấp và lịch sân trước khi duyệt toàn bộ số tiền.</p>}
+    <div className="space-y-1 text-sm break-words">
+      <p className="font-semibold text-base">{order ? customer : 'Thông tin khách hàng'}{phone && ` · ${phone}`}</p>
+      {order && <p className="text-ink-secondary">{order.branchName} · <Link className="text-brand hover:underline"
+        to={`/ops/orders/${order.id}?branchId=${encodeURIComponent(order.branchId)}`}>{orderCode(order.id)}</Link></p>}
+      {row.reason && <p>Lý do · {row.reason}</p>}
+      {row.payout?.rejectionReason && <p>Lý do từ chối · {row.payout.rejectionReason}</p>}
     </div>
-    <OrderFacts order={order} orderId={row.orderId} />
-    {active && !canVerify && <InlineBanner tone="warning" title="Chưa xác minh được khoản thu"
-      description="Tải lại danh sách để kiểm tra đơn và phương thức thanh toán trước khi xử lý." />}
-    {mode === 'approve' && <InlineBanner tone="warning" title="Kiểm tra đơn và số tiền trước khi duyệt"
-      description={online ? 'Khi xác nhận, hệ thống có thể gửi lệnh hoàn trực tiếp đến VNPay.' : order?.collection?.channel ? 'Sau khi duyệt, ghi nhận kết quả khi khách đã nhận lại tiền.' : 'Kiểm tra phương thức thu trước khi tiếp tục. Đơn VNPay có thể gửi lệnh hoàn khi duyệt.'} />}
-    {mode === 'record' && !online && <p className="text-sm text-ink-secondary">Chỉ xác nhận sau khi đã trả tiền và có chứng từ thực tế.</p>}
-    {mode === 'record' && online && <p className="text-sm text-ink-secondary">Hệ thống tra cứu kết quả hoàn từ VNPay.</p>}
-    {requiresProof && <TextInput label={mode === 'reject' ? 'Căn cứ từ chối' : 'Mã chứng từ trả tiền'} required value={proof} maxLength={500}
-      onChange={event => setProof(event.target.value)} />}
-    <Notice error={action.error} />
+    {active && !canVerify && <p role="status">Đang kiểm tra khoản thu. Nếu chưa thấy thông tin đơn, hãy tải lại trang.</p>}
+    {mode === 'convert' && row.orderId && <div className="space-y-3">
+      <p className="text-sm">Chỉ chuyển khi VNPay xác nhận lệnh cũ đã kết thúc và khách chưa nhận tiền.</p>
+      <TextInput label="Mã xác nhận của VNPay" placeholder="Mã hỗ trợ hoặc biên bản, ít nhất 4 ký tự"
+        required maxLength={160} value={reference} onChange={e=>setReference(e.target.value)}/>
+      <PayoutFields orderId={row.orderId} value={destination} onChange={setDestination}/>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1 accent-brand" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
+        Tôi đã kiểm tra và xác nhận VNPay sẽ không trả tiền cho giao dịch này.
+      </label>
+    </div>}
+    {mode === 'reject' && <TextInput label="Lý do từ chối gửi cho khách" required maxLength={500}
+      value={proof} onChange={e=>setProof(e.target.value)} />}
+    {!mode && active && legacy && <div className="rounded-lg bg-surface-muted p-4 space-y-2 text-sm" role="status">
+      <p className="font-semibold">Chưa rõ VNPay đã trả tiền hay chưa</p>
+      <p>{row.notice ? 'Chưa xác minh được kết quả. Hãy liên hệ VNPay để kiểm tra trước khi trả tiền.' :
+        'Kiểm tra giao dịch cũ trước để tránh trả tiền hai lần.'}</p>
+      {convertible && canVerify && <button type="button" disabled={action.pending} className="text-brand font-semibold underline"
+        onClick={() => { resetForm(); setMode('convert'); }}>Chuyển sang hoàn thủ công</button>}
+    </div>}
+    {!mode && !legacy && <div className="rounded-lg bg-surface-muted p-3 space-y-2 text-sm">
+      <p className="font-semibold">{recipient.data ? 'Chuyển khoản' : payoutLabel(row)}</p>
+      {active && pickup.data?.address && <p>{pickup.data.address}</p>}
+      <Notice error={pickup.error} retry={pickup.refresh}/>
+      <Notice error={recipient.error} retry={recipient.refresh}/>
+      {recipient.data && <div className="break-words">
+        <p>{recipient.data.bank} · {recipient.data.holder}</p>
+        <p className="font-semibold num-tabular text-lg">{recipient.data.account}</p>
+      </div>}
+      {requested && <p>{cash ? 'Sau khi duyệt, hãy trả tiền mặt cho khách tại quầy.' : 'Sau khi duyệt, hãy chuyển tiền và lưu mã giao dịch ngân hàng.'}</p>}
+      {paying && cash && <p>Chỉ xác nhận sau khi đã giao tiền mặt cho khách. Hệ thống sẽ tự tạo số phiếu chi và hiển thị tại đây.</p>}
+      {paying && transfer && <TextInput label="Mã giao dịch ngân hàng"
+        placeholder="Nhập mã trên biên lai chuyển khoản"
+        hint="Lấy mã trong chi tiết giao dịch đã chuyển thành công trên ứng dụng ngân hàng."
+        required value={proof} maxLength={160} onChange={e=>setProof(e.target.value)}
+        error={proof && proof.trim().length < 3 ? 'Nhập ít nhất 3 ký tự.' : undefined} />}
+      {row.outcome === 'completed' && row.payout?.proof && <p role="status" className="break-words">
+        {cash ? 'Số phiếu chi' : 'Mã giao dịch ngân hàng'} · <strong className="select-all">{row.payout.proof}</strong>
+      </p>}
+      {row.outcome === 'reconciliation' && <p>Cần kiểm tra lại khoản hoàn trước khi trả tiền.</p>}
+    </div>}
+    <Notice error={action.error}/>
+    {!mode && <details className="border-t border-line pt-3 text-sm text-ink-secondary">
+      <summary className="cursor-pointer font-medium">Lịch sử và chứng từ</summary>
+      <div className="space-y-1 pt-2 break-words">
+        <p>Yêu cầu #{row.refundId} · {refundSources[row.source ?? ''] || 'Hồ sơ cũ'} · {fmtDateTime(row.requestedAt)}</p>
+        {order && <p>Giá trị đơn · {showMoney(order.amountDue)} · {COLLECTION_LABELS[order.collection?.channel ?? ''] ?? 'Chưa rõ cách thu'}</p>}
+        {row.payout?.approvedAt && <p>Admin #{row.payout.approvedBy} duyệt · {fmtDateTime(row.payout.approvedAt)}</p>}
+        {row.payout?.convertedAt && <p>Admin #{row.payout.convertedBy} chuyển thủ công · {fmtDateTime(row.payout.convertedAt)} · {row.payout.conversionReference}</p>}
+        {row.payout?.processedAt && <p>Admin #{row.payout.processedBy} xử lý · {fmtDateTime(row.payout.processedAt)}</p>}
+        {row.notice && <p>{row.notice}</p>}
+      </div>
+    </details>}
   </Modal>;
 }
 
@@ -1275,7 +1287,8 @@ export function AdminVoucherOffersPage() {
             error={minimum.trim() && 'error' in minimumParsed ? minimumParsed.error : undefined}
             onChange={(e) => setMinimum(e.target.value)} />
         </div>
-        <SwitchToggle checked={active} onChange={setActive} label="Đang mở cho khách đổi" />
+        <SwitchToggle checked={active} onChange={setActive}
+          label={active ? 'Đang mở cho khách đổi' : 'Đã tạm đóng đổi voucher'} />
         <p className="text-sm text-ink-secondary">Tạm đóng ưu đãi vẫn giữ hiệu lực của voucher đã phát theo điều kiện ban đầu.</p>
       </Modal>}
       <ListControls query={query} onQuery={setQuery} queryLabel="Tìm ưu đãi"

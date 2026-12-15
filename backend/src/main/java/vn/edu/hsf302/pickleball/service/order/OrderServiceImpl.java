@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import vn.edu.hsf302.pickleball.repository.order.OrderRepository.OrderInfo;
+import vn.edu.hsf302.pickleball.entity.booking.BookingStatus;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -205,19 +206,26 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
             CreateCustomerAdditionalOrderRequest request
     ) {
         validateServiceLines(request.items());
+        String bookingStatus = orderRepository.lockCustomerBookingStatus(parentOrderId, customerAccountId)
+                .orElseThrow(ContractException::notFound);
         Order parentOrder = orderRepository.findByIdForUpdate(parentOrderId)
                 .filter(order -> Objects.equals(order.getCustomerAccountId(), customerAccountId))
                 .orElseThrow(ContractException::notFound);
         if (parentOrder.getBookingId() == null) {
             throw ContractException.validation("Service requests must be linked to a booking.");
         }
-        if ("cancelled".equals(parentOrder.getOrderStatus())) {
-            throw ContractException.stateConflict("Đơn đã hủy không nhận yêu cầu dịch vụ.");
+        if (!canRequestServices(parentOrder, bookingStatus)) {
+            throw ContractException.stateConflict("Lịch đặt sân hoặc đơn hàng không còn nhận yêu cầu dịch vụ.");
         }
         Order principal = "principal".equals(parentOrder.getOrderKind()) ? parentOrder
                 : orderRepository.findPrincipalForUpdate(parentOrder.getBookingId())
                         .orElseThrow(ContractException::notFound);
         return addBookingServices(principal, customerAccountId, request.items());
+    }
+
+    private static boolean canRequestServices(Order order, String bookingStatus) {
+        return bookingStatus != null && BookingStatus.of(bookingStatus).active()
+                && !"cancelled".equals(order.getOrderStatus());
     }
 
     @Override
@@ -595,6 +603,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
                 order.getId(),
                 order.getBranchId(),
                 order.getBookingId(),
+                info != null && canRequestServices(order, info.getBookingStatus()),
                 order.getCustomerAccountId(),
                 order.getCreatedByAccountId(),
                 order.getServiceGuestName(),

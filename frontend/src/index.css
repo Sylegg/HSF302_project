@@ -193,3 +193,26 @@
     background: #FFFFFF !important;
   }
 }
+
+@media (max-width: 767px) {
+  table.admin-money-table {
+    display: block;
+    min-width: 0;
+  }
+  .admin-money-table thead { display: none; }
+  .admin-money-table tbody { display: block; }
+  .admin-money-table tbody tr {
+    display: grid;
+    padding: 1rem;
+    gap: .5rem;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  table.admin-money-table tbody td {
+    display: block;
+    grid-column: 1 / -1;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+  table.admin-money-table tbody td:first-child { grid-column: 1; }
+  table.admin-money-table tbody td:last-child { grid-column: 2; grid-row: 1; }
+}

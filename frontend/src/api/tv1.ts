@@ -46,6 +46,7 @@ export type OrderItemRecord = {
 };
 
 export type OrderRecord = {
+  canRequestServices?: boolean;
   id: Id | number;
   branchId: Id | number;
   bookingId?: Id | number | null;
@@ -71,6 +72,7 @@ export type OrderRecord = {
 };
 
 export type LiveOrder = Order & {
+  canRequestServices?: boolean;
   orderStatus: string;
   collection?: OrderRecord['collection'];
   collectionUnverified: boolean;
@@ -189,6 +191,7 @@ export function toOrder(order: OrderRecord, offerings: OfferingRecord[] = []): L
     id: String(order.id),
     code: orderCode(order.id),
     orderStatus,
+    canRequestServices: order.canRequestServices,
     branchId: String(order.branchId),
     type: order.orderKind === 'principal' ? 'main'
       : order.orderKind === 'additional' ? 'supplementary' : 'standalone',

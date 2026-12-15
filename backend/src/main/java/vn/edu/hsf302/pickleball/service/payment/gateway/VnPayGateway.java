@@ -100,7 +100,7 @@ public class VnPayGateway implements PaymentGateway {
     @Override
     public VerifiedPaymentNotice query(AttemptDescriptor attempt) {
         Map<String, String> reply = querydr(attempt.providerReference(), attempt.requestedAt());
-        if (reply == null || !trustedReply(reply)) return unknown(attempt.providerReference());
+        if (!verifiedFor(reply, "querydr", attempt.providerReference())) return unknown(attempt.providerReference());
         String evidence = "vnpay:querydr:" + reply.get("vnp_ResponseId");
         String responseCode = reply.get("vnp_ResponseCode");
         if ("91".equals(responseCode)) {
@@ -120,7 +120,7 @@ public class VnPayGateway implements PaymentGateway {
                 outcome, majorUnits(reply.get("vnp_Amount")), "VND", instant(reply.get("vnp_PayDate")), evidence);
     }
 
-    /** querydr body, including an unsigned error. Null only when the HTTP call failed. */
+    /** Raw reply. Callers must verify its signature and transaction before using it. */
     private Map<String, String> querydr(String providerReference, Instant transactionAt) {
         String requestId = requestId();
         String createDate = stamp(Instant.now());
@@ -139,6 +139,33 @@ public class VnPayGateway implements PaymentGateway {
         body.put("vnp_SecureHash", VnPaySigner.hmacSha512(hashSecret, String.join("|", requestId, VERSION, "querydr",
                 tmnCode, providerReference, transactionDate, createDate, SERVER_IP, orderInfo)));
         return post(body);
+    }
+
+    private boolean verifiedFor(Map<String, String> reply, String command, String reference) {
+        return reply != null && trustedReply(reply) && command.equals(reply.get("vnp_Command"))
+                && tmnCode.equals(reply.get("vnp_TmnCode")) && reference.equals(reply.get("vnp_TxnRef"))
+                && !value(reply, "vnp_ResponseId").isBlank();
+    }
+
+    private static RefundResult unavailable(Map<String, String> reply) {
+        // An unsigned error can inform the operator but never establish a financial outcome.
+        String message = reply == null ? "Không kết nối được với VNPay."
+                : "99".equals(reply.get("vnp_ResponseCode")) && value(reply, "vnp_SecureHash").isBlank()
+                ? "VNPay báo lỗi chung và không gửi chữ ký xác thực."
+                : "Không xác minh được chữ ký hoặc mã giao dịch của VNPay.";
+        return new RefundResult(Outcome.UNKNOWN, null, null, null, message);
+    }
+
+    private static boolean matchesRefund(Map<String, String> reply, RefundDescriptor refund) {
+        BigDecimal amount = majorUnits(reply.get("vnp_Amount"));
+        return (refund.full() ? "02" : "03").equals(reply.get("vnp_TransactionType"))
+                && amount != null && amount.compareTo(refund.amount()) == 0;
+    }
+
+    private static RefundResult unmatchedRefund() {
+        return new RefundResult(Outcome.UNKNOWN, null, null, null,
+                "Loại giao dịch hoặc số tiền VNPay trả về chưa khớp với yêu cầu hoàn.");
+
     }
 
     @Override
@@ -169,10 +196,10 @@ public class VnPayGateway implements PaymentGateway {
                 tmnCode, type, refund.providerReference(), amount, transactionNo, transactionDate, createdBy,
                 createDate, SERVER_IP, orderInfo)));
         Map<String, String> reply = post(body);
-        if (reply == null) return new RefundResult(Outcome.UNKNOWN, null, null, null);
-        if (!trustedReply(reply)) return unsigned(reply);
+        if (!verifiedFor(reply, "refund", refund.providerReference())) return unavailable(reply);
         String evidence = "vnpay:refund:" + requestId;
         if (!"00".equals(reply.get("vnp_ResponseCode"))) return new RefundResult(Outcome.FAILED, null, null, evidence);
+        if (!matchesRefund(reply, refund)) return unmatchedRefund();
         if (!"00".equals(reply.get("vnp_TransactionStatus"))) {
             return new RefundResult(Outcome.UNKNOWN, null, null, evidence);
         }
@@ -187,30 +214,21 @@ public class VnPayGateway implements PaymentGateway {
     @Override
     public RefundResult queryRefund(RefundDescriptor refund) {
         Map<String, String> reply = querydr(refund.providerReference(), refund.originalRequestedAt());
-        if (reply == null) return new RefundResult(Outcome.UNKNOWN, null, null, null);
-        if (!trustedReply(reply)) return unsigned(reply);
+        if (!verifiedFor(reply, "querydr", refund.providerReference())) return unavailable(reply);
         if (!"00".equals(reply.get("vnp_ResponseCode"))) {
-            return new RefundResult(Outcome.UNKNOWN, null, null, null);
+            return new RefundResult(Outcome.UNKNOWN, null, null, null, "VNPay chưa trả kết quả tra cứu hợp lệ.");
         }
         String evidence = "vnpay:querydr:" + reply.get("vnp_ResponseId");
         String type = reply.get("vnp_TransactionType");
-        if (!"02".equals(type) && !"03".equals(type)) return new RefundResult(Outcome.UNKNOWN, null, null, evidence);
+        if ("01".equals(type)) return new RefundResult(Outcome.UNKNOWN, null, null, evidence,
+                "VNPay mới xác nhận khoản thu ban đầu, chưa xác nhận hoàn tiền.");
+        if (!matchesRefund(reply, refund)) return unmatchedRefund();
         return switch (value(reply, "vnp_TransactionStatus")) {
             case "00" -> new RefundResult(Outcome.SUCCEEDED, blankToNull(reply.get("vnp_TransactionNo")),
                     majorUnits(reply.get("vnp_Amount")), evidence);
             case "09" -> new RefundResult(Outcome.FAILED, null, null, evidence);
             default -> new RefundResult(Outcome.UNKNOWN, null, null, evidence);
         };
-    }
-
-    /**
-     * An unsigned reply is not a transaction result. Sandbox often answers refund and querydr with only
-     * {@code 99 / Unexpected error} and no checksum, because that merchant API is not enabled.
-     */
-    private static RefundResult unsigned(Map<String, String> reply) {
-        String code = reply.get("vnp_ResponseCode");
-        if (code == null || code.isBlank()) return new RefundResult(Outcome.UNKNOWN, null, null, null);
-        return new RefundResult(Outcome.UNKNOWN, null, null, "vnpay:unsigned:" + code.strip());
     }
 
     /** Response checksum of querydr/refund replies (VNPay 2.1.0 field order). */
@@ -225,8 +243,7 @@ public class VnPayGateway implements PaymentGateway {
         }
         String received = reply.get("vnp_SecureHash");
         if (received == null || received.isBlank()) {
-            LOG.warn("VNPay reply has no checksum (responseCode={}, message={})",
-                    value(reply, "vnp_ResponseCode"), value(reply, "vnp_Message"));
+            LOG.warn("VNPay reply has no checksum (responseCode={})", value(reply, "vnp_ResponseCode"));
             return false;
         }
         boolean trusted = VnPaySigner.sameHash(VnPaySigner.hmacSha512(hashSecret, data), received);

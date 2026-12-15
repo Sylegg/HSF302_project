@@ -98,6 +98,7 @@ function ScheduleDay({schedule, branchId, date, navigate, refresh, timing, refre
   timing: RequestTiming; refreshing: boolean; refreshError: unknown;
 }) {
   const [selection, select] = useState<ScheduleCell | null>(null);
+  const { branchInactive } = useBranchScope();
   const selected = reconcileScheduleSelection(selection, schedule);
   const [monotonicNow, setNow] = useState(() => performance.now());
   const lastHoldRefresh = useRef<{expiry: number; attemptedAt: number; retries: number}>();
@@ -153,6 +154,7 @@ function ScheduleDay({schedule, branchId, date, navigate, refresh, timing, refre
   const currentSlot = currentMinutes >= 0 && currentMinutes < 1440
     ? minutesToTime(Math.floor(currentMinutes / 30) * 30) : undefined;
   function walkInRestriction(cell: ScheduleCell, elapsedMinutes: number) {
+    if (branchInactive) return 'Chi nhánh đã ngừng hoạt động.';
     const startMinute = timeToMinutes(cell.time);
     if (startMinute <= elapsedMinutes) return 'Khung giờ đã bắt đầu. Chọn một khung giờ sau.';
     if (!scheduleRangeIsFree(schedule, cell.court, startMinute, 60)) {

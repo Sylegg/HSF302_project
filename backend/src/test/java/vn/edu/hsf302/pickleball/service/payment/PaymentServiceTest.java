@@ -37,13 +37,13 @@ class PaymentServiceTest {
     @Test
     void reconciliationListsPendingTransactionsInStableOrderWithTheirOrder() {
         var late = transaction(5L, FlowKind.RECEIPT, 30L, null, new BigDecimal("300000.0000"));
-        var refund = transaction(6L, FlowKind.REFUND, null, 40L, null);
+        var unmatched = transaction(6L, FlowKind.RECEIPT, null, null, null);
         Pageable expected = PageRequest.of(0, 20, Sort.by("recordedAt", "id"));
-        when(transactions.findByReconciliationStatus(eq(ReconciliationStatus.PENDING), eq(expected)))
-                .thenReturn(new PageImpl<>(List.of(late, refund), expected, 2));
+        when(transactions.findByFlowKindAndReconciliationStatus(eq(FlowKind.RECEIPT), eq(ReconciliationStatus.PENDING), eq(expected)))
+                .thenReturn(new PageImpl<>(List.of(late, unmatched), expected, 2));
         var collection = instantiate(OrderCollection.class);
         ReflectionTestUtils.setField(collection, "orderId", 31L);
-        when(collections.findByFinancialTransactionId(40L)).thenReturn(Optional.of(collection));
+        when(collections.findByFinancialTransactionId(6L)).thenReturn(Optional.of(collection));
 
         var page = service.listReconciliation(new Actor(1L, "admin", null), new PageQuery(0, 20));
 

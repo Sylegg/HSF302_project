@@ -78,6 +78,7 @@ export function OpsDashboardPage() {
 }
 
 function BranchDashboard({ branch, today, admin }: { branch: string; today: string; admin: boolean }) {
+  const { branchInactive } = useBranchScope();
   const days = lastWeek(today);
   const base = opsBranch(branch);
   const schedule = useJson<CourtSchedule>(base + '/court-schedule?date=' + today, 0, true);
@@ -132,9 +133,10 @@ function BranchDashboard({ branch, today, admin }: { branch: string; today: stri
   ];
   return <>
     <div className="flex flex-wrap gap-2 text-sm font-semibold">
+      {branchInactive ? <p className="self-center text-ink-secondary">Chi nhánh đã ngừng hoạt động.</p> :
       <Link className="inline-flex items-center gap-2 rounded-control bg-brand text-white px-4 py-2" to={bookingPath + '&walkIn=1'}>
         <UserPlus size={16}/> Đặt sân vãng lai
-      </Link>
+      </Link>}
       <Link className="card-surface inline-flex items-center gap-2 px-3 py-2" to={schedulePath}><CalendarDays size={16}/> Lịch sân</Link>
       <Link className="card-surface inline-flex items-center gap-2 px-3 py-2" to={orderPath}><ClipboardList size={16}/> Đơn hàng</Link>
       <button type="button" onClick={refresh} disabled={busy} className="inline-flex items-center gap-2 text-brand px-2 py-2 sm:ml-auto">

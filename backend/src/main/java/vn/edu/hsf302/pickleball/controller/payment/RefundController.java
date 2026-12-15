@@ -14,6 +14,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.hsf302.pickleball.config.AccountPrincipal;
 import vn.edu.hsf302.pickleball.dto.PageView;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Payout;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.ManualConversion;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Pickup;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundRequest;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundResultRequest;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundView;
@@ -41,6 +44,25 @@ class RefundController {
         return ResponseEntity.status(HttpStatus.CREATED).body(refunds.requestMine(principal.actor(), orderId, request));
     }
 
+    @GetMapping("/orders/{orderId}/refund-pickup")
+    Pickup pickup(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+                  @PathVariable long orderId) {
+        return refunds.pickup(principal.actor(), orderId);
+    }
+
+    @PostMapping("/orders/me/{orderId}/refunds/{refundId}/payout")
+    RefundView choose(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+                      @PathVariable long orderId, @PathVariable long refundId, @RequestBody Payout payout) {
+        return refunds.choose(principal.actor(), orderId, refundId, payout);
+    }
+
+    @GetMapping("/admin/refunds/{refundId}/recipient")
+    ResponseEntity<Payout> recipient(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+                                     @PathVariable long refundId) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(refunds.recipient(principal.actor(), refundId));
+    }
+
     @GetMapping("/admin/refunds")
     PageView<RefundView> list(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
                               @RequestParam(defaultValue = "0") int page,
@@ -64,6 +86,12 @@ class RefundController {
     RefundView reject(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
                       @PathVariable long refundId, @RequestBody RefundResultRequest request) {
         return refunds.reject(principal.actor(), refundId, request);
+    }
+
+    @PostMapping("/admin/refunds/{refundId}/convert-manual")
+    RefundView convert(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+                       @PathVariable long refundId, @RequestBody ManualConversion request) {
+        return refunds.convert(principal.actor(), refundId, request);
     }
 
     @PostMapping("/admin/refunds/{refundId}/record-result")

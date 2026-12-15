@@ -55,24 +55,22 @@ export type PaymentStatusView = {
   holdExpiresAt?: string | null;
 };
 
-export type ReconciliationView = {
-  transactionId: string;
-  orderId?: string | null;
-  observedAmount?: string | null;
-  currency?: string | null;
-  reconciliationStatus: string;
-};
-
 export const refundSources: Record<string, string> = {
   customer: 'Khách hàng', booking: 'Hủy lịch', admin: 'Quản trị viên',
 };
 
 export const refundOutcomes: Record<string, string> = {
-  requested: 'Chờ duyệt', approved: 'Đã duyệt', reconciliation: 'Đang đối soát',
+  requested: 'Chờ duyệt', approved: 'Chờ trả tiền', reconciliation: 'Đang kiểm tra',
   completed: 'Đã hoàn', rejected: 'Đã từ chối',
 };
 
+export type Payout = { method: 'cash' | 'transfer'; bank?: string; holder?: string; account?: string };
+export type Pickup = { branch: string; address?: string; transferAvailable: boolean };
 export type RefundView = {
+  payout?: { method: string; suffix?: string; rejectionReason?: string; processedAt?: string;
+    conversionReference?: string; convertedAt?: string; convertedBy?: number;
+    processedBy?: number; proof?: string; approvedAt?: string; approvedBy?: number };
+  notice?: string | null;
   source?: string | null;
   reason?: string | null;
   requestedAt?: string | null;
@@ -214,13 +212,9 @@ export function recordCollection(branchId: string, orderId: string, body: {
   return api<PaymentStatusView>(`${branchOrderPath(branchId, orderId)}/collections`, 'POST', body);
 }
 
-export function recheckReconciliation(transactionId: string) {
-  return api<ReconciliationView>(`/admin/reconciliation/${encodeURIComponent(transactionId)}/recheck`, 'POST');
-}
-
-export function requestRefund(orderId: string, reason: string, requestedAmount?: string) {
+export function requestRefund(orderId: string, reason: string, requestedAmount?: string, payout?: Payout) {
   return api<RefundView>(`/admin/orders/${encodeURIComponent(orderId)}/refunds`, 'POST', {
-    reason, ...(requestedAmount ? { requestedAmount } : {}),
+    reason, payout, ...(requestedAmount ? { requestedAmount } : {}),
   });
 }
 
@@ -232,9 +226,8 @@ export function rejectRefund(refundId: string, evidenceRef: string) {
   return api<RefundView>(`/admin/refunds/${encodeURIComponent(refundId)}/reject`, 'POST', { evidenceRef });
 }
 
-export function recordRefundResult(refundId: string, evidenceRef?: string) {
-  return api<RefundView>(`/admin/refunds/${encodeURIComponent(refundId)}/record-result`, 'POST',
-    evidenceRef ? { evidenceRef } : {});
+export function recordRefundResult(refundId: string, result: { cashPaid: true } | { evidenceRef: string } | undefined) {
+  return api<RefundView>(`/admin/refunds/${encodeURIComponent(refundId)}/record-result`, 'POST', result ?? {});
 }
 
 export function redeemOffer(voucherOfferId: string, redemptionRequestId: string) {

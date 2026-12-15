@@ -1,6 +1,8 @@
 package vn.edu.hsf302.pickleball.repository.payment;
 
 import java.math.BigDecimal;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.PayoutSummary;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Pickup;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -30,7 +32,9 @@ public class PaymentLedgerStore {
             financial_transaction_id, payment_attempt_id, context_order_id, original_collection_id,
             approved_by_account_id, provider_scope, external_reference, flow_kind, requested_refund_amount,
             amount_observed, currency, verification_status, reconciliation_status, evidence_reference,
-            recorded_at, approved_at, completed_at, refund_source, refund_reason
+            recorded_at, approved_at, completed_at, refund_source, refund_reason,
+            payout_method, payout_suffix, rejection_reason, processed_at, processed_by, payout_proof,
+            conversion_reference, converted_at, converted_by
             """;
 
     private final JdbcTemplate sql;
@@ -53,7 +57,8 @@ public class PaymentLedgerStore {
                                  Long approvedBy, String providerScope, String externalReference, String flowKind,
                                  BigDecimal requestedRefundAmount, BigDecimal amountObserved, String currency,
                                  String verificationStatus, String reconciliationStatus, String evidenceReference,
-                                 Instant recordedAt, Instant approvedAt, Instant completedAt, String refundSource, String refundReason) {
+                                 Instant recordedAt, Instant approvedAt, Instant completedAt, String refundSource, String refundReason,
+                                 PayoutSummary payout) {
         public boolean refund() { return "refund".equals(flowKind); }
         public boolean completed() { return completedAt != null; }
         public boolean rejected() { return "rejected".equals(verificationStatus); }
@@ -277,7 +282,7 @@ public class PaymentLedgerStore {
     public void markReconciliation(long transactionId, String verification, String reconciliation) {
         sql.update("""
                 UPDATE dbo.financial_transaction SET verification_status = ?, reconciliation_status = ?
-                WHERE financial_transaction_id = ?
+                WHERE financial_transaction_id = ? AND flow_kind='receipt' AND reconciliation_status='pending'
                 """, verification, reconciliation, transactionId);
     }
 
@@ -335,10 +340,51 @@ public class PaymentLedgerStore {
         return sql.queryForObject("""
                 INSERT dbo.financial_transaction (context_order_id, original_collection_id, flow_kind,
                     requested_refund_amount, currency, verification_status, reconciliation_status, recorded_at,
-                    refund_source, refund_reason)
+                    refund_source, refund_reason, payout_method)
                 OUTPUT INSERTED.financial_transaction_id
-                VALUES (?, ?, 'refund', ?, ?, 'unverified', 'not_required', CONVERT(datetime2(3), SYSUTCDATETIME()), ?, ?)
+                VALUES (?, ?, 'refund', ?, ?, 'unverified', 'not_required', CONVERT(datetime2(3), SYSUTCDATETIME()), ?, ?, 'cash')
                 """, Long.class, orderId, receiptId, requestedAmount, currency, source, reason);
+    }
+
+    public Pickup pickup(long branchId, boolean enabled) {
+        return sql.queryForObject("SELECT name,address FROM dbo.branch WHERE branch_id=?",
+                (r,i) -> new Pickup(r.getString(1), r.getString(2), enabled), branchId);
+    }
+
+    public boolean setPayout(long id, String method, byte[] recipient, String suffix) {
+        return sql.update("""
+                UPDATE dbo.financial_transaction SET payout_method=?, payout_recipient=CONVERT(VARBINARY(1024), ?), payout_suffix=?
+                WHERE financial_transaction_id=? AND flow_kind='refund' AND payout_method IN ('cash','transfer')
+                AND approved_at IS NULL AND completed_at IS NULL AND verification_status <> 'rejected'
+                """, method, recipient, suffix, id) == 1;
+    }
+
+    public boolean convertLegacy(long id, long actor, String reference, String method, byte[] recipient, String suffix) {
+        return sql.update("""
+                UPDATE dbo.financial_transaction SET payout_method=?, payout_recipient=CONVERT(VARBINARY(1024), ?),
+                  payout_suffix=?, conversion_reference=?, converted_at=SYSUTCDATETIME(), converted_by=?,
+                  previous_gateway_evidence=evidence_reference, reconciliation_status='reconciled'
+                WHERE financial_transaction_id=? AND flow_kind='refund' AND payout_method='legacy_gateway'
+                  AND verification_status='unverified' AND reconciliation_status='pending'
+                  AND completed_at IS NULL AND processed_at IS NULL AND approved_at IS NOT NULL
+                  AND converted_at IS NULL AND amount_observed IS NULL AND external_reference IS NULL
+                """, method, recipient, suffix, reference, actor, id) == 1;
+    }
+
+    public byte[] recipient(long id) {
+        return sql.queryForObject("""
+                SELECT payout_recipient FROM dbo.financial_transaction
+                WHERE financial_transaction_id=? AND payout_method='transfer'
+                """, byte[].class, id);
+    }
+
+    public boolean recordOperator(long id, long actor, String proof, String rejection) {
+        return sql.update("""
+                UPDATE dbo.financial_transaction SET processed_by=?, processed_at=SYSUTCDATETIME(),
+                  payout_proof=?, rejection_reason=?
+                WHERE financial_transaction_id=? AND flow_kind='refund' AND processed_at IS NULL
+                  AND completed_at IS NULL AND verification_status <> 'rejected' AND payout_method IN ('cash','transfer')
+                """, actor, proof, rejection, id) == 1;
     }
 
     public boolean approveRefund(long refundId, long adminAccountId) {
@@ -422,7 +468,12 @@ public class PaymentLedgerStore {
                 row.getString("currency").trim(), row.getString("verification_status"),
                 row.getString("reconciliation_status"), row.getString("evidence_reference"),
                 instant(row, "recorded_at"), instant(row, "approved_at"), instant(row, "completed_at"),
-                row.getString("refund_source"), row.getString("refund_reason"));
+                row.getString("refund_source"), row.getString("refund_reason"),
+                new PayoutSummary(row.getString("payout_method"), row.getString("payout_suffix"),
+                        row.getString("rejection_reason"), instant(row, "processed_at"),
+                        row.getObject("processed_by", Long.class), row.getString("payout_proof"),
+                        instant(row, "approved_at"), row.getObject("approved_by_account_id", Long.class),
+                        row.getString("conversion_reference"), instant(row, "converted_at"), row.getObject("converted_by", Long.class)));
     }
 
     private static Instant instant(ResultSet row, String column) throws SQLException {

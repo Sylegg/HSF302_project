@@ -72,6 +72,7 @@ public final class OrderApi {
             Long id,
             Long branchId,
             Long bookingId,
+            boolean canRequestServices,
             Long customerAccountId,
             Long createdByAccountId,
             String serviceGuestName,

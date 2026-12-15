@@ -1,0 +1,293 @@
+.account-layout {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 24px;
+  min-height: 100svh;
+  padding: 24px clamp(16px, 4vw, 72px) 48px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 85%, var(--color-primary), var(--color-primary-deep) 85%);
+}
+
+.account-layout::before,
+.account-layout::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+
+/* A recessed court surface behind the form. */
+.account-layout::before {
+  inset: 7% 12%;
+  border: 3px solid;
+  color: rgb(230 244 238 / 22%);
+  background:
+    linear-gradient(currentColor, currentColor) center / 100% 3px no-repeat,
+    linear-gradient(90deg, transparent 34%, currentColor 34% calc(34% + 3px),
+      rgb(7 59 42 / 30%) calc(34% + 3px) 66%, currentColor 66% calc(66% + 3px), transparent 0);
+  transform: perspective(1200px) rotateX(46deg) rotateZ(-22deg) scale(1.16);
+  box-shadow: inset 0 0 0 100vmax rgb(11 110 79 / 15%);
+}
+
+.account-layout::after {
+  inset: 0;
+  background: radial-gradient(rgb(230 244 238 / 15%) 0.75px, transparent 1px) 0 0 / 6px 6px;
+  mask-image: linear-gradient(120deg, black, transparent 37% 63%, black);
+}
+
+.account-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: white;
+}
+
+.account-photo {
+  background: var(--color-primary-deep);
+}
+
+.account-photo::before {
+  content: none;
+}
+
+.account-background {
+  position: absolute;
+  inset: 0;
+  width: 129%;
+  max-width: none;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 35%;
+  z-index: -2;
+}
+
+@media (min-width: 960px) {
+  .account-photo:has(.account-register) .account-background {
+    left: auto;
+    width: 126%;
+    object-position: 43% 36%;
+  }
+
+  .account-photo .account-panel.account-register {
+    justify-self: end;
+    margin-left: 0;
+    margin-right: clamp(0px, 7vw - 76px, 100px);
+  }
+
+  .account-photo:has(.account-register)::after {
+    transform: scaleX(-1);
+  }
+}
+
+.account-photo::after {
+  mask-image: none;
+  background:
+    linear-gradient(to bottom, rgb(7 59 42 / 72%), transparent 21%, transparent 72%, rgb(7 59 42 / 32%)),
+    linear-gradient(100deg, rgb(7 59 42 / 68%), rgb(7 59 42 / 10%) 66%, rgb(7 59 42 / 20%));
+}
+
+.account-photo .account-panel {
+  justify-self: start;
+  margin-left: clamp(0px, 7vw - 76px, 100px);
+  max-width: 46vw;
+  background: rgb(255 255 255 / 95%);
+  backdrop-filter: blur(16px);
+}
+
+@media (max-width: 959px) {
+  .account-layout.account-photo {
+    gap: clamp(220px, 32svh, 440px);
+    grid-template-rows: auto auto;
+    align-content: start;
+  }
+
+  .account-photo .account-background {
+    position: fixed;
+    top: -19lvh;
+    height: 119lvh;
+    width: 100%;
+    object-position: 50% 27%;
+  }
+
+  .account-photo::after {
+    background: linear-gradient(to bottom, rgb(7 59 42 / 72%), transparent 17%, rgb(7 59 42 / 55%) 75%);
+  }
+
+  .account-photo:has(.account-register) .account-background {
+    object-position: 40% 35%;
+  }
+
+  .account-photo .account-panel {
+    justify-self: center;
+    margin-left: 0;
+    max-width: 100%;
+  }
+}
+
+.account-layout[data-photo="login"] .account-background {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-position: 40% top;
+  inset: 0;
+}
+
+.account-layout[data-photo="login"]::after {
+  background: linear-gradient(to bottom, rgb(7 59 42 / 64%), rgb(7 59 42 / 12%) 19%, rgb(7 59 42 / 38%));
+}
+
+.account-layout[data-photo="login"] .account-panel {
+  justify-self: center;
+  margin-left: 0;
+}
+
+@media (min-width: 960px) and (min-aspect-ratio: 4/3) {
+  .account-layout[data-photo="login"] .account-background {
+    width: 105%;
+  }
+
+  .account-layout[data-photo="login"] .account-panel {
+    width: min(440px, 39vw);
+  }
+}
+
+@media (max-width: 959px), (max-aspect-ratio: 4/3) {
+  .account-layout[data-photo="login"] {
+    grid-template-rows: auto auto;
+    align-content: start;
+    gap: 43vw;
+    padding-top: 12px;
+  }
+
+  .account-layout[data-photo="login"] .account-background {
+    top: 64px;
+    height: auto;
+  }
+
+  .account-layout[data-photo="login"]::after {
+    top: 64px;
+    height: 66.7vw;
+    background: linear-gradient(transparent 38%, var(--color-primary-deep));
+  }
+
+  .account-layout[data-photo="login"] .account-panel {
+    max-width: 100%;
+  }
+}
+
+.account-header a:focus-visible {
+  outline-color: var(--color-accent);
+}
+
+.account-panel {
+  place-self: center;
+  display: grid;
+  gap: 22px;
+  width: min(100%, 476px);
+  min-width: 0;
+  padding: 32px 36px;
+  background: var(--color-surface);
+  border-radius: 24px;
+  box-shadow: 0 28px 72px rgb(15 31 26 / 32%), 0 5px 12px rgb(15 31 26 / 12%);
+}
+
+.account-register {
+  width: min(100%, 610px);
+  gap: 16px;
+}
+
+.account-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  background: var(--color-surface-muted);
+  border-radius: 14px;
+}
+
+.account-switch a {
+  padding: 10px 0;
+  border-radius: 11px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.account-switch a:hover {
+  color: var(--color-primary);
+}
+
+.account-switch [aria-current] {
+  color: var(--color-primary-deep);
+  background: var(--color-surface);
+  box-shadow: 0 2px 6px rgb(15 31 26 / 12%);
+}
+
+.account-panel input:not([type="checkbox"]) {
+  height: 46px;
+  border-radius: 10px;
+}
+
+.account-panel input[aria-invalid="false"]:not(:focus) {
+  border-color: var(--color-border-strong);
+}
+
+.account-otp [role="group"] {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: clamp(5px, 2vw, 10px);
+}
+
+.account-otp input[inputmode="numeric"] {
+  width: 100%;
+  min-width: 0;
+  height: clamp(44px, 12vw, 56px);
+  font-size: 20px;
+}
+
+.account-panel button[type="submit"],
+.account-panel button.w-full {
+  height: 48px;
+  border-radius: 12px;
+  box-shadow: 0 4px 0 var(--color-primary-hover);
+  margin-bottom: 4px;
+}
+
+.account-panel button.w-full:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 var(--color-primary-hover);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .account-panel {
+    animation: account-enter 300ms ease-out;
+  }
+
+  @keyframes account-enter {
+    from { opacity: 0; transform: perspective(950px) translateY(10px) rotateX(-4deg); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
+@media (max-width: 639px) {
+  .account-layout {
+    padding: 16px 12px 28px;
+    gap: 18px;
+  }
+
+  .account-header {
+    padding: 0 6px;
+  }
+
+  .account-panel {
+    padding: 22px 18px;
+    border-radius: 20px;
+    gap: 16px;
+  }
+
+  .account-panel input:not([type="checkbox"]) {
+    font-size: 16px;
+  }
+}

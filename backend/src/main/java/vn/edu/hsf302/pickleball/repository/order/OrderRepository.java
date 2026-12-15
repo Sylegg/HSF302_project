@@ -13,6 +13,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     interface OrderInfo {
         Long getOrderId();
+        String getBookingStatus();
         String getCustomerName();
         String getCustomerPhone();
         java.math.BigDecimal getVoucherDiscount();
@@ -20,6 +21,7 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     @Query(value = """
             SELECT o.order_id AS orderId,
+                   b.booking_status AS bookingStatus,
                    CASE WHEN o.customer_account_id IS NOT NULL THEN a.display_name COLLATE DATABASE_DEFAULT
                         ELSE COALESCE(o.service_guest_name COLLATE DATABASE_DEFAULT, b.walk_in_name) END AS customerName,
                    CASE WHEN o.customer_account_id IS NOT NULL THEN a.phone_normalized COLLATE DATABASE_DEFAULT
@@ -33,6 +35,14 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             WHERE o.order_id IN (:ids)
             """, nativeQuery = true)
     List<OrderInfo> findOrderInfo(@Param("ids") List<Long> ids);
+
+    // Lock the booking before the order, in the same order as cancellation.
+    @Query(value = """
+            SELECT b.booking_status FROM dbo.booking b WITH (UPDLOCK, HOLDLOCK)
+            WHERE b.booking_id = (SELECT o.booking_id FROM dbo.orders o
+                    WHERE o.order_id = :orderId AND o.customer_account_id = :customerId)
+            """, nativeQuery = true)
+    Optional<String> lockCustomerBookingStatus(@Param("orderId") Long orderId, @Param("customerId") Long customerId);
 
     List<Order> findByBranchIdOrderByCreatedAtDesc(Long branchId);
 
