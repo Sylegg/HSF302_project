@@ -100,7 +100,7 @@ public class VnPayGateway implements PaymentGateway {
     @Override
     public VerifiedPaymentNotice query(AttemptDescriptor attempt) {
         Map<String, String> reply = querydr(attempt.providerReference(), attempt.requestedAt());
-        if (reply == null) return unknown(attempt.providerReference());
+        if (reply == null || !trustedReply(reply)) return unknown(attempt.providerReference());
         String evidence = "vnpay:querydr:" + reply.get("vnp_ResponseId");
         String responseCode = reply.get("vnp_ResponseCode");
         if ("91".equals(responseCode)) {
@@ -120,7 +120,7 @@ public class VnPayGateway implements PaymentGateway {
                 outcome, majorUnits(reply.get("vnp_Amount")), "VND", instant(reply.get("vnp_PayDate")), evidence);
     }
 
-    /** Trusted querydr reply for a TxnRef, or null when the call failed or the checksum did not match. */
+    /** querydr body, including an unsigned error. Null only when the HTTP call failed. */
     private Map<String, String> querydr(String providerReference, Instant transactionAt) {
         String requestId = requestId();
         String createDate = stamp(Instant.now());
@@ -138,8 +138,7 @@ public class VnPayGateway implements PaymentGateway {
         body.put("vnp_IpAddr", SERVER_IP);
         body.put("vnp_SecureHash", VnPaySigner.hmacSha512(hashSecret, String.join("|", requestId, VERSION, "querydr",
                 tmnCode, providerReference, transactionDate, createDate, SERVER_IP, orderInfo)));
-        Map<String, String> reply = post(body);
-        return reply == null || !trustedReply(reply) ? null : reply;
+        return post(body);
     }
 
     @Override
@@ -170,7 +169,8 @@ public class VnPayGateway implements PaymentGateway {
                 tmnCode, type, refund.providerReference(), amount, transactionNo, transactionDate, createdBy,
                 createDate, SERVER_IP, orderInfo)));
         Map<String, String> reply = post(body);
-        if (reply == null || !trustedReply(reply)) return new RefundResult(Outcome.UNKNOWN, null, null, null);
+        if (reply == null) return new RefundResult(Outcome.UNKNOWN, null, null, null);
+        if (!trustedReply(reply)) return unsigned(reply);
         String evidence = "vnpay:refund:" + requestId;
         if (!"00".equals(reply.get("vnp_ResponseCode"))) return new RefundResult(Outcome.FAILED, null, null, evidence);
         if (!"00".equals(reply.get("vnp_TransactionStatus"))) {
@@ -187,7 +187,9 @@ public class VnPayGateway implements PaymentGateway {
     @Override
     public RefundResult queryRefund(RefundDescriptor refund) {
         Map<String, String> reply = querydr(refund.providerReference(), refund.originalRequestedAt());
-        if (reply == null || !"00".equals(reply.get("vnp_ResponseCode"))) {
+        if (reply == null) return new RefundResult(Outcome.UNKNOWN, null, null, null);
+        if (!trustedReply(reply)) return unsigned(reply);
+        if (!"00".equals(reply.get("vnp_ResponseCode"))) {
             return new RefundResult(Outcome.UNKNOWN, null, null, null);
         }
         String evidence = "vnpay:querydr:" + reply.get("vnp_ResponseId");
@@ -199,6 +201,16 @@ public class VnPayGateway implements PaymentGateway {
             case "09" -> new RefundResult(Outcome.FAILED, null, null, evidence);
             default -> new RefundResult(Outcome.UNKNOWN, null, null, evidence);
         };
+    }
+
+    /**
+     * An unsigned reply is not a transaction result. Sandbox often answers refund and querydr with only
+     * {@code 99 / Unexpected error} and no checksum, because that merchant API is not enabled.
+     */
+    private static RefundResult unsigned(Map<String, String> reply) {
+        String code = reply.get("vnp_ResponseCode");
+        if (code == null || code.isBlank()) return new RefundResult(Outcome.UNKNOWN, null, null, null);
+        return new RefundResult(Outcome.UNKNOWN, null, null, "vnpay:unsigned:" + code.strip());
     }
 
     /** Response checksum of querydr/refund replies (VNPay 2.1.0 field order). */
