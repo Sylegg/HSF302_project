@@ -5,5 +5,6 @@ public final class PaymentApi {
     private PaymentApi() {}
 
     public record ReconciliationView(String transactionId, String orderId, String observedAmount, String currency,
-                                     String reconciliationStatus) {}
+                                     String reconciliationStatus, String channel, boolean canRecheck,
+                                     java.time.Instant recordedAt, String verificationStatus) {}
 }

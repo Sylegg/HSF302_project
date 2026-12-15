@@ -40,10 +40,10 @@ class VenueConfigurationServiceImpl implements VenueConfigurationService {
 
     @Override
     public PageView<BranchView> branches(PageQuery page) {
-        var rows = store.page(page, "branch_id,name,operating_status", "dbo.branch", "branch_id", (r,i) ->
-                new BranchView(r.getString(1), r.getString(2), r.getString(3), List.of()));
+        var rows = store.page(page, "branch_id,name,operating_status,address", "dbo.branch", "branch_id", (r,i) ->
+                new BranchView(r.getString(1), r.getString(2), r.getString(3), List.of(), r.getString(4)));
         var withHours = rows.items().stream().map(branch -> new BranchView(branch.branchId(), branch.name(),
-                branch.operatingStatus(), hours(Long.parseLong(branch.branchId())))).toList();
+                branch.operatingStatus(), hours(Long.parseLong(branch.branchId())), branch.address())).toList();
         return new PageView<>(withHours, rows.page(), rows.size(), rows.totalItems());
     }
 
@@ -71,7 +71,15 @@ class VenueConfigurationServiceImpl implements VenueConfigurationService {
             if ("active".equals(before) && "inactive".equals(status)) verifyConfiguration(branchId, null);
             store.sql().update("UPDATE dbo.branch SET name=?,operating_status=? WHERE branch_id=?", name, status, branchId);
         }
-        return new BranchView(branchId.toString(), name, status, hours(branchId));
+        if (request.address() != null) {
+            String address = request.address().isBlank() ? null : text(request.address(), 300);
+            store.sql().update("UPDATE dbo.branch SET address=? WHERE branch_id=?", address, branchId);
+        }
+        return new BranchView(branchId.toString(), name, status, hours(branchId), address(branchId));
+    }
+
+    private String address(long branchId) {
+        return store.sql().queryForObject("SELECT address FROM dbo.branch WHERE branch_id=?", String.class, branchId);
     }
 
     @Override
@@ -102,7 +110,7 @@ class VenueConfigurationServiceImpl implements VenueConfigurationService {
             store.sql().update("INSERT dbo.operating_hours (branch_id,weekday,opens_at,closes_at) VALUES (?,?,?,?)",
                     branchId, row.isoWeekday(), row.openTime(), row.closeTime());
         }
-        return new BranchView(Long.toString(branchId), name, status, hours(branchId));
+        return new BranchView(Long.toString(branchId), name, status, hours(branchId), address(branchId));
     }
 
     private static LocalTime operatingHourBoundary(String value) {

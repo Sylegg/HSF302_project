@@ -1,18 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ArrowRight, Calendar, CalendarClock, Search } from 'lucide-react';
+import { ArrowRight, Calendar, CalendarClock, CircleCheck, Search } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, bookBranch, localDate, opsBranch, quotePath, vnd } from '../../api/tv2';
-import type { Account, Availability, BranchOption, Court, CourtType, DayAvailability, DayStartOption, Maintenance } from '../../api/tv2';
+import type { Account, Availability, BranchOption, Court, CourtType, DayAvailability, Maintenance } from '../../api/tv2';
 import { Button, InlineBanner, SelectInput, TextInput } from '../../components/ui/Primitives';
 import { useOptionalFoundationSession } from '../../context/foundationSessionContext';
 import { useBranchScope } from '../../context/BranchScope';
 import { addMinutesToTime, formatDateVN, getDayGroup, getVietnameseWeekday, timeToMinutes } from '../../utils/format';
-import { bookingSelectionSearch } from '../../utils/bookingSelection';
+import { bookingSelectionSearch, bookingTimes } from '../../utils/bookingSelection';
+import type { BookingSelection } from '../../api/tv3';
 import { Access, BranchSelect, Cell, VenueDataPanel as DataPanel, Heading, VenueNotice as Notice, Table,
-  submit, useJson, useList, useWrite } from './Shared';
+  submit, useJson, useList, useRemote, useWrite } from './Shared';
 import { isVenueDate, onHalfHour, VenueDateInput, venueDate, VenueTimeInput } from './Fields';
-import { CoachPicker, coachQuery, noCoach, OtherTimes } from './BookingOptions';
 import { groupCourtPrices } from './priceGroups';
 import { bookingThrough, latestCapacity, selectCourtQuantity } from './availabilityState';
 
@@ -27,42 +27,17 @@ const venueClock = new Intl.DateTimeFormat('sv-SE', {
   timeZone, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23',
 });
 const bookingDurations = [60, 90, 120, 150, 180, 240];
-const startStatus = { past: 'Đã qua', busy: 'Hết sân', unpriced: 'Chưa có giá' } as const;
 
 function slotStarted(date: string, startTime: string, now: number) {
   return `${date} ${startTime}` <= venueClock.format(now);
 }
 
-export function QuoteForm({branchId, branchName, branchSlot, initial, preview = false}: {
-  branchId:string; branchName?: string; branchSlot?: (value: QuoteWindow) => ReactNode;
-  initial?: Partial<QuoteInput>; preview?: boolean;
-}) {
-  const navigate = useNavigate();
-  const session = useOptionalFoundationSession();
-  const role = session?.account?.role;
-  const canBook = !preview && !session?.loading && (!role || role === 'customer');
-  const types = useList<CourtType>(bookBranch(branchId) + '/court-types');
-  const typesEmpty = !types.data?.length;
-  const [selection,setSelection] = useState<QuoteInput>({
-    date:localDate(),startTime:'08:00',endTime:'09:00',courtCount:'1',courtTypeId:'',...initial,
-  });
-  const branchControl = branchSlot?.(selection);
-  const [coach, setCoach] = useState(noCoach);
-  const [offer, setOffer] = useState('');
-  const [quoteRequested, setQuoteRequested] = useState(false);
-  const offers = useList<{voucherOfferId:string; title:string; discountAmount:string; minOrderAmount:string}>(
-    canBook && quoteRequested ? '/booking-offers' : null);
-  const [capacitySelection, setCapacitySelection] = useState(0);
-  const [quoteSample, setQuoteSample] = useState<{selection: number; data: Availability}>();
+function useQuoteWindow(selection: QuoteWindow) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setTimeout(() => setNow(Date.now()), 60_000 - now % 60_000);
     return () => window.clearTimeout(timer);
   }, [now]);
-  const type = selection.courtTypeId
-    ? types.data?.find(row => row.courtTypeId === selection.courtTypeId)
-    : types.data?.[0];
-  const dayGroupLabel = selection.date ? (getDayGroup(selection.date) === 'weekend' ? 'Cuối tuần' : 'Ngày thường') : '—';
   const durationMinutes = timeToMinutes(selection.endTime) - timeToMinutes(selection.startTime);
   const through = bookingThrough(venueClock.format(now).slice(0, 10));
   const slotError = !isVenueDate(selection.date) ? 'Nhập ngày chơi hợp lệ theo dạng dd/MM/yyyy.'
@@ -70,6 +45,27 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
     || durationMinutes < 60 ? 'Chọn khung cùng ngày, ít nhất 60 phút và theo mốc 00 hoặc 30.'
     : selection.date > through ? `Chọn ngày trong 30 ngày tới, đến hết ${venueDate(through)}.`
     : slotStarted(selection.date, selection.startTime, now) ? 'Khung giờ đã bắt đầu hoặc đã qua.' : null;
+  return {through, slotError, durationMinutes, now, setNow};
+}
+
+export function QuoteForm({branchId, branchName}: {
+  branchId: string; branchName?: string; preview: true;
+}) {
+  const session = useOptionalFoundationSession();
+  const role = session?.account?.role;
+  const types = useList<CourtType>(bookBranch(branchId) + '/court-types');
+  const typesEmpty = !types.data?.length;
+  const [selection,setSelection] = useState<QuoteInput>({
+    date:localDate(),startTime:'08:00',endTime:'09:00',courtCount:'1',courtTypeId:'',
+  });
+  const [quoteRequested, setQuoteRequested] = useState(false);
+  const [capacitySelection, setCapacitySelection] = useState(0);
+  const [quoteSample, setQuoteSample] = useState<{selection: number; data: Availability}>();
+  const {through, slotError, durationMinutes, setNow} = useQuoteWindow(selection);
+  const type = selection.courtTypeId
+    ? types.data?.find(row => row.courtTypeId === selection.courtTypeId)
+    : types.data?.[0];
+  const dayGroupLabel = selection.date ? (getDayGroup(selection.date) === 'weekend' ? 'Cuối tuần' : 'Ngày thường') : '—';
   const slot = type && !slotError ? {
     courtTypeId: type.courtTypeId, date: selection.date, startTime: selection.startTime, endTime: selection.endTime,
   } : null;
@@ -79,19 +75,11 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
   const rememberedSample = quoteSample?.selection === capacitySelection ? quoteSample.data : undefined;
   const capacitySample = latestCapacity(capacity.data, rememberedSample);
   const path = slot && !capacity.loading && capacity.data && capacitySample && capacitySample.availableCourtCount > 0 && quoteRequested
-    ? quotePath(branchId, {...slot, courtCount:selection.courtCount, ...coachQuery(coach)}) : null;
+    ? quotePath(branchId, {...slot, courtCount:selection.courtCount}) : null;
   const quote = useJson<Availability>(path, capacitySelection);
   const latest = latestCapacity(capacitySample, quote.data);
   const {maxCount, count} = selectCourtQuantity(latest, selection.courtCount);
   const canQuote = slot && !capacity.loading && capacity.data && count > 0;
-  const gridDuration = Number.isInteger(durationMinutes) && durationMinutes >= 60 && durationMinutes % 30 === 0
-    ? durationMinutes : 60;
-  const showGrid = !preview && type && isVenueDate(selection.date)
-    && selection.date >= localDate() && selection.date <= through;
-  const gridPath = showGrid ? bookBranch(branchId) + '/availability?' + new URLSearchParams({
-    view:'day', courtTypeId:type.courtTypeId, date:selection.date, durationMinutes:String(gridDuration),
-  }) : null;
-  const grid = useJson<DayAvailability>(gridPath);
   useEffect(() => {
     const data = quote.data;
     if (!data) return;
@@ -102,11 +90,10 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
   function change(update: Partial<QuoteInput>) {
     setNow(Date.now());
     if (update.courtTypeId !== undefined || windowFields.some(field => update[field] !== undefined)) {
-      setCoach(noCoach);
       setCapacitySelection(value => value + 1);
     }
     setSelection(value => ({...value, courtCount: '1', ...update}));
-    if (update.date === undefined || preview) setQuoteRequested(false);
+    setQuoteRequested(false);
   }
 
   function applyDuration(minutes: number) {
@@ -114,36 +101,6 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
     if (startMin + minutes > 23 * 60 + 59) return;
     change({ endTime: addMinutesToTime(selection.startTime, minutes) });
   }
-
-  function pickStart(option: DayStartOption) {
-    if (slotStarted(selection.date, option.startTime, Date.now())) {
-      setNow(Date.now());
-      grid.refresh();
-      return;
-    }
-    change({startTime:option.startTime, endTime:option.endTime, courtCount:String(count || 1)});
-    setQuoteRequested(true);
-  }
-
-  const bookingParams = bookingSelectionSearch({
-    branch: branchId,
-    courtTypeId: type?.courtTypeId ?? '',
-    date: selection.date,
-    startTime: selection.startTime,
-    endTime: selection.endTime,
-    courtCount: String(count),
-  });
-  const goToBooking = (path: string) => {
-    if (slotStarted(selection.date, selection.startTime, Date.now())) setNow(Date.now());
-    else {
-      const params = new URLSearchParams(bookingParams);
-      if (path === '/bookings/new') {
-        if (coach.coachId) Object.entries(coachQuery(coach)).forEach(([key,value]) => params.set(key,value));
-        if (offer) params.set('offer',offer);
-      }
-      navigate(path + '?' + params);
-    }
-  };
 
   return <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
     <form className="card-surface p-5 sm:p-6 space-y-5 lg:col-span-8" onSubmit={submit(() => {
@@ -156,16 +113,14 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
       setQuoteRequested(true);
     })}>
       <div className="border-b border-line pb-4">
-        <h2 className="text-lg font-semibold text-ink">{preview ? 'Thử biểu giá sân' : 'Chọn loại sân & khung giờ'}</h2>
+        <h2 className="text-lg font-semibold text-ink">Thử biểu giá sân</h2>
         <p className="text-xs text-ink-secondary mt-0.5">
           Hệ thống kiểm tra sân trống theo thời gian thực và tính báo giá theo từng khung 30 phút.
         </p>
       </div>
-      {types.loading || types.error || typesEmpty ? branchControl : null}
       <DataPanel {...types} empty={typesEmpty}>
         {!type && <InlineBanner tone="warning" title="Loại sân đã chọn không khả dụng" description="Vui lòng chọn lại loại sân khác." />}
-        <div className={`grid grid-cols-1 ${branchControl ? 'sm:grid-cols-2' : ''} gap-4`}>
-          {branchControl}
+        <div>
           <div>
             <SelectInput label="Loại sân" options={[{value:'',label:'Chọn loại sân'},
               ...(types.data?.map(item => ({value:item.courtTypeId,label:item.name})) ?? [])]}
@@ -199,54 +154,6 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
             })}
           </div>
         </div>
-        {showGrid && (
-          <section aria-label="Khung giờ sân trong ngày" className="space-y-3 border-t border-line pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-base font-semibold text-ink">Khung giờ sân trong ngày</h3>
-                <p className="text-xs text-ink-secondary">{type.name} · {gridDuration} phút · Giá cho 1 sân</p>
-              </div>
-              <Button type="button" variant="secondary" size="sm" disabled={grid.loading} onClick={grid.refresh}>
-                Cập nhật bảng giờ
-              </Button>
-            </div>
-            <DataPanel {...grid} role={role}>
-              {grid.data && <>
-                {grid.data.hours.length > 0 && <p className="text-xs text-ink-secondary num-tabular">
-                  Giờ mở cửa {grid.data.hours.map(hour => `${hour.openTime}–${hour.closeTime}`).join(' · ')}
-                </p>}
-                {grid.data.starts.length === 0 ? <p className="text-sm text-ink-secondary">
-                  {grid.data.hours.length === 0 ? 'Chi nhánh đóng cửa ngày này.' : 'Không có khung giờ phù hợp với thời lượng đã chọn.'}
-                </p> : <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
-                  {grid.data.starts.map(option => {
-                    const past = slotStarted(selection.date, option.startTime, now);
-                    const disabled = past || option.status !== 'available' || option.availableCourtCount < (count || 1);
-                    const selected = option.startTime === selection.startTime && option.endTime === selection.endTime;
-                    const status = past ? 'Đã qua' : option.status === 'available'
-                      ? `Còn ${option.availableCourtCount} sân` : startStatus[option.status];
-                    return <button key={option.startTime} type="button" aria-pressed={selected}
-                      disabled={disabled} onClick={() => pickStart(option)}
-                      className={`rounded-control border p-2.5 text-left num-tabular transition-colors focus-visible:outline-brand ${selected
-                        ? 'border-brand bg-brand-soft' : 'border-line bg-surface'} ${disabled
-                          ? 'text-ink-secondary' : 'cursor-pointer hover:border-brand hover:bg-brand-soft/50'}`}>
-                      <span className="block text-sm font-semibold">{option.startTime}–{option.endTime}</span>
-                      <span className="mt-1 block text-xs">{status}</span>
-                      {!past && option.pricePerCourt && <span className="block text-xs font-medium text-brand">
-                        {vnd(option.pricePerCourt)}
-                      </span>}
-                    </button>;
-                  })}
-                </div>}
-              </>}
-            </DataPanel>
-          </section>
-        )}
-        {canBook && grid.data && latest && latest.availableCourtCount < Number(selection.courtCount) &&
-          <OtherTimes starts={grid.data.starts} start={selection.startTime} quantity={Number(selection.courtCount)}
-            choose={option => {
-              change({startTime:option.startTime,endTime:option.endTime,courtCount:selection.courtCount});
-              setQuoteRequested(true);
-            }} />}
         {slotError && <p role="alert" className="text-sm text-state-warning">{slotError}</p>}
         <Notice error={capacity.error} retry={capacity.refresh} role={role}/>
         {slot && <div className="flex flex-wrap gap-2 items-center">
@@ -263,7 +170,7 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
         </div>}
         <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-line">
           <Button variant="primary" size="lg" type="submit" disabled={!canQuote} loading={quote.loading} leftIcon={<Search size={16}/>}>
-            {preview ? 'Thử giá' : 'Tra cứu sân trống'}
+            Thử giá
           </Button>
         </div>
       </DataPanel>
@@ -305,12 +212,10 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
         {!path && !quote.loading && (
           <div className="rounded-control border border-line bg-canvas p-4 flex items-start gap-3 text-xs text-ink-secondary">
             <CalendarClock className="w-4 h-4 text-brand shrink-0 mt-0.5" aria-hidden="true" />
-            <span>Chọn loại sân, ngày chơi và khung giờ rồi nhấn <strong className="text-ink">{preview ? 'Thử giá' : 'Tra cứu sân trống'}</strong> để xem báo giá.</span>
+            <span>Chọn loại sân, ngày chơi và khung giờ rồi nhấn <strong className="text-ink">Thử giá</strong> để xem báo giá.</span>
           </div>
         )}
 
-        {canBook && slot && quoteRequested && <CoachPicker branch={branchId} start={slot.startTime}
-          end={slot.endTime} choice={coach} change={setCoach} />}
         {quote.loading && <p role="status" className="text-sm text-ink-secondary">Đang kiểm tra sân và biểu giá…</p>}
         <Notice error={quote.error} retry={quote.refresh} role={role}/>
 
@@ -345,13 +250,6 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
                   <span className="font-medium text-ink">{vnd(quote.data.quote.courtFee)}</span>
                 </div>
                 {quote.data.quote.coachFee && <p>Phí HLV {vnd(quote.data.quote.coachFee)}</p>}
-                {canBook && !!offers.data?.length && <>
-                  <SelectInput label="Ưu đãi dự kiến" value={offer} onChange={event => setOffer(event.target.value)}
-                    options={[{value:'',label:'Không chọn ưu đãi'}, ...offers.data.map(item => ({
-                      value:item.voucherOfferId, label:item.title + ' · giảm ' + vnd(item.discountAmount) + ' từ ' + vnd(item.minOrderAmount)
-                    }))]} />
-                  {offer && <p className="text-sm">Kiểm tra voucher trong ví tại bước xác nhận.</p>}
-                </>}
                 <div className="flex items-baseline justify-between">
                   <span className="text-sm font-medium text-ink-secondary">Tổng tạm tính</span>
                   <span className="text-2xl font-bold text-brand num-tabular">{vnd(quote.data.quote.total)}</span>
@@ -362,27 +260,169 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
             <p className="text-[11px] text-ink-secondary num-tabular">
               Kiểm tra lúc {dateTime.format(new Date(quote.data.checkedAt))} · Chưa giữ sân
             </p>
-
-            {canBook && quote.data.available && quote.data.quote && (
-              <>
-              <Button
-                variant="primary"
-                size="lg"
-                fullWidth
-                rightIcon={<ArrowRight size={16} />}
-                onClick={() => goToBooking('/bookings/new')}
-              >
-                Đặt sân khung giờ này
-              </Button>
-              <Button variant="secondary" fullWidth onClick={() => goToBooking('/recurring/new')}>
-                Đặt lặp theo tuần
-              </Button>
-              </>
-            )}
           </div>
         )}
       </div>
     </aside>
+  </div>;
+}
+
+function AvailabilitySearch({branchId, preferredTypeId, initial, branchSlot}: {
+  branchId: string;
+  preferredTypeId: string;
+  initial: QuoteWindow;
+  branchSlot: (value: QuoteWindow) => ReactNode;
+}) {
+  const navigate = useNavigate();
+  const session = useOptionalFoundationSession();
+  const role = session?.account?.role;
+  const canBook = !session?.loading && (!role || role === 'customer');
+  const [selection, setSelection] = useState(initial);
+  const [requested, setRequested] = useState(false);
+  const {date} = selection;
+  const {through, slotError, durationMinutes, now, setNow} = useQuoteWindow(selection);
+  const types = useList<CourtType>(bookBranch(branchId) + '/court-types');
+  // Opening hours are shared by all court types in this branch.
+  const firstType = types.data?.[0];
+  const preferredType = types.data?.find(type => type.courtTypeId === preferredTypeId);
+  const unavailableType = !!preferredTypeId && !!types.data && !preferredType;
+  const validDate = isVenueDate(date) && date >= localDate() && date <= through;
+  const day = useJson<DayAvailability>(firstType && validDate
+    ? bookBranch(branchId) + '/availability?' + new URLSearchParams({
+        view:'day', courtTypeId:firstType.courtTypeId, date, durationMinutes:'60',
+      }) : null);
+  const hours = day.data?.hours ?? [];
+  const open = bookingTimes.map(time => hours.some(hour => hour.openTime <= time && time < hour.closeTime));
+  const starts = bookingTimes.filter((time, index) =>
+    open[index] && open[index + 1] && !slotStarted(date, time, now));
+  const startTime = starts.includes(selection.startTime) ? selection.startTime : '';
+  const ends: string[] = [];
+  if (startTime) {
+    const startIndex = bookingTimes.indexOf(startTime);
+    // Stop at the first break, but allow ending exactly at closing time.
+    for (let i = startIndex + 2; i < bookingTimes.length && open[i - 1]; i++) {
+      ends.push(bookingTimes[i]);
+    }
+  }
+  const endTime = ends.includes(selection.endTime) ? selection.endTime : '';
+  const timeOptions = (times: string[]) => [
+    {value:'', label:'Chọn giờ'}, ...times.map(value => ({value, label:value})),
+  ];
+
+  const findAvailable = useCallback(async (branch: string, signal: AbortSignal) => {
+    const candidates = (types.data ?? []).filter(type => !preferredTypeId || type.courtTypeId === preferredTypeId);
+    const checks = await Promise.allSettled(candidates.map(({courtTypeId}) =>
+      api<Availability>(quotePath(branch, {courtTypeId, date, startTime, endTime, courtCount:'1'}), 'GET', undefined, signal)
+    ));
+    let best: Availability | undefined;
+    for (const check of checks) {
+      if (check.status !== 'fulfilled' || !check.value.available || !check.value.quote) continue;
+      if (!best?.quote || Number(check.value.quote.total) < Number(best.quote.total)) best = check.value;
+    }
+    if (best) return best;
+    // Only report a sold-out slot when every type was checked successfully.
+    const failure = checks.find(check => check.status === 'rejected');
+    if (failure?.status === 'rejected') throw failure.reason;
+    return null;
+  }, [types.data, preferredTypeId, date, startTime, endTime]);
+
+  const ready = !!startTime && !!endTime && !slotError && !unavailableType;
+  const result = useRemote(requested && ready ? branchId : null, findAvailable, JSON.stringify(selection));
+  const match = result.data;
+  const checkout = useWrite();
+  const [selectionId, setSelectionId] = useState('');
+  useEffect(() => {
+    if (selectionId) navigate('/bookings/new?selection=' + encodeURIComponent(selectionId));
+  }, [selectionId, navigate]);
+
+  function change(update: Partial<QuoteWindow>) {
+    checkout.reset();
+    setRequested(false);
+    setSelection(previous => ({...previous, ...update}));
+    setNow(Date.now());
+  }
+
+  function book(path: string) {
+    if (!match || slotStarted(date, startTime, Date.now())) {
+      setNow(Date.now());
+      return;
+    }
+    if (path === '/recurring/new') {
+      const query = bookingSelectionSearch({...selection, branch:branchId, courtTypeId:match.courtTypeId, courtCount:'1'});
+      navigate(path + '?' + query);
+      return;
+    }
+    const schedule: BookingSelection = {branchId, courtTypeId:match.courtTypeId, date, startTime, endTime, courtCount:1};
+    void checkout.write(async () => {
+      const saved = await api<{selectionId:string}>('/bookings/selections', 'POST', schedule);
+      setSelectionId(saved.selectionId);
+    }, () => undefined);
+  }
+
+  return <div className="card-surface overflow-hidden">
+    <form className="p-5 sm:p-8 space-y-5" onSubmit={submit(() => {
+      setNow(Date.now());
+      if (!ready || result.loading) return;
+      checkout.reset();
+      result.refresh();
+      setRequested(true);
+    })}>
+      <fieldset disabled={checkout.pending} className="space-y-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          {branchSlot({date, startTime, endTime})}
+          <VenueDateInput label="Ngày chơi" min={localDate()} max={through} value={date}
+            onChange={date => change({date, startTime:'', endTime:''})}/>
+        </div>
+        {preferredType && <p className="text-sm text-ink-secondary">Loại sân đã chọn · {preferredType.name}</p>}
+        {unavailableType && <p role="alert">Chi nhánh này không có loại sân đã chọn. Vui lòng đổi chi nhánh hoặc chọn lại loại sân ở trang chủ.</p>}
+        {day.loading && <p role="status" className="text-sm text-ink-secondary">Đang tải giờ hoạt động…</p>}
+        <Notice error={day.error} retry={day.refresh} role={role}/>
+        {day.data && <div role="status" className="text-sm text-ink-secondary">
+          {hours.length ? <>
+            <p className="flex items-center gap-2"><CalendarClock size={16} className="text-brand"/>
+              Giờ mở cửa {hours.map(hour => hour.openTime + '–' + hour.closeTime).join(' · ')}
+            </p>
+            {!starts.length && <p className="mt-2">Không còn khung giờ đủ 60 phút. Vui lòng chọn ngày khác.</p>}
+          </> : 'Chi nhánh đóng cửa ngày này. Vui lòng chọn ngày khác.'}
+        </div>}
+        <div className="grid grid-cols-2 gap-4">
+          <SelectInput label="Giờ bắt đầu" required value={startTime} disabled={!starts.length}
+            options={timeOptions(starts)} onChange={event => change({startTime:event.target.value, endTime:''})}/>
+          <SelectInput label="Giờ kết thúc" required value={endTime} disabled={!ends.length}
+            options={timeOptions(ends)} onChange={event => change({endTime:event.target.value})}/>
+        </div>
+        <Notice error={types.error} retry={types.refresh} role={role}/>
+        {types.data?.length === 0 && <p role="status">Chi nhánh này chưa có sân để đặt.</p>}
+        {date && !validDate && <p role="alert" className="text-sm text-state-warning">Chọn ngày từ hôm nay đến {venueDate(through)}.</p>}
+        <Button fullWidth size="lg" type="submit" disabled={!ready || result.loading} loading={result.loading}
+          leftIcon={<Search size={18}/>}>{result.loading ? 'Đang tra cứu…' : 'Tra cứu sân trống'}</Button>
+      </fieldset>
+    </form>
+    <div aria-live="polite">
+      {result.error != null && <div className="px-5 pb-5 sm:px-8 sm:pb-8">
+        <Notice error={result.error} retry={result.refresh} role={role}/>
+      </div>}
+      {match === null && <div className="px-5 pb-5 sm:px-8 sm:pb-8">
+        <InlineBanner tone="warning" title="Hết sân" description="Vui lòng chọn khung giờ khác."/>
+      </div>}
+      {match?.quote && <section className="border-t border-line bg-brand-soft p-5 sm:p-8 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="flex items-center gap-2 text-lg font-semibold text-brand"><CircleCheck size={21}/>Có sân trống</h2>
+            <p className="mt-1 text-sm text-ink-secondary num-tabular">{startTime} – {endTime} · {durationMinutes} phút</p>
+          </div>
+          <div>
+            <p className="text-sm text-ink-secondary">Tổng tạm tính</p>
+            <strong className="text-2xl text-ink num-tabular">{vnd(match.quote.total)}</strong>
+          </div>
+        </div>
+        <Notice error={checkout.error} role={role}/>
+        {canBook && <div className="grid gap-3 sm:grid-cols-2">
+          <Button size="lg" loading={checkout.pending} rightIcon={<ArrowRight size={16}/>} onClick={() => book('/bookings/new')}>Đặt sân</Button>
+          <Button size="lg" disabled={checkout.pending} variant="secondary" onClick={() => book('/recurring/new')}>Đặt lặp theo tuần</Button>
+        </div>}
+      </section>}
+    </div>
   </div>;
 }
 
@@ -398,7 +438,7 @@ function AvailabilityView() {
       onChange={event => {
         const next = new URLSearchParams(params);
         next.set('branch', event.target.value);
-        for (const key of ['branchId', 'courtTypeId', 'courtCount']) next.delete(key);
+        for (const key of ['branchId', 'courtCount']) next.delete(key);
         if (draft) {
           for (const field of windowFields) next.set(field, draft[field]);
         }
@@ -410,28 +450,23 @@ function AvailabilityView() {
       ]}
     />
   );
-  const initial: Partial<QuoteInput> = {};
-  for (const key of [...windowFields, 'courtTypeId', 'courtCount'] as const) {
-    const value = params.get(key);
-    if (value !== null) initial[key] = value;
-  }
-  return <div className="space-y-6">
-    <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
-      <div>
-        <h1 className="text-[28px] font-semibold text-ink">Tra cứu sân trống & Báo giá</h1>
-        <p className="text-sm text-ink-secondary mt-1">
-          Chọn chi nhánh, loại sân và khung giờ — hệ thống kiểm tra sân trống theo thời gian thực và báo giá tự động.
-        </p>
-      </div>
-    </div>
-
+  const initial = {
+    date: params.get('date') || localDate(),
+    startTime: params.get('startTime') ?? '',
+    endTime: params.get('endTime') ?? '',
+  };
+  return <div className="mx-auto max-w-2xl space-y-5">
+    <header>
+      <h1 className="text-[28px] font-semibold text-ink">Tra cứu sân trống</h1>
+      <p className="mt-1 text-sm text-ink-secondary">Chọn ít nhất 60 phút, theo từng mốc 30 phút.</p>
+    </header>
     <DataPanel {...branches} empty={!branches.data?.length}>
       {branch ? (
-        <QuoteForm
+        <AvailabilitySearch
           key={branch.branchId + ':' + params.toString()}
           branchId={branch.branchId}
-          branchName={branch.name}
           branchSlot={branchSelect}
+          preferredTypeId={params.get('courtTypeId') ?? ''}
           initial={initial}
         />
       ) : (

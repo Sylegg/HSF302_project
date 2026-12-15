@@ -15,6 +15,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.hsf302.pickleball.dto.Actor;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundResultRequest;
 import vn.edu.hsf302.pickleball.dto.VenueApi.BranchRequest;
 import vn.edu.hsf302.pickleball.dto.VenueApi.CourtRequest;
 import vn.edu.hsf302.pickleball.dto.VenueApi.CourtTypeRequest;
@@ -29,6 +30,7 @@ import vn.edu.hsf302.pickleball.service.booking.BookingService;
 import vn.edu.hsf302.pickleball.service.booking.RecurringBookingService;
 
 @SpringBootTest(properties = {
+        "REFUND_PAYOUT_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "spring.datasource.url=${DB_TEST_URL}",
         "spring.datasource.username=${DB_TEST_USER:}",
         "spring.datasource.password=${DB_TEST_PASSWORD:}"
@@ -39,6 +41,9 @@ import vn.edu.hsf302.pickleball.service.booking.RecurringBookingService;
                 + "databaseName=HSF302_Foundation_Test(?:;(?!(?:database(?:Name)?=))[^;]+)*;?")
 class BookingLifecycleSqlServerTest {
     @Autowired JdbcTemplate sql;
+    @Autowired vn.edu.hsf302.pickleball.service.payment.PaymentService reconciliation;
+    @Autowired vn.edu.hsf302.pickleball.service.payment.OnlinePaymentService onlinePayments;
+    @Autowired vn.edu.hsf302.pickleball.service.payment.RefundService refunds;
     @Autowired VenueStore store;
     @Autowired VenueConfigurationService venue;
     @Autowired BookingService bookings;
@@ -68,6 +73,143 @@ class BookingLifecycleSqlServerTest {
     }
 
     @Test
+    void manualPayoutIsAuditedAndDetailsArePrivate() {
+        var admin = new Actor(account("admin", null, "0901999926"), "admin", null);
+        var created = bookings.create(customer, request(today.plusDays(3)));
+        long order = Long.parseLong(created.orderId());
+        bookings.collect(staff, branch, Long.parseLong(created.bookingId()));
+        var recipient = new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Payout(
+                "transfer", "Test Bank", "001234567", "Nguyễn Văn A");
+        var request = new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundRequest(
+                "Sai số tiền", null, recipient);
+        long id = Long.parseLong(refunds.requestMine(customer, order, request).refundId());
+        assertThat(refunds.recipient(admin, id)).isEqualTo(recipient);
+        assertThat(refunds.approve(admin, id).outcome()).isEqualTo("approved");
+        assertThatThrownBy(() -> refunds.recordResult(admin, id, new RefundResultRequest(null, true)))
+                .isInstanceOf(ContractException.class);
+        assertThatThrownBy(() -> refunds.recordResult(admin, id, new RefundResultRequest("  ")))
+                .isInstanceOf(ContractException.class);
+        String proof = UUID.randomUUID().toString();
+        var paid = refunds.recordResult(admin, id,
+                new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundResultRequest(proof));
+        assertThat(paid.outcome()).isEqualTo("completed");
+        assertThat(paid.payout().proof()).isEqualTo(proof);
+        assertThat(paid.payout().processedBy()).isEqualTo(admin.accountId());
+        var mine = refunds.mine(customer, order).get(0);
+        assertThat(mine.payout().suffix()).isEqualTo("4567");
+        assertThat(mine.payout().proof()).isNull();
+        assertThat(mine.payout().processedBy()).isNull();
+        assertThatThrownBy(() -> refunds.recordResult(admin, id,
+                new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundResultRequest(proof)))
+                .isInstanceOf(ContractException.class);
+    }
+
+    @Test
+    void cashRefundRequiresExplicitConfirmationAndRejectsManuallyEnteredNumbers() {
+        var admin = new Actor(account("admin", null, "0901999926"), "admin", null);
+        var created = bookings.create(customer, request(today.plusDays(3)));
+        long order = Long.parseLong(created.orderId());
+        bookings.collect(staff, branch, Long.parseLong(created.bookingId()));
+        var request = new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundRequest("Thu sai", null);
+        long id = Long.parseLong(refunds.requestMine(customer, order, request).refundId());
+        refunds.approve(admin, id);
+        for (var invalid : List.of(new RefundResultRequest(null), new RefundResultRequest("PC-123", true),
+                new RefundResultRequest("12345"))) {
+            assertThatThrownBy(() -> refunds.recordResult(admin, id, invalid)).isInstanceOf(ContractException.class);
+        }
+        assertThat(refunds.mine(customer, order).get(0).outcome()).isEqualTo("approved");
+        assertThat(refunds.recordResult(admin, id, new RefundResultRequest(null, true)).payout().proof())
+                .isEqualTo("PC-HT-%06d".formatted(id));
+    }
+
+    @Test
+    void onlineReceiptUsesManualCashAndRejectionCanBeReadByCustomer() {
+        var admin = new Actor(account("admin", null, "0901999926"), "admin", null);
+        var created = bookings.create(customer, request(today.plusDays(3)));
+        long order = Long.parseLong(created.orderId());
+        bookings.collect(staff, branch, Long.parseLong(created.bookingId()));
+        sql.update("""
+                UPDATE dbo.financial_transaction SET provider_scope='vnpay'
+                WHERE financial_transaction_id=(SELECT financial_transaction_id FROM dbo.order_collection WHERE order_id=?)
+                """, order);
+        var cash = new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Payout("cash", null, null, null);
+        var request = new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundRequest("Kiểm tra", null, cash);
+        long rejected = Long.parseLong(refunds.requestMine(customer, order, request).refundId());
+        refunds.reject(admin, rejected, new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundResultRequest("Thiếu thông tin"));
+        assertThat(refunds.mine(customer, order).get(0).payout().rejectionReason()).isEqualTo("Thiếu thông tin");
+        long id = Long.parseLong(refunds.requestMine(customer, order, request).refundId());
+        var transfer = new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Payout(
+                "transfer", "Test Bank", "001234567", "Test Name");
+        assertThat(refunds.choose(customer, order, id, transfer).payout().suffix()).isEqualTo("4567");
+        assertThat(refunds.choose(customer, order, id, cash).payout().suffix()).isNull();
+        assertThat(refunds.approve(admin, id).payout().method()).isEqualTo("cash");
+        var result = refunds.recordResult(admin, id, new RefundResultRequest(null, true));
+        assertThat(result.payout().proof()).isEqualTo("PC-HT-%06d".formatted(id));
+        assertThat(sql.queryForObject("SELECT evidence_reference FROM dbo.financial_transaction WHERE financial_transaction_id=?",
+                String.class, id)).isEqualTo(result.payout().proof());
+        assertThatThrownBy(() -> refunds.recordResult(admin, id, new RefundResultRequest(null, true)))
+                .isInstanceOf(ContractException.class);
+        assertThat(result.outcome()).isEqualTo("completed");
+        assertThat(orders.getMyOrder(customer.accountId(), order).collection().refundedAmount()).isPositive();
+    }
+
+    @Test
+    void reconciliationCountsOnlyIncomingReceiptsEvenWhenRefundsArePending() {
+        var admin = new Actor(account("admin", null, "0901999926"), "admin", null);
+        var first = new vn.edu.hsf302.pickleball.dto.PageQuery(0, 1);
+        long initial = reconciliation.listReconciliation(admin, first).totalItems();
+        var created = bookings.create(customer, request(today.plusDays(3)));
+        long order = Long.parseLong(created.orderId());
+        bookings.collect(staff, branch, Long.parseLong(created.bookingId()));
+        var request = new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundRequest("Kiểm tra", null);
+        long id = Long.parseLong(refunds.requestMine(customer, order, request).refundId());
+        sql.update("UPDATE dbo.financial_transaction SET reconciliation_status='pending' WHERE financial_transaction_id=?", id);
+        assertThat(reconciliation.listReconciliation(admin, first).totalItems()).isEqualTo(initial);
+        assertThat(refunds.mine(customer, order).get(0).outcome()).isEqualTo("reconciliation");
+        assertThatThrownBy(() -> onlinePayments.recheck(admin, id)).isInstanceOf(ContractException.class)
+                .hasMessageContaining("Quản lý hoàn tiền");
+        sql.update("UPDATE dbo.financial_transaction SET reconciliation_status='pending' WHERE context_order_id=? AND flow_kind='receipt'", order);
+        assertThat(reconciliation.listReconciliation(admin, first).totalItems()).isEqualTo(initial + 1);
+        var receipts = reconciliation.listReconciliation(admin, new vn.edu.hsf302.pickleball.dto.PageQuery(0, 100));
+        assertThat(receipts.items()).extracting("transactionId").doesNotContain(Long.toString(id));
+        assertThat(receipts.items()).anyMatch(r -> Long.toString(order).equals(r.orderId()) && !r.canRecheck());
+    }
+
+    @Test
+    void conversionRequiresEvidenceAndDoesNotPayUntilSeparateConfirmation() {
+        var admin = new Actor(account("admin", null, "0901999926"), "admin", null);
+        var created = bookings.create(customer, request(today.plusDays(3)));
+        long order = Long.parseLong(created.orderId());
+        bookings.collect(staff, branch, Long.parseLong(created.bookingId()));
+        sql.update("""
+                UPDATE dbo.financial_transaction SET provider_scope='vnpay'
+                WHERE financial_transaction_id=(SELECT financial_transaction_id FROM dbo.order_collection WHERE order_id=?)
+                """, order);
+        var req = new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundRequest("Kiểm tra", null);
+        long id = Long.parseLong(refunds.requestMine(customer, order, req).refundId());
+        refunds.approve(admin, id);
+        sql.update("""
+                UPDATE dbo.financial_transaction SET payout_method='legacy_gateway', reconciliation_status='pending'
+                WHERE financial_transaction_id=?
+                """, id);
+        var cash = new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Payout("cash", null, null, null);
+        var conversion = new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.ManualConversion(cash,"TEST-REF",true);
+        assertThatThrownBy(() -> refunds.convert(customer, id, conversion))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        assertThatThrownBy(() -> refunds.convert(admin, id,
+                new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.ManualConversion(cash,"",false)))
+                .isInstanceOf(ContractException.class);
+        var converted = refunds.convert(admin, id, conversion);
+        assertThat(converted.outcome()).isEqualTo("approved");
+        assertThat(converted.completedAmount()).isNull();
+        assertThat(converted.payout().conversionReference()).isEqualTo("TEST-REF");
+        assertThat(refunds.mine(customer, order).get(0).payout().conversionReference()).isNull();
+        var payment = new RefundResultRequest(null, true);
+        assertThat(refunds.recordResult(admin, id, payment).outcome()).isEqualTo("completed");
+        assertThatThrownBy(() -> refunds.convert(admin, id, conversion)).isInstanceOf(ContractException.class);
+    }
+
+    @Test
     void authorizedViewsResolveCustomerAndWalkInContacts() {
         sql.update("UPDATE dbo.account SET display_name = ? WHERE account_id = ?", "An", customer.accountId());
         var booked = bookings.create(customer, request(today.plusDays(1)));
@@ -82,6 +224,36 @@ class BookingLifecycleSqlServerTest {
         assertThat(detail.customerPhone()).isEqualTo("0901999921");
         assertThatThrownBy(() -> orders.getMyOrder(customer.accountId(), Long.parseLong(walkIn.orderId())))
                 .isInstanceOf(ContractException.class);
+    }
+
+    @Test
+    void staffCanMarkNoShowOnlyAfterGracePeriodAndReleaseCourt() {
+        var later = store.now().plusHours(2);
+        long upcoming = fixtureBooking(later, later.plusHours(1), "confirmed", "allocated");
+        assertThatThrownBy(() -> bookings.markNoShow(staff, branch, upcoming))
+                .isInstanceOfSatisfying(ContractException.class, error -> assertThat(error.code()).isEqualTo("CHECK_IN_WINDOW"));
+        var start = store.now().minusMinutes(20);
+        long id = fixtureBooking(start, start.plusHours(1), "confirmed", "allocated");
+        assertThatThrownBy(() -> bookings.checkIn(staff, branch, id))
+                .isInstanceOfSatisfying(ContractException.class, error -> assertThat(error.code()).isEqualTo("CHECK_IN_WINDOW"));
+        var result = bookings.markNoShow(staff, branch, id);
+        assertThat(result.status()).isEqualTo("no_show");
+        assertThat(result.courts()).isEmpty();
+        assertThat(sql.queryForObject("SELECT allocation_status FROM dbo.court_allocation WHERE booking_id=?",
+                String.class, id)).isEqualTo("released");
+    }
+
+    @Test
+    void checkoutOnlyShowsTheFinalCourtAfterReplacement() {
+        var created = bookings.create(customer, request(today.plusDays(1)));
+        long id = Long.parseLong(created.bookingId());
+        var replacement = venue.saveCourt(branch, null, new CourtRequest(type, "TV3-2", "active"));
+        bookings.replaceCourt(staff, branch, id, new ReplaceCourtRequest(Long.toString(court), replacement.courtId()));
+        bookings.collect(staff, branch, id);
+        bookings.checkIn(staff, branch, id);
+        var completed = bookings.checkOut(staff, branch, id);
+        assertThat(completed.courtCodes()).containsExactly("TV3-2");
+        assertThat(completed.courts()).hasSize(1);
     }
 
     @Test

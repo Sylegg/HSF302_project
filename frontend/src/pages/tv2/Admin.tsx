@@ -33,7 +33,7 @@ function Branches() {
   const branches = query.data ?? [];
   const [tab, setTab] = useState('list');
   const branch = branches.find(row => row.branchId === branchId);
-  const [editor, setEditor] = useState<{id?: string; name: string; operatingStatus: Active} | null>(null);
+  const [editor, setEditor] = useState<{id?: string; name: string; address?: string; operatingStatus: Active} | null>(null);
   const save = useWrite();
 
   return <div className="space-y-6">
@@ -48,7 +48,7 @@ function Branches() {
         {branches.map(row => <tr key={row.branchId}>
           <Cell>{row.name}</Cell><Cell>{stateLabel(row.operatingStatus)}</Cell>
           <Cell><div className="flex flex-wrap gap-2"><Button variant="secondary" onClick={() => {
-            save.reset(); setEditor({ id: row.branchId, name: row.name, operatingStatus: row.operatingStatus });
+            save.reset(); setEditor({ id: row.branchId, name: row.name, address: row.address ?? '', operatingStatus: row.operatingStatus });
           }}>Chỉnh sửa</Button><Button variant="ghost" onClick={() => {
             chooseBranch(row.branchId); setTab('hours');
           }}>Giờ hoạt động</Button></div></Cell>
@@ -67,6 +67,8 @@ function Branches() {
         void save.write(() => api(id ? adminBranch(id) : branchesPath, id ? 'PUT' : 'POST', payload),
           () => { setEditor(null); query.refresh(); });
       })}>
+        <TextInput label="Địa chỉ nhận tiền tại quầy" maxLength={300} value={editor.address ?? ''}
+          onChange={event => setEditor({...editor, address: event.target.value})}/>
         <TextInput label="Tên chi nhánh" required maxLength={160} value={editor.name}
           onChange={event => setEditor({...editor, name: event.target.value})}/>
         <SelectInput label="Trạng thái" options={activeOptions} value={editor.operatingStatus}

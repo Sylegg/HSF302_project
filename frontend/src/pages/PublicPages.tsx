@@ -802,20 +802,17 @@ export const AvailabilityPage: React.FC = () => {
                   rightIcon={<ArrowRight className="w-4 h-4" />}
                   onClick={() => {
                     const params = new URLSearchParams({
-                      branch: branchId,
-                      type: quoteCourtTypeId,
                       date,
-                      time: selectedStart,
-                      duration: String(durationMinutes),
-                      courts: String(courtCount),
+                      startTime: selectedStart,
+                      endTime: addMinutesToTime(selectedStart, durationMinutes),
                     });
-                    navigate(`/bookings/new?${params.toString()}`);
+                    navigate(`/availability?${params.toString()}`);
                   }}
                 >
-                  Đặt sân khung giờ này
+                  Tra cứu lịch sân thực tế
                 </Button>
                 <p className="text-[11px] text-center text-ink-secondary">
-                  Bước tiếp theo: Tùy chọn thêm HLV, thuê vợt và áp mã Voucher giảm giá.
+                  Chọn chi nhánh và kiểm tra sân trống trước khi đặt.
                 </p>
               </div>
             </div>

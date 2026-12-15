@@ -69,10 +69,10 @@ public class OnlinePaymentService {
             throw new AccessDeniedException("Chỉ Admin được đối soát.");
         }
         var receipt = ledger.findTransaction(transactionId).orElseThrow(ContractException::notFound);
-        if (!"pending".equals(receipt.reconciliationStatus())) return settlement.view(receipt);
         if (receipt.refund()) {
-            throw ContractException.stateConflict("Khoản hoàn chờ đối soát được kiểm tra qua record-result.");
+            throw ContractException.stateConflict("Vui lòng xử lý khoản hoàn tại trang Quản lý hoàn tiền.");
         }
+        if (!"pending".equals(receipt.reconciliationStatus())) return settlement.view(receipt);
         if (receipt.providerScope() == null || receipt.attemptId() == null) {
             throw ContractException.stateConflict("Khoản thu tại quầy không có nguồn cổng thanh toán để kiểm tra lại.");
         }
@@ -80,6 +80,9 @@ public class OnlinePaymentService {
             throw ContractException.temporarilyUnavailable();
         }
         AttemptRow attempt = ledger.findAttemptById(receipt.attemptId()).orElseThrow(ContractException::notFound);
+        if (!"online".equals(attempt.channel()) || attempt.providerReference() == null) {
+            throw ContractException.stateConflict("Khoản thu này không có mã giao dịch VNPay để tra cứu.");
+        }
         VerifiedPaymentNotice lookup = gateway.query(descriptor(attempt));
         return settlement.reconcile(transactionId, lookup);
     }

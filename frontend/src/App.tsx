@@ -87,9 +87,6 @@ const PaymentResultPage = lazy(() =>
 const OnsiteCollectionPage = lazy(() =>
     import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.OnsiteCollectionPage }))
 );
-const AdminReconciliationPage = lazy(() =>
-    import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.AdminReconciliationPage }))
-);
 const AdminRefundsPage = lazy(() =>
     import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.AdminRefundsPage }))
 );
@@ -264,7 +261,7 @@ export const App: React.FC = () => {
                   />
                   <Route path="/ops/service-offerings" element={<Navigate to="/ops/orders" replace />} />
 
-                  {/* TV4 Payments, Collections, Reconciliation, Refunds, Loyalty & Vouchers */}
+                  {/* TV4 Payments, Collections, Refunds, Loyalty & Vouchers */}
                   <Route path="/payment/result" element={<PaymentResultPage />} />
                   <Route
                       path="/orders/:id/payment"
@@ -273,10 +270,6 @@ export const App: React.FC = () => {
                   <Route
                       path="/ops/orders/:id/collections"
                       element={<RequireRole allow={['Staff', 'Admin']}><OnsiteCollectionPage /></RequireRole>}
-                  />
-                  <Route
-                      path="/admin/reconciliation"
-                      element={<RequireRole allow={['Admin']}><AdminReconciliationPage /></RequireRole>}
                   />
                   <Route
                       path="/admin/refunds"

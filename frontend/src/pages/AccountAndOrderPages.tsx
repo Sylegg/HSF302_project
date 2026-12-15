@@ -14,11 +14,13 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAccountSession } from '../context/foundationSessionContext';
-import { api, apiFieldErrors, apiMessage, list, localDate, opsBranch } from '../api/tv2';
+import { api, ApiError, apiFieldErrors, apiMessage, list, localDate, opsBranch } from '../api/tv2';
 import { branchOfferingsPath, branchOrdersPath, orderWork, toBranch, toManagedAccount, toOrder, toService } from '../api/tv1';
 import type { Booking } from '../api/tv3';
 import { Notice, useList, useJson, useWrite } from './tv2/Shared';
-import { syncBranchPayment, syncMyPayment, refundOutcomes, refundSources, type RefundView } from '../api/finance';
+import { PayoutFields, PickupPlace, validPayout, payoutLabel } from './RefundPayout';
+import type { Payout, Pickup } from '../api/finance';
+import { syncBranchPayment, syncMyPayment, refundOutcomes, type RefundView } from '../api/finance';
 import type { AccountRecord, LiveOrder, OfferingRecord, OrderRecord } from '../api/tv1';
 import { useBranchScope } from '../context/BranchScope';
 import {
@@ -68,9 +70,19 @@ export const AdminAccountsPage: React.FC = () => {
   const [staffName, setStaffName] = useState('');
   const [staffPhone, setStaffPhone] = useState('');
   const [staffEmail, setStaffEmail] = useState('');
-  const [staffTempPw, setStaffTempPw] = useState('CourtStaff@2026');
+  const [staffTempPw, setStaffTempPw] = useState('');
   const [staffBranch, setStaffBranch] = useState('');
   const [staffErr, setStaffErr] = useState<Record<string, string>>({});
+
+  function closeStaffForm() {
+    setCreateStaffOpen(false);
+    setStaffName('');
+    setStaffPhone('');
+    setStaffEmail('');
+    setStaffTempPw('');
+    setStaffBranch('');
+    setStaffErr({});
+  }
 
   const [detailAccount, setDetailAccount] = useState<UserAccount | null>(null);
   const [newBranch, setNewBranch] = useState('');
@@ -160,10 +172,7 @@ export const AdminAccountsPage: React.FC = () => {
         branchId: Number(staffBranch),
       });
       setAccounts(current => [toManagedAccount(created), ...current]);
-      setCreateStaffOpen(false);
-      setStaffName('');
-      setStaffPhone('');
-      setStaffEmail('');
+      closeStaffForm();
       addToast(`Đã tạo tài khoản Staff cho ${created.name || created.phone}`, 'success');
     } catch (error) {
       const fieldErrors = apiFieldErrors(error);
@@ -419,13 +428,13 @@ export const AdminAccountsPage: React.FC = () => {
         {/* Modal: Tạo Staff (chọn ĐÚNG MỘT chi nhánh) */}
         <Modal
           open={createStaffOpen}
-          onClose={() => setCreateStaffOpen(false)}
+          onClose={closeStaffForm}
           title="Tạo tài khoản Nhân viên (Staff)"
           description="Cấp tài khoản vận hành quầy lễ tân tại một chi nhánh cụ thể."
           size="lg"
           footer={
             <>
-              <Button variant="secondary" onClick={() => setCreateStaffOpen(false)}>
+              <Button variant="secondary" onClick={closeStaffForm}>
                 Hủy
               </Button>
               <Button variant="primary" loading={saving} onClick={() => void handleCreateStaff()}>
@@ -464,10 +473,12 @@ export const AdminAccountsPage: React.FC = () => {
           </div>
           <TextInput
             label="Mật khẩu khởi tạo tạm thời"
+            type="password"
+            autoComplete="new-password"
             required
             value={staffTempPw}
             onChange={(e) => setStaffTempPw(e.target.value)}
-            hint="Nhân viên sẽ đổi mật khẩu sau lần đăng nhập đầu tiên."
+            hint="Dùng mật khẩu riêng cho từng nhân viên, từ 8 đến 72 ký tự, gồm cả chữ và số."
             error={staffErr.pw}
           />
 
@@ -1137,9 +1148,12 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
    3. POPUP CHI TIẾT ORDER & XỬ LÝ DỊCH VỤ (/orders/:id & /ops/orders/:id)
       (Bao gồm: Yêu cầu dịch vụ, Xác nhận → Giao → Trả vợt từng phần, In chứng từ)
 ========================================================= */
-function CustomerRefunds({ order }: { order: LiveOrder }) {
+function CustomerRefunds({ order, onRefund }: { order: LiveOrder; onRefund: (amount: number) => void }) {
   const path = `/orders/me/${encodeURIComponent(order.id)}/refunds`;
   const history = useJson<RefundView[]>(path);
+  const pickup = useJson<Pickup>(history.data?.some(r=>r.payout?.method === 'cash') ? `/orders/${order.id}/refund-pickup` : null);
+  const [payout, setPayout] = useState<Payout>({method:'cash'});
+  const [editing, setEditing] = useState<string>();
   const action = useWrite();
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState('');
@@ -1147,6 +1161,9 @@ function CustomerRefunds({ order }: { order: LiveOrder }) {
   const rows = history.data ?? [];
   const pending = rows.some(row => !['completed', 'rejected'].includes(row.outcome));
   const completed = rows.reduce((total, row) => total + Number(row.completedAmount ?? 0), 0);
+  useEffect(() => {
+    if (completed > order.refundedAmount && completed <= order.paidAmount) onRefund(completed);
+  }, [completed, order.refundedAmount, order.paidAmount, onRefund]);
   const remaining = order.paidAmount - Math.max(order.refundedAmount, completed);
   const reason = category === 'Khác' ? detail.trim() : category;
   const canRequest = history.data && !pending && remaining > 0;
@@ -1154,12 +1171,14 @@ function CustomerRefunds({ order }: { order: LiveOrder }) {
     setOpen(false);
     setCategory('');
     setDetail('');
+    setEditing(undefined);
+    setPayout({method:'cash'});
     action.reset();
   }
   function send() {
-    if (!canRequest || !reason) return;
+    if (!canRequest || !reason || !validPayout(payout)) return;
     void action.write(async () => {
-      try { await api<RefundView>(path, 'POST', { reason }); }
+      try { await api<RefundView>(path, 'POST', { reason, payout }); }
       finally { history.refresh(); }
     }, close);
   }
@@ -1178,17 +1197,28 @@ function CustomerRefunds({ order }: { order: LiveOrder }) {
           <span>{refundOutcomes[row.outcome] ?? 'Đang kiểm tra'}</span>
           <span>{formatVND(Number(row.completedAmount ?? row.requestedAmount))}</span>
         </div>
-        <p className="text-xs text-ink-secondary">#{row.refundId} · {refundSources[row.source ?? ''] || 'Hoàn tiền'}
-          {row.requestedAt && ' · ' + new Date(row.requestedAt).toLocaleString('vi-VN', {timeZone: 'Asia/Ho_Chi_Minh'})}</p>
+        {row.requestedAt && <p className="text-xs text-ink-secondary">{new Date(row.requestedAt).toLocaleDateString('vi-VN')}</p>}
+        <p>{payoutLabel(row)}</p>
+        {row.payout?.method === 'cash' && ['requested','approved'].includes(row.outcome) && <PickupPlace pickup={pickup.data}/>}
         {row.reason && <p className="break-words">{row.reason}</p>}
-        {row.outcome === 'rejected' && <p className="text-ink-secondary">Liên hệ quầy và cung cấp mã yêu cầu #{row.refundId} nếu cần giải thích thêm.</p>}
+        {row.payout?.rejectionReason && <p className="break-words">Lý do từ chối · {row.payout.rejectionReason}</p>}
+        {row.payout?.processedAt && <p className="text-xs">Xử lý lúc {new Date(row.payout.processedAt).toLocaleString('vi-VN')}</p>}
+        {row.outcome === 'requested' && row.source !== 'admin' && (editing === row.refundId ? <>
+          <PayoutFields orderId={order.id} value={payout} onChange={setPayout}/>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" disabled={action.pending} onClick={close}>Bỏ qua</Button>
+            <Button size="sm" loading={action.pending} disabled={!validPayout(payout)} onClick={()=>void action.write(
+              ()=>api(`${path}/${row.refundId}/payout`, 'POST', payout), ()=>{close();history.refresh();})}>Lưu cách nhận</Button>
+          </div>
+        </> : <Button size="sm" variant="secondary" onClick={()=>{setPayout({method:row.payout?.method==='transfer'?'transfer':'cash'});setEditing(row.refundId);}}>Đổi cách nhận</Button>)}
+
+        {row.outcome === 'reconciliation' && <p>Chi nhánh đang kiểm tra khoản hoàn. Bạn không cần gửi lại yêu cầu.</p>}
       </div>)}
     </div>
-    {pending && <p className="text-ink-secondary">Yêu cầu đang được xử lý. Chỉ khi có xác nhận trả tiền, trạng thái mới chuyển sang “Đã hoàn”.</p>}
     {canRequest && (!open ? <Button fullWidth variant="secondary" onClick={() => setOpen(true)}>Yêu cầu hoàn tiền</Button>
       : <div className="space-y-3">
         <p>Số tiền đề nghị hoàn <strong>{formatVND(remaining)}</strong></p>
-        <p className="text-ink-secondary">Yêu cầu này giữ nguyên lịch sân. Admin sẽ kiểm tra trước khi duyệt. Nếu muốn hủy sân, hãy vào Lịch đặt sân của tôi.</p>
+        <p className="text-ink-secondary">Lịch sân vẫn được giữ khi bạn gửi yêu cầu.</p>
         <label className="block font-medium">Lý do
           <select className="mt-1 w-full rounded-md border border-line bg-white p-2" value={category}
             onChange={event => setCategory(event.target.value)}>
@@ -1201,9 +1231,10 @@ function CustomerRefunds({ order }: { order: LiveOrder }) {
           <textarea className="mt-1 w-full rounded-md border border-line p-2" value={detail} maxLength={500}
             placeholder="Không nhập số thẻ, mật khẩu hoặc OTP" onChange={event => setDetail(event.target.value)} />
         </label>}
+        <PayoutFields orderId={order.id} value={payout} onChange={setPayout}/>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="secondary" disabled={action.pending} onClick={close}>Đóng</Button>
-          <Button size="sm" loading={action.pending} disabled={!reason} onClick={send}>Gửi yêu cầu</Button>
+          <Button size="sm" loading={action.pending} disabled={!reason || !validPayout(payout)} onClick={send}>Gửi yêu cầu</Button>
         </div>
       </div>)}
   </section>;
@@ -1230,6 +1261,7 @@ export const OrderDetailModal: React.FC<{
   const [customerOfferings, setCustomerOfferings] = useState<OfferingRecord[]>([]);
   const [customerCart, setCustomerCart] = useState<Record<string, number>>({});
   const [customerRequestOpen, setCustomerRequestOpen] = useState(false);
+  const [orderRevision, setOrderRevision] = useState(0);
 
   useEffect(() => {
     if (!accountSession || accountSession.loading || !id) return;
@@ -1237,6 +1269,8 @@ export const OrderDetailModal: React.FC<{
     setLoading(true);
     setApiError('');
     setOrder(null);
+    setCustomerRequestOpen(false);
+    setCustomerCart({});
 
     if (role === 'Customer') {
       Promise.all([
@@ -1304,7 +1338,7 @@ export const OrderDetailModal: React.FC<{
     }
 
     return () => controller.abort();
-  }, [accountSession?.account?.staffBranchId, accountSession?.loading, id, requestedBranchId, role]);
+  }, [accountSession?.account?.staffBranchId, accountSession?.loading, id, requestedBranchId, role, orderRevision]);
 
   const isStaffOrAdmin = role === 'Staff' || role === 'Admin';
   const branchName = order ? nameOf(order.branchId) : '';
@@ -1347,7 +1381,12 @@ export const OrderDetailModal: React.FC<{
         navigate(`/orders/${created.id}`);
       }
     } catch (error) {
-      setApiError(apiMessage(error));
+      if (error instanceof ApiError && error.status === 409) {
+        addToast('Không thể thêm dịch vụ. Đang tải lại trạng thái đơn hàng.', 'warning');
+        setOrderRevision(value => value + 1);
+      } else {
+        setApiError(apiMessage(error));
+      }
     } finally {
       setSaving(false);
     }
@@ -1412,7 +1451,7 @@ export const OrderDetailModal: React.FC<{
                   Ghi thu tại quầy
                 </Button>
               )}
-              {order && role === 'Customer' && order.bookingId && (
+              {order && role === 'Customer' && order.bookingId && order.canRequestServices && (
                 <Button
                   variant={order.paymentStatus === 'unpaid' && !order.collectionUnverified ? 'secondary' : 'primary'}
                   size="sm"
@@ -1687,14 +1726,19 @@ export const OrderDetailModal: React.FC<{
                 <p>Đã thu <strong>{formatVND(order.paidAmount)}</strong> · {channelLabels[collection.channel ?? ''] || 'Chưa rõ phương thức'}</p>
                 <p className="text-xs text-ink-secondary">
                   {new Date(`${collection.recordedAt}Z`).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
-                  {' · '}Giao dịch #{collection.financialTransactionId}
+                  {role !== 'Customer' && <> · Giao dịch #{collection.financialTransactionId}</>}
                 </p>
                 <p>Tổng đã hoàn <strong>{formatVND(order.refundedAmount)}</strong></p>
               </div> : <p className="text-sm text-ink-secondary">
                 {order.collectionUnverified ? 'Chưa xác minh được khoản thu.' : 'Chưa ghi nhận khoản thu.'}
               </p>}
             </section>
-            {role === 'Customer' && collection && <CustomerRefunds key={order.id} order={order} />}
+            {role === 'Customer' && collection && <CustomerRefunds key={order.id} order={order} onRefund={amount => {
+              const updated: LiveOrder = { ...order, refundedAmount: amount, collection: { ...collection, refundedAmount: amount },
+                paymentStatus: amount >= order.paidAmount ? 'refunded' : 'partially_refunded' };
+              setOrder(updated);
+              onOrderUpdated?.(updated);
+            }} />}
           </div>
         </div>
           </div>
@@ -1702,7 +1746,7 @@ export const OrderDetailModal: React.FC<{
       </Modal>
 
       {/* Sub-Modal: Yêu cầu dịch vụ bổ sung */}
-      {order && (
+      {order?.canRequestServices && role === 'Customer' && (
         <Modal
           open={customerRequestOpen}
           onClose={() => setCustomerRequestOpen(false)}
@@ -1718,6 +1762,7 @@ export const OrderDetailModal: React.FC<{
             </>
           }
         >
+          {apiError && <InlineBanner tone="danger" title="Không thể thêm dịch vụ" description={apiError} />}
           {customerAvailableServices.length === 0 ? (
             <p className="text-sm text-ink-secondary">Chi nhánh hiện chưa có dịch vụ khả dụng.</p>
           ) : customerAvailableServices.map(service => {

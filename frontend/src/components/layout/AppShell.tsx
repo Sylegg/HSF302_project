@@ -13,7 +13,6 @@ import {
   ChevronRight,
   ClipboardList,
   CreditCard,
-  FileCheck2,
   Layers,
   LayoutDashboard,
   Lock,
@@ -197,7 +196,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       title: 'Tài chính',
       items: [
         { to: role === 'Admin' ? '/admin/reports' : '/ops/reports', label: 'Báo cáo doanh thu', icon: BarChart3, roles: ['Staff', 'Admin'] },
-        { to: '/admin/reconciliation', label: 'Đối soát thanh toán', icon: FileCheck2, roles: ['Admin'] },
         { to: '/admin/refunds', label: 'Quản lý hoàn tiền', icon: RefreshCcw, roles: ['Admin'] },
         { to: '/admin/voucher-offers', label: 'Quản lý voucher', icon: Ticket, roles: ['Admin'] },
       ],

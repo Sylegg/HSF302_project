@@ -39,28 +39,25 @@ public class PaymentServiceImpl implements PaymentService {
         if (actor == null || !"admin".equals(actor.role())) {
             throw new AccessDeniedException("Chỉ Admin được xem đối soát.");
         }
-        var pending = transactions.findByReconciliationStatus(ReconciliationStatus.PENDING,
+        var pending = transactions.findByFlowKindAndReconciliationStatus(FlowKind.RECEIPT, ReconciliationStatus.PENDING,
                 PageRequest.of(page.page(), page.size(), Sort.by("recordedAt", "id")));
         return new PageView<>(pending.map(this::view).getContent(), pending.getNumber(), pending.getSize(),
                 pending.getTotalElements());
     }
 
     private ReconciliationView view(FinancialTransaction transaction) {
-        Long orderId = orderOf(transaction);
+        PaymentAttempt attempt = transaction.getPaymentAttemptId() == null ? null
+                : attempts.findById(transaction.getPaymentAttemptId()).orElse(null);
+        Long orderId = transaction.getContextOrderId();
+        if (orderId == null && attempt != null) orderId = attempt.getOrderId();
+        if (orderId == null) orderId = collections.findByFinancialTransactionId(transaction.getId())
+                .map(OrderCollection::getOrderId).orElse(null);
+        boolean vnpay = "vnpay".equals(transaction.getProviderScope());
+        String channel = attempt != null ? attempt.getChannel().code() : vnpay ? "online" : null;
         return new ReconciliationView(transaction.getId().toString(), orderId == null ? null : orderId.toString(),
                 transaction.getAmountObserved() == null ? null : transaction.getAmountObserved().toPlainString(),
-                transaction.getCurrency(), transaction.getReconciliationStatus().code());
-    }
-
-    /** context_order_id first, then the attempt's Order, then the Order credited by the (original) receipt. */
-    private Long orderOf(FinancialTransaction transaction) {
-        if (transaction.getContextOrderId() != null) return transaction.getContextOrderId();
-        if (transaction.getPaymentAttemptId() != null) {
-            var attempt = attempts.findById(transaction.getPaymentAttemptId()).map(PaymentAttempt::getOrderId);
-            if (attempt.isPresent()) return attempt.get();
-        }
-        long receiptId = transaction.getFlowKind() == FlowKind.REFUND
-                ? transaction.getOriginalCollectionId() : transaction.getId();
-        return collections.findByFinancialTransactionId(receiptId).map(OrderCollection::getOrderId).orElse(null);
+                transaction.getCurrency(), transaction.getReconciliationStatus().code(), channel,
+                vnpay && attempt != null && "online".equals(channel) && attempt.getProviderAttemptReference() != null,
+                transaction.getRecordedAt(), transaction.getVerificationStatus() == null ? null : transaction.getVerificationStatus().code());
     }
 }

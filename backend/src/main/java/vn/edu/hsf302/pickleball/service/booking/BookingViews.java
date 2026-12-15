@@ -67,17 +67,21 @@ public class BookingViews {
     private BookingView view(Booking b, Actor viewer, boolean detail, Map<Long, Contact> contacts) {
         var customer = b.getCustomerAccountId() == null ? null : contacts.get(b.getCustomerAccountId());
         boolean operator = viewer != null && !"customer".equals(viewer.role());
-        var allocations = sql.query("""
+        // Checkout releases all final courts together. Older releases belong to replacements or reschedules.
+        var shown = sql.query("""
+                WITH ranked AS (
+                    SELECT court_id, allocation_status, hold_expires_at,
+                           ROW_NUMBER() OVER (PARTITION BY allocation_status ORDER BY released_at DESC, allocation_id DESC) AS seq
+                    FROM dbo.court_allocation WHERE booking_id = ?
+                )
                 SELECT a.court_id, c.court_code, a.allocation_status, a.hold_expires_at
-                FROM dbo.court_allocation a JOIN dbo.court c ON c.court_id = a.court_id
-                WHERE a.booking_id = ? ORDER BY c.court_code, a.allocation_id
+                FROM ranked a JOIN dbo.court c ON c.court_id = a.court_id
+                WHERE a.allocation_status IN ('held', 'allocated', 'in_use')
+                   OR (a.allocation_status = 'released' AND a.seq <= ?)
+                ORDER BY c.court_code
                 """, (r, i) -> new Allocation(r.getLong(1), r.getString(2), r.getString(3),
-                r.getTimestamp(4) == null ? null : r.getTimestamp(4).toLocalDateTime()), b.getId());
-        var shown = allocations.stream().filter(a -> switch (a.status()) {
-            case "held", "allocated", "in_use" -> true;
-            case "released" -> b.getStatus() == BookingStatus.COMPLETED;
-            default -> false;
-        }).toList();
+                r.getTimestamp(4) == null ? null : r.getTimestamp(4).toLocalDateTime()), b.getId(),
+                b.getStatus() == BookingStatus.COMPLETED ? b.getRequestedCourtCount() : 0);
         Instant holdExpiresAt = b.getStatus() == BookingStatus.HELD
                 ? shown.stream().map(Allocation::holdExpiresAt).filter(Objects::nonNull)
                     .min(Comparator.naturalOrder()).map(BookingViews::instant).orElse(null)
