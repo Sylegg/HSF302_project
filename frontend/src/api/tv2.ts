@@ -71,11 +71,11 @@ export async function api<T>(path: string, method: Method = 'GET', data?: unknow
   if (method !== 'GET') {
     const csrf = await api<Csrf>('/auth/csrf', 'GET', undefined, signal);
     headers[csrf.headerName] = csrf.token;
-    if (data !== undefined) headers['Content-Type'] = 'application/json';
+    if (data !== undefined && !(data instanceof FormData)) headers['Content-Type'] = 'application/json';
   }
   const response = await fetch('/api/v1' + path, {
     method, headers, credentials: 'same-origin', signal,
-    body: data === undefined ? undefined : JSON.stringify(data),
+    body: data instanceof FormData ? data : data === undefined ? undefined : JSON.stringify(data),
   });
   if (!response.ok) {
     const problem: Problem | undefined = response.headers.get('content-type')?.includes('application/problem+json')
@@ -100,7 +100,7 @@ export type Account = {
   displayName: string;
   email: string;
   phone: string;
-  role: 'admin' | 'staff' | 'customer';
+  role: 'admin' | 'staff' | 'customer' | 'coach';
   branchId?: Id;
   staffBranchId?: Id;
 };

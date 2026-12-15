@@ -39,6 +39,7 @@ import vn.edu.hsf302.pickleball.service.booking.RecurringBookingService;
                 + "databaseName=HSF302_Foundation_Test(?:;(?!(?:database(?:Name)?=))[^;]+)*;?")
 class BookingLifecycleSqlServerTest {
     @Autowired JdbcTemplate sql;
+    @Autowired jakarta.persistence.EntityManager entityManager;
     @Autowired VenueStore store;
     @Autowired VenueConfigurationService venue;
     @Autowired BookingService bookings;
@@ -50,6 +51,54 @@ class BookingLifecycleSqlServerTest {
     private Actor customer;
     private Actor staff;
     private LocalDate today;
+
+    @Autowired vn.edu.hsf302.pickleball.service.coach.CoachPortal portal;
+
+    @Test
+    void completedCoachingUsesReservedMinutesAndSnapshotOnceForMultiCourtBooking() {
+        long coach = sql.queryForObject("""
+                INSERT dbo.coach(branch_id,name,coach_status,current_hourly_price)
+                OUTPUT inserted.coach_id VALUES (?, N'Coach QA','active',200000)
+                """, Long.class, branch);
+        LocalDate day = today.plusDays(1);
+        sql.update("INSERT dbo.coach_availability(coach_id,weekday,starts_at,ends_at) VALUES (?,?,'07:00','22:00')",
+                coach, day.getDayOfWeek().getValue());
+        venue.saveCourt(branch, null, new CourtRequest(type, "TV3-2", "active"));
+        var request = new BookingRequest(Long.toString(branch), type, day, "09:00", "11:00", 2, "at_venue",
+                UUID.randomUUID().toString(), new CoachSlotRequest(Long.toString(coach),
+                java.time.LocalTime.of(9,30), java.time.LocalTime.of(11,0)));
+        var result = bookings.create(customer, request);
+        sql.update("UPDATE dbo.coach SET current_hourly_price=500000 WHERE coach_id=?",coach);
+        long booking = Long.parseLong(result.bookingId());
+        sql.update("UPDATE dbo.booking SET booking_status='checked_in',checked_in_at=SYSUTCDATETIME() WHERE booking_id=?",booking);
+        entityManager.clear();
+        bookings.checkOut(staff,branch,booking);
+        entityManager.flush();
+        var rows = portal.stats(coach, day, day, "day");
+        assertThat(rows).hasSize(1);
+        assertThat(rows.getFirst()).containsEntry("sessions",1L).containsEntry("minutes",90)
+                .containsEntry("knownFeeTotal","300000.0000");
+        assertThat(portal.stats(-1,day,day,"day")).isEmpty();
+    }
+
+    @Test
+    void expiredJointHoldReleasesCourtAndCoachAndContributesNoCompletedFees() {
+        LocalDate day=today.plusDays(1);
+        long coach=sql.queryForObject("""
+                INSERT dbo.coach(branch_id,name,coach_status,current_hourly_price)
+                OUTPUT inserted.coach_id VALUES (?,N'Hold QA','active',120000)
+                """,Long.class,branch);
+        sql.update("INSERT dbo.coach_availability(coach_id,weekday,starts_at,ends_at) VALUES (?,?,'07:00','22:00')",
+                coach,day.getDayOfWeek().getValue());
+        var request=new BookingRequest(Long.toString(branch),type,day,"15:00","16:00",1,"online",
+                UUID.randomUUID().toString(),new CoachSlotRequest(Long.toString(coach),
+                java.time.LocalTime.of(15,0),java.time.LocalTime.of(16,0)));
+        long booked=Long.parseLong(bookings.create(customer,request).bookingId());
+        sql.update("UPDATE dbo.court_allocation SET hold_expires_at=DATEADD(second,-1,SYSUTCDATETIME()) WHERE booking_id=?",booked);
+        assertThat(bookings.expireOne(booked)).isTrue();
+        assertThat(sql.queryForObject("SELECT reservation_status FROM dbo.coach_reservation WHERE booking_id=?",String.class,booked)).isEqualTo("expired");
+        assertThat(portal.stats(coach,day,day,"day")).isEmpty();
+    }
 
     @BeforeEach
     void fixture() {

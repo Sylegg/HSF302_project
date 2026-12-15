@@ -19,7 +19,7 @@ import { RecurringSeriesDetailModal } from './Recurring';
 import { CoachPicker, coachQuery, noCoach, OtherTimes } from '../tv2/BookingOptions';
 import { bookingThrough } from '../tv2/availabilityState';
 
-type CoachOption = { coachId: string; name: string };
+
 
 function usePageContainerClass() {
   const session = useOptionalFoundationSession();
@@ -172,7 +172,7 @@ function NewBookingForm() {
             <TextInput label="Số sân" type="number" min={1} max={20} value={courtCount}
               onChange={e => setCourts(e.target.value)} required />
           </div>
-          <CoachPicker branch={branchId} start={startTime} end={endTime} choice={coach} change={setCoach} />
+          <CoachPicker branch={branchId} date={date} start={startTime} end={endTime} choice={coach} change={setCoach} />
           <Notice error={wallet.error} retry={wallet.refresh} />
           <Notice error={offers.error} retry={offers.refresh} />
           <SelectInput label="Voucher trong ví" value={selected?.voucherId ?? ''}
@@ -641,32 +641,25 @@ export function BookingDetailModal({
 
 /** Đặt HLV bổ sung trong khoảng thời gian của một Booking đã xác nhận. */
 function AttachCoach({ booking, operator, onDone }: { booking: Booking; operator: boolean; onDone: () => void }) {
-  const result = useJson<CoachOption[]>(bookBranch(booking.branchId) + '/bookable-coaches');
+  const [choice, setChoice] = useState({...noCoach, startTime:booking.slot.startTime, endTime:booking.slot.endTime});
+  const [available,setAvailable] = useState(false);
   const save = useWrite();
   const [done, setDone] = useState(false);
-
-  /** Gửi khung giờ thuê và tải lại thông tin Booking sau khi lưu. */
   function attach(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const payload = Object.fromEntries(new FormData(event.currentTarget));
+    if (!available || !choice.coachId) return;
     const base = operator ? opsBranch(booking.branchId) : '';
-    void save.write(() => api(base + '/bookings/' + booking.bookingId + '/coach', 'POST', payload),
+    void save.write(() => api(base + '/bookings/' + booking.bookingId + '/coach', 'POST', choice),
       () => { setDone(true); onDone(); });
   }
-
-  return <DataPanel {...result}>
-    {!!result.data?.length && <form className="card-surface space-y-3 p-5" onSubmit={attach}>
-      <h2 className="font-semibold">Thuê HLV</h2>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <SelectInput label="HLV" name="coachId" options={result.data.map(coach => ({ value: coach.coachId, label: coach.name }))} />
-        <TextInput label="Bắt đầu" name="startTime" type="time" defaultValue={booking.slot.startTime} required />
-        <TextInput label="Kết thúc" name="endTime" type="time" defaultValue={booking.slot.endTime} required />
-      </div>
-      <Notice error={save.error} />
-      {done && <p role="status">Đã lưu lượt thuê HLV.</p>}
-      <Button type="submit" loading={save.pending}>Đặt HLV</Button>
-    </form>}
-  </DataPanel>;
+  return <form className="card-surface space-y-3 p-5" onSubmit={attach}>
+    <h2 className="font-semibold">Thuê HLV</h2>
+    <CoachPicker branch={booking.branchId} date={booking.slot.date} start={booking.slot.startTime}
+      end={booking.slot.endTime} choice={choice} change={setChoice} onAvailability={setAvailable}/>
+    <Notice error={save.error}/>
+    {done && <p role="status">Đã lưu lượt thuê HLV.</p>}
+    <Button type="submit" loading={save.pending} disabled={!available}>Đặt HLV</Button>
+  </form>;
 }
 
 function BookingPriceSummary({ booking }: { booking: Booking }) {

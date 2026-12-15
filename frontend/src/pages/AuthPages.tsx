@@ -44,7 +44,8 @@ const secondsUntil = (expiresAt?: string) => {
   return Number.isFinite(timestamp) ? Math.max(0, Math.ceil((timestamp - Date.now()) / 1000)) : 0;
 };
 
-function toAppRole(role: Account['role']): 'Admin' | 'Staff' | 'Customer' {
+function toAppRole(role: Account['role']): 'Admin' | 'Staff' | 'Customer' | 'Coach' {
+  if (role === 'coach') return 'Coach';
   if (role === 'admin') return 'Admin';
   if (role === 'staff') return 'Staff';
   return 'Customer';
@@ -141,7 +142,7 @@ export const LoginPage: React.FC = () => {
           && /^\/(bookings|recurring)\/new(?:\?|$)/.test(bookingReturnTo)) {
         navigate(bookingReturnTo, { replace: true });
       } else {
-        navigate(nextRole === 'Admin' || nextRole === 'Staff' ? '/ops/dashboard' : '/', {
+        navigate(nextRole === 'Coach' ? '/coach' : nextRole === 'Admin' || nextRole === 'Staff' ? '/ops/dashboard' : '/', {
           replace: true,
         });
       }

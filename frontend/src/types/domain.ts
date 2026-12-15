@@ -1,4 +1,4 @@
-export type UserRole = 'Guest' | 'Customer' | 'Staff' | 'Admin';
+export type UserRole = 'Guest' | 'Customer' | 'Staff' | 'Admin' | 'Coach';
 
 export type SimPageState = 'normal' | 'loading' | 'empty' | '403' | '404' | '409';
 
@@ -124,7 +124,7 @@ export interface UserAccount {
   name: string;
   phone: string;
   email: string;
-  role: 'Customer' | 'Staff' | 'Admin';
+  role: 'Customer' | 'Staff' | 'Admin' | 'Coach';
   branchId?: string; // Mandatory for Staff
   status: 'active' | 'pending_verify' | 'locked';
   emailVerifiedAt?: string | null;

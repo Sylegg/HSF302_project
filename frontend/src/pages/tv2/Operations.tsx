@@ -313,7 +313,7 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
           </div>
         )}
 
-        {canBook && slot && quoteRequested && <CoachPicker branch={branchId} start={slot.startTime}
+        {canBook && slot && quoteRequested && <CoachPicker branch={branchId} date={slot.date} start={slot.startTime}
           end={slot.endTime} choice={coach} change={setCoach} />}
         {quote.loading && <p role="status" className="text-sm text-ink-secondary">Đang kiểm tra sân và biểu giá…</p>}
         <Notice error={quote.error} retry={quote.refresh} role={role}/>

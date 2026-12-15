@@ -10,7 +10,7 @@ import type { Page } from '../api/tv2';
 import { Notice, useJson } from './tv2/Shared';
 import { formatNumber } from '../utils/format';
 
-const ROLE_LABEL = { Admin: 'Quản trị viên', Staff: 'Nhân viên chi nhánh', Customer: 'Khách hàng' } as const;
+const ROLE_LABEL = { Coach: 'Huấn luyện viên', Admin: 'Quản trị viên', Staff: 'Nhân viên chi nhánh', Customer: 'Khách hàng' } as const;
 
 const InfoRow: React.FC<{ icon: React.ReactNode; label: string; value: string }> = ({ icon, label, value }) => (
   <div className="flex items-center gap-3 py-3 border-b border-line last:border-b-0">

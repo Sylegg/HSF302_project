@@ -1,4 +1,4 @@
-import { tv2DemoLoginPath, useOptionalFoundationSession } from '../../context/foundationSessionContext';
+import { tv2DemoLoginPath, useAccountSession, useOptionalFoundationSession } from '../../context/foundationSessionContext';
 import { useBranchScope } from '../../context/BranchScope';
 import { ProfileMenu } from './ProfileMenu';
 import React, { useEffect, useRef, useState } from 'react';
@@ -91,12 +91,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   } = useApp();
 
   const session = useOptionalFoundationSession();
+  const identity = useAccountSession();
   const { branchId: scopedBranchId, nameOf } = useBranchScope();
   const account = session?.account;
   const livePage = session !== null;
   const location = useLocation();
   const pathname = location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
-  const labels = {admin: 'Admin', staff: 'Staff', customer: 'Customer'} as const;
+  const labels = {coach: 'Coach', admin: 'Admin', staff: 'Staff', customer: 'Customer'} as const;
   const role: UserRole = account ? labels[account.role] : demoRole;
   const navigate = useNavigate();
 
@@ -213,6 +214,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setQuickSearch('');
   };
 
+  if (role === 'Coach') return <div className="min-h-screen bg-slate-50"><header className="bg-white border-b px-6 py-4 flex justify-between"><a href="/coach" className="font-bold text-brand">CourtLine · Huấn luyện viên</a><button onClick={async () => { await identity?.logout(); navigate('/login'); }}>Đăng xuất</button></header>{children}</div>;
   return (
     <div className="min-h-screen flex flex-col bg-canvas text-ink">
       {/* Skip to Main Content Link for Keyboard Accessibility */}

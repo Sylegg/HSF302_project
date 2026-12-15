@@ -10,6 +10,9 @@ import org.springframework.data.repository.query.Param;
 import vn.edu.hsf302.pickleball.entity.account.Account;
 
 public interface AccountRepository extends JpaRepository<Account, Long> {
+    @org.springframework.data.jpa.repository.Query(value = "SELECT COUNT(*) FROM dbo.coach WHERE coach_id=:id AND coach_status='active'", nativeQuery = true)
+    int activeCoach(@org.springframework.data.repository.query.Param("id") Long id);
+
     interface CustomerStats {
         Long getAccountId();
         Long getPoints();
