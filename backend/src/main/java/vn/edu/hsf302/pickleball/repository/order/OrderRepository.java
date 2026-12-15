@@ -11,6 +11,29 @@ import vn.edu.hsf302.pickleball.entity.order.Order;
 
 public interface OrderRepository extends JpaRepository<Order, Long> {
 
+    interface OrderInfo {
+        Long getOrderId();
+        String getCustomerName();
+        String getCustomerPhone();
+        java.math.BigDecimal getVoucherDiscount();
+    }
+
+    @Query(value = """
+            SELECT o.order_id AS orderId,
+                   CASE WHEN o.customer_account_id IS NOT NULL THEN a.display_name COLLATE DATABASE_DEFAULT
+                        ELSE COALESCE(o.service_guest_name COLLATE DATABASE_DEFAULT, b.walk_in_name) END AS customerName,
+                   CASE WHEN o.customer_account_id IS NOT NULL THEN a.phone_normalized COLLATE DATABASE_DEFAULT
+                        ELSE COALESCE(o.service_guest_phone COLLATE DATABASE_DEFAULT, b.walk_in_phone) END AS customerPhone,
+                   (SELECT SUM(v.discount_snapshot) FROM dbo.voucher_usage u
+                    JOIN dbo.voucher v ON v.voucher_id = u.voucher_id
+                    WHERE u.order_id = o.order_id AND u.usage_status IN ('held','used','restored')) AS voucherDiscount
+            FROM dbo.orders o
+            LEFT JOIN dbo.account a ON a.account_id = o.customer_account_id
+            LEFT JOIN dbo.booking b ON b.booking_id = o.booking_id AND b.branch_id = o.branch_id
+            WHERE o.order_id IN (:ids)
+            """, nativeQuery = true)
+    List<OrderInfo> findOrderInfo(@Param("ids") List<Long> ids);
+
     List<Order> findByBranchIdOrderByCreatedAtDesc(Long branchId);
 
     List<Order> findByBookingIdOrderByCreatedAtAsc(Long bookingId);

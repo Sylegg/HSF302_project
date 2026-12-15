@@ -235,11 +235,13 @@ function BookingModal({cell, bookingId, onClose, onOpen}: {cell: ScheduleCell; b
         <div className="flex justify-between"><span className="text-ink-secondary">Trạng thái</span>
           <span>{booking.data.status === 'checked_in' && allocation?.status !== 'in_use'
             ? 'Đã check-in' : STATUS_LABEL[booking.data.status]}</span></div>
-        {booking.data.walkInName && <div className="flex justify-between"><span className="text-ink-secondary">Khách hàng</span>
-          <span className="font-semibold">{booking.data.walkInName}</span></div>}
-        {booking.data.walkInPhone && <div className="flex justify-between"><span className="text-ink-secondary">Số điện thoại</span>
-          <span className="font-semibold">{booking.data.walkInPhone}</span></div>}
-        {booking.data.total && <div className="flex justify-between"><span className="text-ink-secondary">Tổng giá trị</span>
+        {(booking.data.customerName || booking.data.walkInName) && <div className="flex justify-between"><span className="text-ink-secondary">Khách hàng</span>
+          <span className="font-semibold">{booking.data.customerName || booking.data.walkInName}</span></div>}
+        {(booking.data.customerPhone || booking.data.walkInPhone) && <div className="flex justify-between"><span className="text-ink-secondary">Số điện thoại</span>
+          <span className="font-semibold">{booking.data.customerPhone || booking.data.walkInPhone}</span></div>}
+        <div className="flex justify-between"><span className="text-ink-secondary">Thanh toán</span>
+          <span>{booking.data.paid ? 'Đã thu' : 'Chưa thu'} · {booking.data.collectionMode === 'online' ? 'Trực tuyến' : 'Tại sân'}</span></div>
+        {booking.data.total && <div className="flex justify-between"><span className="text-ink-secondary">Giá trị đơn chính</span>
           <span className="font-bold text-brand">{vnd(booking.data.total)}</span></div>}
       </div>}
     </DataPanel>

@@ -30,7 +30,7 @@ public class PaymentLedgerStore {
             financial_transaction_id, payment_attempt_id, context_order_id, original_collection_id,
             approved_by_account_id, provider_scope, external_reference, flow_kind, requested_refund_amount,
             amount_observed, currency, verification_status, reconciliation_status, evidence_reference,
-            recorded_at, approved_at, completed_at
+            recorded_at, approved_at, completed_at, refund_source, refund_reason
             """;
 
     private final JdbcTemplate sql;
@@ -53,7 +53,7 @@ public class PaymentLedgerStore {
                                  Long approvedBy, String providerScope, String externalReference, String flowKind,
                                  BigDecimal requestedRefundAmount, BigDecimal amountObserved, String currency,
                                  String verificationStatus, String reconciliationStatus, String evidenceReference,
-                                 Instant recordedAt, Instant approvedAt, Instant completedAt) {
+                                 Instant recordedAt, Instant approvedAt, Instant completedAt, String refundSource, String refundReason) {
         public boolean refund() { return "refund".equals(flowKind); }
         public boolean completed() { return completedAt != null; }
         public boolean rejected() { return "rejected".equals(verificationStatus); }
@@ -173,12 +173,12 @@ public class PaymentLedgerStore {
                 """, Long.class, orderId).isEmpty();
     }
 
-    /** True while an online attempt requested after the cutoff is still pending (its URL may still be paid). */
-    public boolean hasLivePendingOnlineAttempt(long orderId, LocalDateTime requestedAfterUtc) {
-        return !sql.queryForList("""
-                SELECT TOP 1 payment_attempt_id FROM dbo.payment_attempt
+    public Optional<AttemptRow> findLivePendingOnlineAttempt(long orderId, LocalDateTime requestedAfterUtc) {
+        return sql.query("SELECT TOP 1 " + ATTEMPT_COLUMNS + """
+                 FROM dbo.payment_attempt
                 WHERE order_id = ? AND channel = 'online' AND attempt_status = 'pending' AND requested_at > ?
-                """, Long.class, orderId, requestedAfterUtc).isEmpty();
+                ORDER BY requested_at DESC, payment_attempt_id DESC
+                """, PaymentLedgerStore::attempt, orderId, requestedAfterUtc).stream().findFirst();
     }
 
     /** Pending online attempts requested inside [after, before], newest first so fresh payments are never starved. */
@@ -323,13 +323,22 @@ public class PaymentLedgerStore {
         return value == null ? 0 : value;
     }
 
-    public long insertRefund(long receiptId, long orderId, BigDecimal requestedAmount, String currency) {
+    public List<TransactionRow> refundsForOrder(long orderId) {
+        return sql.query("SELECT " + TRANSACTION_COLUMNS + """
+                 FROM dbo.financial_transaction WHERE context_order_id = ? AND flow_kind = 'refund'
+                 ORDER BY financial_transaction_id DESC
+                """, PaymentLedgerStore::transaction, orderId);
+    }
+
+    public long insertRefund(long receiptId, long orderId, BigDecimal requestedAmount, String currency,
+                             String source, String reason) {
         return sql.queryForObject("""
                 INSERT dbo.financial_transaction (context_order_id, original_collection_id, flow_kind,
-                    requested_refund_amount, currency, verification_status, reconciliation_status, recorded_at)
+                    requested_refund_amount, currency, verification_status, reconciliation_status, recorded_at,
+                    refund_source, refund_reason)
                 OUTPUT INSERTED.financial_transaction_id
-                VALUES (?, ?, 'refund', ?, ?, 'unverified', 'not_required', CONVERT(datetime2(3), SYSUTCDATETIME()))
-                """, Long.class, orderId, receiptId, requestedAmount, currency);
+                VALUES (?, ?, 'refund', ?, ?, 'unverified', 'not_required', CONVERT(datetime2(3), SYSUTCDATETIME()), ?, ?)
+                """, Long.class, orderId, receiptId, requestedAmount, currency, source, reason);
     }
 
     public boolean approveRefund(long refundId, long adminAccountId) {
@@ -412,7 +421,8 @@ public class PaymentLedgerStore {
                 row.getBigDecimal("requested_refund_amount"), row.getBigDecimal("amount_observed"),
                 row.getString("currency").trim(), row.getString("verification_status"),
                 row.getString("reconciliation_status"), row.getString("evidence_reference"),
-                instant(row, "recorded_at"), instant(row, "approved_at"), instant(row, "completed_at"));
+                instant(row, "recorded_at"), instant(row, "approved_at"), instant(row, "completed_at"),
+                row.getString("refund_source"), row.getString("refund_reason"));
     }
 
     private static Instant instant(ResultSet row, String column) throws SQLException {

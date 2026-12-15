@@ -4,6 +4,12 @@ const vndFormatter = new Intl.NumberFormat('vi-VN', {
   maximumFractionDigits: 0,
 });
 
+export const orderCode = (id: string | number) => 'ORD-' + id;
+export const orderStatusLabels: Record<string, string> = {
+  draft: 'Nháp', awaiting_collection: 'Chờ thu', collected: 'Đã thu',
+  completed: 'Hoàn tất', cancelled: 'Đã hủy',
+};
+
 export const bookingCode = (id: string | number) => 'BK-' + String(id).padStart(6, '0');
 export const seriesCode = (id: string | number) => 'LD-' + String(id).padStart(6, '0');
 

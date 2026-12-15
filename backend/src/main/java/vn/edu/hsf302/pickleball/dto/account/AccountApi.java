@@ -119,7 +119,9 @@ public final class AccountApi {
             String phone,
             String email,
             String status,
-            LocalDateTime emailVerifiedAt
+            LocalDateTime emailVerifiedAt,
+            Long loyaltyPoints,
+            Long totalBookings
     ) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

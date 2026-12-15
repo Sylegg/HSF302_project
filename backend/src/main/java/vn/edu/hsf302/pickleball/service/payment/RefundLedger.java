@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -47,40 +48,43 @@ public class RefundLedger {
         return new PageView<>(items, page.page(), page.size(), ledger.countRefunds());
     }
 
+    @Transactional(readOnly = true)
+    public List<RefundView> mine(long orderId, long customerId) {
+        ledger.findOrder(orderId).filter(o -> Long.valueOf(customerId).equals(o.customerAccountId()))
+                .orElseThrow(ContractException::notFound);
+        return ledger.refundsForOrder(orderId).stream().map(row -> view(row, "customer".equals(row.refundSource()))).toList();
+    }
+
     @Transactional
-    public RefundView request(long orderId, BigDecimal requestedAmount) {
-        ledger.lockOrder(orderId).orElseThrow(ContractException::notFound);
+    public RefundView request(long orderId, BigDecimal requestedAmount, String reason, Long customerId) {
+        ledger.lockOrder(orderId).filter(o -> customerId == null || customerId.equals(o.customerAccountId()))
+                .orElseThrow(ContractException::notFound);
         long receiptId = ledger.collectionOf(orderId)
                 .orElseThrow(() -> ContractException.stateConflict("Order chưa có khoản thu hợp lệ để hoàn."));
         TransactionRow receipt = ledger.lockTransaction(receiptId).orElseThrow(ContractException::notFound);
         BigDecimal remaining = receipt.amountObserved().subtract(ledger.committedRefunds(receiptId));
+        if (customerId != null && ledger.openRefunds(receiptId) > 0) {
+            throw ContractException.stateConflict("Đơn này đã có yêu cầu hoàn tiền đang xử lý.");
+        }
         BigDecimal amount = requestedAmount == null ? remaining : requestedAmount;
         if (remaining.signum() <= 0) throw ContractException.stateConflict("Order không còn số tiền đủ điều kiện hoàn.");
         if (amount.signum() <= 0 || amount.compareTo(remaining) > 0) {
             throw ContractException.validation("Số tiền hoàn phải dương và không vượt " + remaining.toPlainString()
                     + " " + receipt.currency() + ".");
         }
-        long refundId = ledger.insertRefund(receiptId, orderId, amount, receipt.currency());
+        long refundId = ledger.insertRefund(receiptId, orderId, amount, receipt.currency(),
+                customerId == null ? "admin" : "customer", reason);
         return view(ledger.findTransaction(refundId).orElseThrow());
     }
 
-    /**
-     * Called from the Booking cancellation transaction (BR full refund before 24 hours). A principal Order marked
-     * collected without a receipt (legacy front-desk flow) cannot carry a refund row and is only logged.
-     */
+    /** Missing payment data must roll back cancellation instead of silently losing a refund. */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void requestForBooking(long bookingId, BigDecimal amount) {
-        Long orderId = ledger.principalOrderOfBooking(bookingId).orElse(null);
-        if (orderId == null) {
-            LOG.warn("Refund for booking {} skipped: no principal order", bookingId);
-            return;
-        }
-        ledger.lockOrder(orderId);
-        Long receiptId = ledger.collectionOf(orderId).orElse(null);
-        if (receiptId == null) {
-            LOG.warn("Refund for booking {} needs manual handling: order {} has no recorded receipt", bookingId, orderId);
-            return;
-        }
+    public void requestForBooking(long bookingId, BigDecimal amount, String reason) {
+        long orderId = ledger.principalOrderOfBooking(bookingId).orElseThrow(() ->
+                ContractException.stateConflict("Chưa tìm thấy đơn đã thu. Vui lòng liên hệ quầy trước khi hủy."));
+        ledger.lockOrder(orderId).orElseThrow(ContractException::notFound);
+        long receiptId = ledger.collectionOf(orderId).orElseThrow(() ->
+                ContractException.stateConflict("Chưa xác minh được biên nhận. Vui lòng liên hệ quầy trước khi hủy."));
         TransactionRow receipt = ledger.lockTransaction(receiptId).orElseThrow(ContractException::notFound);
         BigDecimal remaining = receipt.amountObserved().subtract(ledger.committedRefunds(receiptId));
         BigDecimal requested = amount == null ? remaining : amount.min(remaining);
@@ -88,7 +92,8 @@ public class RefundLedger {
             LOG.info("Refund for booking {} skipped: nothing left to refund on order {}", bookingId, orderId);
             return;
         }
-        ledger.insertRefund(receiptId, orderId, requested, receipt.currency());
+        ledger.insertRefund(receiptId, orderId, requested, receipt.currency(), "booking",
+                reason == null || reason.isBlank() ? "Hủy lịch đủ điều kiện hoàn tiền" : reason.strip());
     }
 
     @Transactional
@@ -227,10 +232,15 @@ public class RefundLedger {
     }
 
     static RefundView view(TransactionRow refund) {
+        return view(refund, true);
+    }
+
+    private static RefundView view(TransactionRow refund, boolean showReason) {
         return new RefundView(Long.toString(refund.transactionId()),
                 refund.contextOrderId() == null ? null : refund.contextOrderId().toString(),
                 refund.requestedRefundAmount() == null ? null : refund.requestedRefundAmount().toPlainString(),
                 refund.completed() && refund.amountObserved() != null ? refund.amountObserved().toPlainString() : null,
-                refund.currency(), outcome(refund));
+                refund.currency(), outcome(refund), refund.refundSource(), showReason ? refund.refundReason() : null,
+                refund.recordedAt());
     }
 }

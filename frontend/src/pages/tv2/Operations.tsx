@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { ArrowRight, Calendar, CalendarClock, Search } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, bookBranch, localDate, opsBranch, quotePath, vnd } from '../../api/tv2';
-import type { Account, Availability, BranchOption, Court, CourtType, DayAvailability, DayStartOption, Maintenance, Offering } from '../../api/tv2';
+import type { Account, Availability, BranchOption, Court, CourtType, DayAvailability, DayStartOption, Maintenance } from '../../api/tv2';
 import { Button, InlineBanner, SelectInput, TextInput } from '../../components/ui/Primitives';
 import { useOptionalFoundationSession } from '../../context/foundationSessionContext';
 import { useBranchScope } from '../../context/BranchScope';
@@ -13,6 +13,7 @@ import { Access, BranchSelect, Cell, VenueDataPanel as DataPanel, Heading, Venue
   submit, useJson, useList, useWrite } from './Shared';
 import { isVenueDate, onHalfHour, VenueDateInput, venueDate, VenueTimeInput } from './Fields';
 import { CoachPicker, coachQuery, noCoach, OtherTimes } from './BookingOptions';
+import { groupCourtPrices } from './priceGroups';
 import { bookingThrough, latestCapacity, selectCourtQuantity } from './availabilityState';
 
 type QuoteInput = {courtTypeId:string; date:string; startTime:string; endTime:string; courtCount:string};
@@ -276,7 +277,7 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
             {branchName && <p className="text-xs text-ink-secondary mt-0.5">{branchName}</p>}
           </div>
           <span className="px-2.5 py-1 rounded-full bg-surface-muted text-xs font-semibold text-ink num-tabular shrink-0">
-            {count ? `${count} sân` : 'Chưa chọn số sân'}{durationMinutes > 0 ? ` · ${durationMinutes}p` : ''}
+            {count ? `${count} sân` : 'Chưa chọn số sân'}{durationMinutes > 0 ? ` · ${durationMinutes} phút` : ''}
           </span>
         </div>
 
@@ -323,15 +324,23 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
 
             {quote.data.quote && (
               <div className="pt-3 border-t border-line space-y-2">
-                <ul aria-label="Chi tiết giá theo khung 30 phút" className="space-y-2">
-                  {quote.data.quote.blocks.map(block => <li key={block.startTime}
-                    className="flex flex-wrap justify-between gap-x-2 text-xs num-tabular">
-                    <span>{block.startTime}–{block.endTime}</span>
-                    <span>{block.courtCount} sân × {vnd(block.unitPrice)}</span>
-                    <strong>{vnd(block.amount)}</strong>
-                  </li>)}
+                <ul aria-label="Đơn giá thuê sân" className="space-y-2">
+                  {groupCourtPrices(quote.data.quote.blocks).map((block, _, groups) => (
+                    <li key={block.startTime} className="flex flex-wrap items-start justify-between gap-2 text-sm num-tabular">
+                      {groups.length === 1 ? <>
+                        <span className="text-ink-secondary">Đơn giá mỗi sân</span>
+                        <span className="font-medium">{vnd(block.unitPrice)} / 30 phút</span>
+                      </> : <>
+                        <div>
+                          <span>{block.startTime}–{block.endTime}</span>
+                          <p className="text-xs text-ink-secondary">{vnd(block.unitPrice)} / 30 phút / sân</p>
+                        </div>
+                        <strong>{vnd(block.amount)}</strong>
+                      </>}
+                    </li>
+                  ))}
                 </ul>
-                <div className="flex justify-between text-xs text-ink-secondary num-tabular">
+                <div className="flex justify-between text-sm text-ink-secondary num-tabular">
                   <span>Phí thuê sân</span>
                   <span className="font-medium text-ink">{vnd(quote.data.quote.courtFee)}</span>
                 </div>
@@ -446,25 +455,21 @@ export const AvailabilityPage = () => {
   );
 };
 
-export function OperatorBranch({account, children, activeOnly = false}: {
+export function OperatorBranch({account, children}: {
   account: Account;
   children: (id: string) => React.ReactNode;
-  activeOnly?: boolean;
 }) {
   const { catalog, branchId, chooseBranch } = useBranchScope();
-  const needsActiveBranch = activeOnly && account.role === 'admin';
-  const allBranches = catalog.data ?? [];
-  const choices = needsActiveBranch ? allBranches.filter(branch => branch.operatingStatus === 'active') : allBranches;
-  const id = needsActiveBranch && !choices.some(row => row.branchId === branchId) ? '' : branchId;
+  const choices = catalog.data ?? [];
   return <DataPanel {...catalog}>
-    {account.role === 'admin' && choices.length > 0 && <BranchSelect branches={choices} value={id} onChange={chooseBranch}/>}
-    {!id && (
+    {account.role === 'admin' && choices.length > 0 && <BranchSelect branches={choices} value={branchId} onChange={chooseBranch}/>}
+    {!branchId && (
       <p className="card-surface p-5 text-sm text-ink-secondary">{account.role === 'staff'
         ? 'Tài khoản chưa được phân công chi nhánh.'
         : choices.length ? 'Chọn chi nhánh khả dụng để tiếp tục.'
-        : needsActiveBranch ? 'Không có chi nhánh đang hoạt động.' : 'Chưa có chi nhánh.'}</p>
+        : 'Chưa có chi nhánh.'}</p>
     )}
-    {id && children(id)}
+    {branchId && children(branchId)}
   </DataPanel>;
 }
 
@@ -545,25 +550,4 @@ function MaintenancePanel({branchId, initial}: {branchId:string; initial?: Maint
       </DataPanel>
     </section>
   </div>;
-}
-
-export const OpsOfferingsPage = () => <Access roles={['admin','staff']} venue>{account =>
-  <section className="space-y-6">
-    <Heading title="Dịch vụ tại chi nhánh"/>
-    <OperatorBranch account={account} activeOnly>{id => <BranchOfferings key={id} id={id} role={account.role}/>}</OperatorBranch>
-  </section>}</Access>;
-function BranchOfferings({id, role}: {id:string; role:Account['role']}) {
-  const offerings = useList<Offering>(opsBranch(id) + '/operating-service-offerings');
-  return <DataPanel {...offerings} role={role}>
-    {offerings.data?.length ? (
-      <Table headings={['Dịch vụ','Đơn giá','Khả dụng']}>
-        {offerings.data.map(item => <tr key={item.offeringId}>
-          <Cell>{item.serviceName ?? `Dịch vụ #${item.serviceId}`}</Cell>
-          <Cell>{vnd(item.unitPrice)}{item.unitLabel ? ` / ${item.unitLabel}` : ''}</Cell>
-          <Cell>{item.availabilityStatus === 'available' ? 'Khả dụng' : 'Tạm ngừng'}</Cell></tr>)}
-      </Table>
-    ) : (
-      <p className="card-surface p-5 text-sm text-ink-secondary">Chi nhánh này chưa có dịch vụ được cấu hình</p>
-    )}
-  </DataPanel>;
 }

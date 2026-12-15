@@ -42,6 +42,7 @@ class BookingLifecycleSqlServerTest {
     @Autowired VenueStore store;
     @Autowired VenueConfigurationService venue;
     @Autowired BookingService bookings;
+    @Autowired vn.edu.hsf302.pickleball.service.order.OrderService orders;
     @Autowired RecurringBookingService recurring;
     private long branch;
     private long court;
@@ -64,6 +65,33 @@ class BookingLifecycleSqlServerTest {
         }
         customer = new Actor(account("customer", null, "0901999921"), "customer", null);
         staff = new Actor(account("staff", branch, "0901999922"), "staff", branch);
+    }
+
+    @Test
+    void authorizedViewsResolveCustomerAndWalkInContacts() {
+        sql.update("UPDATE dbo.account SET display_name = ? WHERE account_id = ?", "An", customer.accountId());
+        var booked = bookings.create(customer, request(today.plusDays(1)));
+        var walkIn = bookings.createWalkIn(staff, branch, new WalkInRequest(type, today.plusDays(2),
+                "18:00", "19:00", 1, "Binh", "0901999923", UUID.randomUUID().toString()));
+        var rows = orders.listBranchOrders(branch);
+        assertThat(rows).extracting(row -> row.customerName()).containsExactlyInAnyOrder("An", "Binh");
+        assertThat(orders.getBranchOrder(branch, Long.parseLong(walkIn.orderId())).customerPhone()).isEqualTo("0901999923");
+        assertThat(booked.customerPhone()).isNull();
+        var detail = bookings.get(staff, Long.parseLong(booked.bookingId()));
+        assertThat(detail.customerName()).isEqualTo("An");
+        assertThat(detail.customerPhone()).isEqualTo("0901999921");
+        assertThatThrownBy(() -> orders.getMyOrder(customer.accountId(), Long.parseLong(walkIn.orderId())))
+                .isInstanceOf(ContractException.class);
+    }
+
+    @Test
+    void paidBookingCanCheckInEarlyButCannotStartCourtUseEarly() {
+        var created = bookings.create(customer, request(today.plusDays(1)));
+        long id = Long.parseLong(created.bookingId());
+        bookings.collect(staff, branch, id);
+        assertThat(bookings.checkIn(staff, branch, id).status()).isEqualTo("checked_in");
+        assertThatThrownBy(() -> bookings.startCourtUse(staff, branch, id))
+                .isInstanceOfSatisfying(ContractException.class, e -> assertThat(e.code()).isEqualTo("COURT_USE_WINDOW"));
     }
 
     @Test

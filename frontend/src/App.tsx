@@ -78,9 +78,6 @@ const OpsSchedulePage = lazy(() =>
 const OpsMaintenancePage = lazy(() =>
     import('./pages/tv2/Operations').then((m) => ({ default: m.OpsMaintenancePage }))
 );
-const OpsOfferingsPage = lazy(() =>
-    import('./pages/tv2/Operations').then((m) => ({ default: m.OpsOfferingsPage }))
-);
 const OnlinePaymentPage = lazy(() =>
     import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.OnlinePaymentPage }))
 );
@@ -118,11 +115,20 @@ const AdminCoachesPage = lazy(() =>
     import('./pages/LiveCoachesPage').then((m) => ({ default: m.LiveCoachesPage }))
 );
 const OpsDashboardPage = lazy(() =>
-    import('./pages/LiveReportsPage').then((m) => ({ default: m.OpsDashboardPage }))
+    import('./pages/OpsDashboardPage').then((m) => ({ default: m.OpsDashboardPage }))
 );
 const ReportsPage = lazy(() =>
     import('./pages/LiveReportsPage').then((m) => ({ default: m.ReportsPage }))
 );
+
+function BranchPage({ children }: { children: React.ReactElement }) {
+  const session = useAccountSession();
+  const { pathname, search } = useLocation();
+  if (session?.account?.role === 'admin') {
+    return <Navigate replace to={pathname.replace('/ops/', '/admin/') + search} />;
+  }
+  return children;
+}
 
 const RequireRole: React.FC<{ allow: UserRole[]; children: React.ReactElement }> = ({ allow, children }) => {
   const { pathname, search } = useLocation();
@@ -256,10 +262,7 @@ export const App: React.FC = () => {
                       path="/ops/maintenance"
                       element={<RequireRole allow={['Staff', 'Admin']}><OpsMaintenancePage /></RequireRole>}
                   />
-                  <Route
-                      path="/ops/service-offerings"
-                      element={<RequireRole allow={['Staff', 'Admin']}><OpsOfferingsPage /></RequireRole>}
-                  />
+                  <Route path="/ops/service-offerings" element={<Navigate to="/ops/orders" replace />} />
 
                   {/* TV4 Payments, Collections, Reconciliation, Refunds, Loyalty & Vouchers */}
                   <Route path="/payment/result" element={<PaymentResultPage />} />
@@ -298,7 +301,7 @@ export const App: React.FC = () => {
                   />
                   <Route
                       path="/ops/tournaments"
-                      element={<RequireRole allow={['Staff', 'Admin']}><ManageTournamentLifecyclePage /></RequireRole>}
+                      element={<RequireRole allow={['Staff', 'Admin']}><BranchPage><ManageTournamentLifecyclePage /></BranchPage></RequireRole>}
                   />
                   {import.meta.env.DEV && (
                       <>
@@ -327,7 +330,7 @@ export const App: React.FC = () => {
                   />
                   <Route
                       path="/ops/reports"
-                      element={<RequireRole allow={['Staff', 'Admin']}><ReportsPage /></RequireRole>}
+                      element={<RequireRole allow={['Staff', 'Admin']}><BranchPage><ReportsPage /></BranchPage></RequireRole>}
                   />
 
                   {/* 404 Catch-all */}

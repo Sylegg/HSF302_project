@@ -42,7 +42,30 @@ public class BookingViews {
         this.orders = orders;
     }
 
+    private record Contact(long id, String name, String phone) {}
+
+    private Map<Long, Contact> contacts(List<Booking> bookings, Actor viewer) {
+        if (viewer == null || !("admin".equals(viewer.role()) || "staff".equals(viewer.role()))) return Map.of();
+        var ids = bookings.stream().map(Booking::getCustomerAccountId).filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return Map.of();
+        var query = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(sql);
+        var rows = query.query("""
+                SELECT account_id, display_name, phone_normalized FROM dbo.account WHERE account_id IN (:ids)
+                """, Map.of("ids", ids), (r, i) -> new Contact(r.getLong(1), r.getString(2), r.getString(3)));
+        return rows.stream().collect(java.util.stream.Collectors.toMap(Contact::id, c -> c));
+    }
+
+    public List<BookingView> summaries(List<Booking> bookings, Actor viewer) {
+        var contacts = contacts(bookings, viewer);
+        return bookings.stream().map(b -> view(b, viewer, false, contacts)).toList();
+    }
+
     public BookingView view(Booking b, Actor viewer, boolean detail) {
+        return view(b, viewer, detail, contacts(List.of(b), viewer));
+    }
+
+    private BookingView view(Booking b, Actor viewer, boolean detail, Map<Long, Contact> contacts) {
+        var customer = b.getCustomerAccountId() == null ? null : contacts.get(b.getCustomerAccountId());
         boolean operator = viewer != null && !"customer".equals(viewer.role());
         var allocations = sql.query("""
                 SELECT a.court_id, c.court_code, a.allocation_status, a.hold_expires_at
@@ -79,7 +102,8 @@ public class BookingViews {
                 b.getCollectionMode().code(), money(order.map(o -> o.amountDue()).orElse(b.getConfirmedTotal())), order.map(o -> o.currency()).orElse("VND"),
                 order.map(o -> Long.toString(o.orderId())).orElse(null), order.map(o -> o.status()).orElse(null),
                 order.map(o -> o.collected()).orElse(false), codes, courts, holdExpiresAt,
-                id(b.getCustomerAccountId()), b.getWalkInName(), operator ? b.getWalkInPhone() : mask(b.getWalkInPhone()),
+                id(b.getCustomerAccountId()), customer == null ? null : customer.name(),
+                customer == null ? null : customer.phone(), b.getWalkInName(), operator ? b.getWalkInPhone() : mask(b.getWalkInPhone()),
                 id(b.getOccurrenceId()), seriesId, instant(b.getConfirmedAt()), instant(b.getCheckedInAt()),
                 instant(b.getCheckedOutAt()), b.canCancel(now) && b.qualifiesForFullRefund(now),
                 detail ? priceBlocks(b.getId()) : null, detail ? history(b.getId()) : null,

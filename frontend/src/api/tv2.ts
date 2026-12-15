@@ -142,7 +142,7 @@ export type DayStartOption = {startTime: string; endTime: string; availableCourt
 export async function list<T>(path: string, signal: AbortSignal): Promise<T[]> {
   const rows: T[] = [];
   for (let page = 0; ; page++) {
-    const payload = await api<Page<T>>(`${path}?page=${page}&size=100`, 'GET', undefined, signal);
+    const payload = await api<Page<T>>(`${path}${path.includes('?') ? '&' : '?'}page=${page}&size=100`, 'GET', undefined, signal);
     rows.push(...payload.items);
     if (rows.length >= payload.totalItems || payload.items.length === 0) return rows;
   }

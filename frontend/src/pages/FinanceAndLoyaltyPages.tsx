@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import {
   applyMyVoucher,
-  approveRefund,
+  approveRefund, refundSources, refundOutcomes as REFUND_OUTCOME,
   branchOrderPath,
   branchPaymentStatusPath,
   confirmVnpayReturn,
@@ -43,13 +43,15 @@ import type {
   RefundView,
   VoucherOfferView,
 } from '../api/finance';
-import { ApiError, apiMessage } from '../api/tv2';
+import { api, apiMessage, list, type Branch } from '../api/tv2';
+import { branchOrdersPath, type OrderRecord } from '../api/tv1';
+import { orderCode, bookingCode, orderStatusLabels as ORDER_STATUS } from '../utils/format';
 import { fmtDateTime, newRequestId, STATUS_LABEL } from '../api/tv3';
 import { useApp } from '../context/AppContext';
 import { useBranchScope } from '../context/BranchScope';
 import { useAccountSession } from '../context/foundationSessionContext';
 import { formatMoneyDraft, parseMoneyDraft } from './tv2/money';
-import { DataPanel, Notice, useJson, useList, useWrite } from './tv2/Shared';
+import { DataPanel, Notice, useJson, useList, useRemote, useWrite } from './tv2/Shared';
 import {
   Button,
   HoldCountdown,
@@ -61,7 +63,55 @@ import {
   Tabs,
   TextInput,
 } from '../components/ui/Primitives';
-import { ConfirmModal, EmptyStateBox, SkeletonPageBlock } from '../components/ui/Overlays';
+import { ConfirmModal, EmptyStateBox, Modal, SkeletonPageBlock } from '../components/ui/Overlays';
+
+type AdminOrder = OrderRecord & { branchName: string };
+
+async function loadAdminOrders(path: string, signal: AbortSignal) {
+  const branches = await list<Branch>(path, signal);
+  const groups = await Promise.all(branches.map(async branch => {
+    const orders = await api<OrderRecord[]>(branchOrdersPath(branch.branchId), 'GET', undefined, signal);
+    return orders.map(order => ({ ...order, branchName: branch.name }));
+  }));
+  return groups.flat();
+}
+
+const financeSortOptions = [
+  { value: 'newest', label: 'Mới nhất' }, { value: 'oldest', label: 'Cũ nhất' },
+  { value: 'amount-desc', label: 'Số tiền giảm dần' }, { value: 'amount-asc', label: 'Số tiền tăng dần' },
+];
+
+function compareFinance(sort: string, aId: string, bId: string, aAmount?: string | null, bAmount?: string | null) {
+  if (sort === 'amount-desc') return Number(moneyApi(bAmount)) - Number(moneyApi(aAmount));
+  if (sort === 'amount-asc') return Number(moneyApi(aAmount)) - Number(moneyApi(bAmount));
+  return sort === 'oldest' ? aId.localeCompare(bId, 'vi', { numeric: true }) : bId.localeCompare(aId, 'vi', { numeric: true });
+}
+
+const financeTable = 'w-full min-w-max text-left text-sm [&_th]:px-4 [&_th]:py-3 [&_td]:px-4 [&_td]:py-3';
+
+function OrderFacts({ order, orderId }: { order?: AdminOrder; orderId?: string | null }) {
+  if (!order) return <p className="text-sm text-ink-secondary">{orderId ? 'Chưa tải được thông tin đơn liên quan.' : 'Giao dịch chưa liên kết với đơn hàng.'}</p>;
+  return <div className="rounded-control bg-surface-muted p-4">
+    <dl className="grid grid-cols-2 gap-3 text-sm">
+      <div><dt className="text-ink-secondary">Mã đơn</dt><dd><Link className="font-semibold text-brand hover:underline"
+        to={`/ops/orders/${order.id}?branchId=${encodeURIComponent(order.branchId)}`}>{orderCode(order.id)}</Link></dd></div>
+      <div><dt className="text-ink-secondary">Chi nhánh</dt><dd className="font-semibold">{order.branchName}</dd></div>
+      <div><dt className="text-ink-secondary">Khách hàng</dt><dd className="font-semibold">{order.customerName || order.serviceGuestName || 'Chưa có tên'}</dd></div>
+      <div><dt className="text-ink-secondary">Số điện thoại</dt><dd>{order.customerPhone || order.serviceGuestPhone || '—'}</dd></div>
+      <div><dt className="text-ink-secondary">Giá trị đơn</dt><dd className="font-semibold num-tabular">{showMoney(order.amountDue)}</dd></div>
+      <div><dt className="text-ink-secondary">Phương thức thu</dt><dd>{COLLECTION_LABELS[order.collection?.channel ?? ''] ?? 'Chưa xác định'}</dd></div>
+    </dl>
+  </div>;
+}
+
+function orderSearchText(order?: AdminOrder) {
+  return order ? [orderCode(order.id), order.customerName, order.serviceGuestName,
+    order.customerPhone, order.serviceGuestPhone, order.branchName].filter(Boolean).join(' ') : '';
+}
+
+const COLLECTION_LABELS: Record<string, string> = {
+  bank_transfer: 'Chuyển khoản', online: 'Thanh toán trực tuyến', cash: 'Tiền mặt',
+};
 
 const ITEM_KIND: Record<string, string> = {
   court_fee: 'Phí sân',
@@ -70,26 +120,11 @@ const ITEM_KIND: Record<string, string> = {
   sale: 'Dịch vụ bán',
 };
 
-const ORDER_STATUS: Record<string, string> = {
-  awaiting_collection: 'Chờ thu',
-  collected: 'Đã thu',
-  completed: 'Hoàn tất',
-  cancelled: 'Đã hủy',
-};
-
 const ATTEMPT_STATUS: Record<string, string> = {
   pending: 'Đang chờ cổng thanh toán',
   reconciliation: 'Chờ đối soát',
   succeeded: 'Thành công',
   failed: 'Thất bại',
-};
-
-const REFUND_OUTCOME: Record<string, string> = {
-  requested: 'Chờ duyệt',
-  approved: 'Đã duyệt',
-  reconciliation: 'Đang đối soát',
-  completed: 'Đã hoàn',
-  rejected: 'Từ chối',
 };
 
 const VNPAY_CODE: Record<string, string> = {
@@ -105,29 +140,6 @@ const POINT_KIND: Record<string, string> = {
   refund_adjustment: 'Điều chỉnh khi hoàn tiền',
 };
 
-const SANDBOX_CARDS: Record<SandboxCard, { title: string; lines: string[] }> = {
-  NCB: {
-    title: 'Thẻ ATM nội địa NCB do VNPay sandbox cấp',
-    lines: [
-      'Ngân hàng: NCB',
-      'Số thẻ: 9704198526191432198',
-      'Chủ thẻ: NGUYEN VAN A',
-      'Ngày phát hành: 07/15',
-      'OTP: 123456',
-    ],
-  },
-  INTCARD: {
-    title: 'Thẻ quốc tế do VNPay sandbox cấp',
-    lines: [
-      'Visa: 4456530000001096',
-      'Chủ thẻ: NGUYEN VAN A',
-      'Hết hạn: 12/26 · CVC: 123',
-      'Email: test@gmail.com',
-      'Địa chỉ: 22 Lang Ha, Ha Noi',
-    ],
-  },
-};
-
 const VOUCHER_STATUS: Record<string, string> = {
   available: 'Có thể dùng',
   held: 'Đang giữ cho đơn',
@@ -136,27 +148,26 @@ const VOUCHER_STATUS: Record<string, string> = {
 };
 
 function usePolledJson<T>(path: string | null, shouldPoll: (data: T | undefined) => boolean) {
-  const [tick, setTick] = useState(0);
   const [stopped, setStopped] = useState(false);
   const polls = useRef(0);
-  const remote = useJson<T>(path, tick, true);
+  const remote = useJson<T>(path, undefined, true);
+  const { refresh, refreshing, timing, error } = remote;
   const wantPoll = path !== null && shouldPoll(remote.data) && !stopped;
 
   useEffect(() => {
     polls.current = 0;
     setStopped(false);
-    setTick(0);
   }, [path]);
 
   useEffect(() => {
-    if (!wantPoll) return;
-    const timer = window.setInterval(() => {
+    if (!wantPoll || refreshing) return;
+    const timer = window.setTimeout(() => {
       polls.current += 1;
       if (polls.current >= 40) setStopped(true);
-      else setTick((n) => n + 1);
+      else refresh();
     }, 3000);
-    return () => window.clearInterval(timer);
-  }, [wantPoll]);
+    return () => window.clearTimeout(timer);
+  }, [path, wantPoll, refreshing, timing, error, refresh]);
 
   return {
     ...remote,
@@ -164,7 +175,7 @@ function usePolledJson<T>(path: string | null, shouldPoll: (data: T | undefined)
     pollAgain: () => {
       polls.current = 0;
       setStopped(false);
-      setTick((n) => n + 1);
+      refresh();
     },
   };
 }
@@ -222,6 +233,7 @@ function StatusPill({ status, labels }: { status: string; labels: Record<string,
 }
 
 function discountOf(order: OrderView) {
+  if (order.voucherDiscount != null) return Number(moneyApi(order.voucherDiscount));
   const gross = linesTotal(order.items);
   const due = Number(moneyApi(order.amountDue));
   return Math.max(0, Math.round((gross - due) * 100) / 100);
@@ -236,7 +248,7 @@ export function OnlinePaymentPage() {
   const session = useAccountSession();
   const { addToast } = useApp();
   const role = session?.account?.role;
-  const order = useJson<OrderView>(role === 'customer' && id ? myOrderPath(id) : null);
+  const order = useJson<OrderView>(role === 'customer' && id ? myOrderPath(id) : null, undefined, true);
   const status = usePolledJson<PaymentStatusView>(
     role === 'customer' && id ? paymentStatusPath(id) : null,
     (row) => row?.attemptStatus === 'pending' && row.collectionStatus !== 'collected',
@@ -256,12 +268,14 @@ export function OnlinePaymentPage() {
     return (
       <div className={pageClass(role === 'admin' || role === 'staff')}>
         <InlineBanner tone="info" title="Thanh toán online dành cho khách hàng"
-          description="Nhân viên ghi nhận tiền mặt hoặc chuyển khoản tại màn thu quầy của Order." />
+          description="Nhân viên ghi nhận tiền mặt hoặc chuyển khoản tại màn thu quầy của đơn." />
       </div>
     );
   }
 
   const saved = readOnlinePayment();
+  const pendingAttempt = status.data?.attemptStatus === 'pending';
+  const cancelled = order.data?.orderStatus === 'cancelled' || status.data?.orderStatus === 'cancelled';
   const collected = status.data?.collectionStatus === 'collected' || order.data?.orderStatus === 'collected'
     || order.data?.orderStatus === 'completed';
   const amountDue = Number(moneyApi(order.data?.amountDue));
@@ -278,13 +292,7 @@ export function OnlinePaymentPage() {
   async function payNow() {
     const same = saved?.orderId === id ? saved : null;
     let requestReference = '';
-    if (status.data?.attemptStatus === 'pending') {
-      if (!same?.requestReference) {
-        addToast('Đơn đang có giao dịch chờ. Hãy mở lại trình duyệt đã bấm thanh toán, hoặc đợi phiên hết hạn 15 phút.', 'warning');
-        return;
-      }
-      requestReference = same.requestReference;
-    } else if (same && !same.attemptId) {
+    if (!pendingAttempt && same && !same.attemptId) {
       requestReference = same.requestReference;
     } else {
       requestReference = newRequestId();
@@ -312,27 +320,28 @@ export function OnlinePaymentPage() {
     <div className={pageClass(false)}>
       <div>
         <Link to={`/orders/${id}`} className="text-xs font-semibold text-brand inline-flex items-center gap-1 hover:underline">
-          <ArrowLeft className="w-3.5 h-3.5" /> Quay lại Order #{id}
+          <ArrowLeft className="w-3.5 h-3.5" /> Quay lại đơn {orderCode(id)}
         </Link>
         <h1 className="text-2xl sm:text-[28px] font-bold text-ink mt-1">Thanh toán trực tuyến</h1>
-        <p className="text-sm text-ink-secondary">Order #{id} · Dùng thẻ test VNPay sandbox. Số thẻ chỉ nhập trên trang của VNPay.</p>
+        <p className="text-sm text-ink-secondary">Đơn {orderCode(id)} · Dùng thẻ test VNPay sandbox. Số thẻ chỉ nhập trên trang của VNPay.</p>
       </div>
-      <DataPanel {...order} refresh={() => { order.refresh(); status.refresh(); loyalty.refresh(); offers.refresh(); }}>
+      <DataPanel {...order} error={order.data ? undefined : order.error}
+        refresh={() => { order.refresh(); status.refresh(); loyalty.refresh(); offers.refresh(); }}>
         {order.data && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <section className="lg:col-span-7 space-y-4">
-              {holdEnds && !collected && (
+              {holdEnds && !collected && !cancelled && (
                 <HoldCountdown expiresAt={holdEnds} onExpire={() => { order.refresh(); status.refresh(); }} />
               )}
               <div className="card-surface p-6 space-y-4">
                 <div className="flex items-center justify-between border-b border-line pb-3">
                   <h2 className="text-base font-semibold">Các khoản trên đơn</h2>
-                  <span className="text-xs text-ink-secondary">{ORDER_STATUS[order.data.orderStatus] ?? order.data.orderStatus}</span>
+                  <span className="text-xs text-ink-secondary">{ORDER_STATUS[order.data.orderStatus] ?? 'Chưa rõ trạng thái'}</span>
                 </div>
                 <div className="divide-y divide-line text-sm">
-                  {order.data.items.map((item) => (
+                  {order.data.items.filter(item => item.fulfillmentStatus !== 'cancelled').map((item) => (
                     <div key={String(item.id)} className="py-2.5 flex justify-between gap-3 num-tabular">
-                      <span>{ITEM_KIND[item.itemKind] ?? item.itemKind} × {showQty(item.quantity)}</span>
+                      <span>{item.serviceName || ITEM_KIND[item.itemKind] || 'Dịch vụ'} × {showQty(item.quantity)}</span>
                       <span className="font-semibold">{showMoney(item.lineAmount)}</span>
                     </div>
                   ))}
@@ -347,11 +356,12 @@ export function OnlinePaymentPage() {
                     </div>
                   )}
                   <div className="flex justify-between text-base font-bold">
-                    <span>Cần thanh toán</span><span className="text-brand">{showMoney(order.data.amountDue)} {order.data.currency}</span>
+                    <span>{cancelled ? 'Giá trị đơn đã hủy' : collected ? 'Giá trị đơn đã thu' : 'Cần thanh toán'}</span>
+                    <span className="text-brand">{showMoney(order.data.amountDue)}</span>
                   </div>
                 </div>
               </div>
-              {!collected && status.data?.attemptStatus !== 'pending' && (
+              {!collected && !cancelled && !pendingAttempt && status.data?.attemptStatus !== 'reconciliation' && (
                 <div className="card-surface p-6 space-y-3">
                   <h2 className="text-base font-semibold">Áp voucher</h2>
                   <p className="text-sm text-ink-secondary">Chỉ voucher còn hạn, chưa dùng, và đơn đạt mức tối thiểu mới chọn được.</p>
@@ -393,9 +403,9 @@ export function OnlinePaymentPage() {
             <aside className="lg:col-span-5 card-surface p-6 space-y-4">
               <div className="flex items-center gap-2">
                 <CreditCard className="text-brand" />
-                <h2 className="text-base font-semibold">Thẻ sandbox VNPay</h2>
+                <h2 className="text-base font-semibold">Thanh toán VNPay sandbox</h2>
               </div>
-              {!collected && (
+              {!collected && !cancelled && (
                 <>
                   <RadioCardGroup name="Thẻ sandbox" value={card} columns={1}
                     onChange={(value) => setCard(value === 'INTCARD' ? 'INTCARD' : 'NCB')}
@@ -403,13 +413,6 @@ export function OnlinePaymentPage() {
                       { value: 'NCB', title: 'Thẻ ATM nội địa', description: 'Mở form thẻ NCB trên sandbox. Chỉ nhận thẻ test VNPay cấp.' },
                       { value: 'INTCARD', title: 'Thẻ quốc tế', description: 'Visa, Mastercard hoặc JCB test. Thẻ thật bị sandbox từ chối.' },
                     ]} />
-                  <div className="rounded-control border border-line bg-canvas p-3 text-sm space-y-1">
-                    <p className="font-semibold">{SANDBOX_CARDS[card].title}</p>
-                    {SANDBOX_CARDS[card].lines.map((line) => (
-                      <p key={line} className="num-tabular text-ink-secondary">{line}</p>
-                    ))}
-                    <p className="text-xs text-ink-secondary">Nhập các số này trên trang VNPay. Không nhập thẻ trên CourtLine.</p>
-                  </div>
                 </>
               )}
               {status.data && (
@@ -424,29 +427,28 @@ export function OnlinePaymentPage() {
                   )}
                 </dl>
               )}
-              <Notice error={status.error} retry={status.refresh} />
-              <Notice error={pay.error instanceof ApiError && pay.error.status === 503 ? undefined : pay.error} />
-              {pay.error instanceof ApiError && pay.error.status === 503 && (
-                <InlineBanner tone="warning" title="Cổng VNPay chưa bật"
-                  description="Máy chủ chưa có mã terminal và khóa bí mật sandbox. Không thể tạo liên kết thanh toán." />
-              )}
-              {collected ? (
+              <Notice error={!status.data || status.pollStopped ? status.error : undefined} retry={status.refresh} />
+              <Notice error={pay.error} />
+              {cancelled ? (
+                <InlineBanner tone="warning" title="Đơn đã hủy" description="Đơn này đã ngừng nhận thanh toán." />
+              ) : collected ? (
                 <InlineBanner tone="success" title="Đơn đã được ghi có"
-                  description="Booking online được xác nhận khi khoản thu khớp và còn trong thời gian giữ sân." />
+                  description="Bạn có thể xem khoản thu trong chi tiết đơn hàng." />
               ) : status.data?.attemptStatus === 'reconciliation' ? (
                 <InlineBanner tone="warning" title="Giao dịch đang đối soát"
                   description="Tiền có thể đã về nhưng chưa được ghi có cho đơn. Admin kiểm tra tại màn đối soát." />
               ) : (
                 <>
-                  {status.data?.attemptStatus === 'pending' && (
+                  {pendingAttempt && (
                     <InlineBanner tone="info" title="Đang chờ kết quả"
                       description={status.pollStopped
                         ? 'Đã theo dõi hơn 2 phút. Bấm kiểm tra lại hoặc tiếp tục trên VNPay.'
-                        : 'Sau khi thanh toán, trang này tự kiểm tra mỗi 3 giây. Nếu đóng cổng, kết quả vẫn được ghi khi VNPay gọi về.'} />
+                        : 'Nếu đã đóng tab VNPay, bấm Tiếp tục thanh toán để mở lại. Trang tự kiểm tra kết quả mỗi 3 giây.'} />
                   )}
-                  <Button fullWidth size="lg" loading={pay.pending} onClick={() => void payNow()}>
-                    {status.data?.attemptStatus === 'pending'
-                      ? 'Tiếp tục nhập thẻ trên VNPay'
+                  <Button fullWidth size="lg" loading={pay.pending} disabled={!status.data}
+                    onClick={() => void payNow()}>
+                    {pendingAttempt
+                      ? 'Tiếp tục thanh toán trên VNPay'
                       : card === 'NCB' ? 'Thanh toán bằng thẻ ATM sandbox' : 'Thanh toán bằng thẻ quốc tế sandbox'}
                   </Button>
                   {status.pollStopped && (
@@ -454,7 +456,7 @@ export function OnlinePaymentPage() {
                   )}
                 </>
               )}
-              {collected && (
+              {(collected || cancelled) && (
                 <Button fullWidth variant="secondary" onClick={() => navigate(`/orders/${id}`)}>Xem đơn</Button>
               )}
             </aside>
@@ -546,7 +548,7 @@ export function PaymentResultPage() {
       {txn && <p className="text-sm text-ink-secondary num-tabular">Mã giao dịch cổng: {txn}</p>}
       {!session?.account && (
         <InlineBanner tone="warning" title="Cần đăng nhập để xem đơn"
-          description="Phiên trình duyệt không còn. Đăng nhập lại bằng đúng tài khoản đã thanh toán, rồi mở Order để kiểm tra." />
+          description="Phiên trình duyệt không còn. Đăng nhập lại bằng đúng tài khoản đã thanh toán, rồi mở đơn để kiểm tra." />
       )}
       {session?.account && session.account.role !== 'customer' && (
         <InlineBanner tone="info" title="Tài khoản này không phải khách hàng"
@@ -555,9 +557,9 @@ export function PaymentResultPage() {
       {customer && !saved && (
         <EmptyStateBox title="Không còn phiên thanh toán trên trình duyệt này"
           description={recorded
-            ? 'Kết quả đã gửi về hệ thống. Mở danh sách Order để xem đơn đã ghi có.'
-            : 'Mở danh sách Order để xem đơn đã được ghi có hay vẫn đang chờ.'}
-          actionLabel="Đến Order của tôi" onAction={() => { window.location.assign('/orders'); }} />
+            ? 'Kết quả đã gửi về hệ thống. Mở danh sách đơn để xem đơn đã ghi có.'
+            : 'Mở danh sách đơn để xem đơn đã được ghi có hay vẫn đang chờ.'}
+          actionLabel="Đơn hàng của tôi" onAction={() => { window.location.assign('/orders'); }} />
       )}
       {saved && session?.account?.role === 'customer' && (
         <DataPanel {...status}>
@@ -568,7 +570,7 @@ export function PaymentResultPage() {
               <h2 className="text-xl font-semibold">
                 {collected ? 'Đã ghi có cho đơn' : ATTEMPT_STATUS[status.data.attemptStatus ?? ''] ?? 'Đang cập nhật'}
               </h2>
-              <p className="text-sm text-ink-secondary">Order #{saved.orderId}
+              <p className="text-sm text-ink-secondary">Đơn {orderCode(saved.orderId)}
                 {status.data.bookingStatus ? ` · Booking ${STATUS_LABEL[status.data.bookingStatus] ?? status.data.bookingStatus}` : ''}
               </p>
               {status.data.attemptStatus === 'pending' && (
@@ -612,6 +614,7 @@ export function OnsiteCollectionPage() {
   const [seeded, setSeeded] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [done, setDone] = useState<PaymentStatusView | null>(null);
+  const cancelled = order.data?.orderStatus === 'cancelled' || status.data?.orderStatus === 'cancelled';
 
   useEffect(() => {
     if (!order.data || seeded === String(order.data.id)) return;
@@ -649,15 +652,27 @@ export function OnsiteCollectionPage() {
       <div>
         <Link to={`/ops/orders/${id}?branchId=${encodeURIComponent(branchId)}`}
           className="text-xs font-semibold text-brand inline-flex items-center gap-1 hover:underline">
-          <ArrowLeft className="w-3.5 h-3.5" /> Quay lại Order #{id}
+          <ArrowLeft className="w-3.5 h-3.5" /> Quay lại đơn {orderCode(id)}
         </Link>
         <h1 className="text-2xl font-semibold mt-1">Ghi thu tại sân</h1>
         <p className="text-sm text-ink-secondary">Tiền mặt hoặc chuyển khoản. Số tiền khớp mới được ghi có. Lệch số tiền sẽ vào đối soát.</p>
       </div>
-      {!branchId && <InlineBanner tone="warning" title="Chưa có chi nhánh" description="Chọn chi nhánh đang vận hành rồi mở lại Order." />}
+      {!branchId && <InlineBanner tone="warning" title="Chưa có chi nhánh" description="Chọn chi nhánh đang vận hành rồi mở lại đơn." />}
       <Notice error={save.error} />
       <DataPanel {...order} refresh={() => { order.refresh(); status.refresh(); }}>
-        {order.data && done && (
+        {order.data && <section className="card-surface p-5 max-w-2xl space-y-2 text-sm">
+        <h2 className="font-semibold text-base">{orderCode(order.data.id)} · {scope.nameOf(String(order.data.branchId))}</h2>
+        <p>Khách hàng · <strong>{order.data.customerName || order.data.serviceGuestName || 'Chưa có tên khách'}</strong>
+          {order.data.customerPhone && ` · ${order.data.customerPhone}`}</p>
+        {order.data.bookingId && <p>Mã đặt sân · {bookingCode(order.data.bookingId)}</p>}
+        {order.data.items.filter(item => item.fulfillmentStatus !== 'cancelled').map(item => <div className="flex justify-between gap-3" key={item.id}>
+          <span>{item.serviceName || ITEM_KIND[item.itemKind] || 'Dịch vụ'} × {showQty(item.quantity)}</span>
+          <span>{showMoney(item.lineAmount)}</span>
+        </div>)}
+        {discountOf(order.data) > 0 && <p>Giảm voucher · −{showMoney(discountOf(order.data))}</p>}
+        <p className="font-semibold">Tổng tiền · {showMoney(order.data.amountDue)}</p>
+      </section>}
+      {order.data && done && (
           <section className="card-surface p-6 space-y-3">
             <InlineBanner tone={done.collectionStatus === 'collected' ? 'success' : 'warning'}
               title={done.collectionStatus === 'collected' ? 'Đã ghi có cho đơn' : 'Đã lưu chứng từ, chưa ghi có'}
@@ -670,9 +685,11 @@ export function OnsiteCollectionPage() {
         )}
         {order.data && !done && (order.data.collection || status.data?.collectionStatus === 'collected') && (
           <InlineBanner tone="success" title="Đơn đã có khoản thu"
-            description={`Đã thu ${showMoney(order.data.collection?.collectedAmount ?? order.data.amountDue)} qua ${order.data.collection?.channel === 'bank_transfer' ? 'chuyển khoản' : order.data.collection?.channel === 'online' ? 'cổng thanh toán' : 'tiền mặt'}.`} />
+            description={`Đã thu ${showMoney(order.data.collection?.collectedAmount ?? order.data.amountDue)}. ` +
+              (COLLECTION_LABELS[order.data.collection?.channel ?? ''] ?? '')} />
         )}
-        {order.data && !done && !order.data.collection && status.data?.collectionStatus !== 'collected' && (
+        {cancelled && !done && <InlineBanner tone="warning" title="Đơn đã hủy" description="Đơn này đã ngừng nhận thanh toán." />}
+        {order.data && !done && !cancelled && !order.data.collection && status.data?.collectionStatus !== 'collected' && (
           <section className="card-surface p-6 space-y-4 max-w-2xl">
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div className="p-3 rounded-control bg-canvas border border-line">
@@ -681,7 +698,7 @@ export function OnsiteCollectionPage() {
               </div>
               <div className="p-3 rounded-control bg-canvas border border-line">
                 <span className="text-ink-secondary block text-xs">Trạng thái đơn</span>
-                <strong>{ORDER_STATUS[order.data.orderStatus] ?? order.data.orderStatus}</strong>
+                <strong>{ORDER_STATUS[order.data.orderStatus] ?? 'Chưa rõ trạng thái'}</strong>
               </div>
             </div>
             <SelectInput label="Hình thức" value={channel} onChange={(e) => {
@@ -712,7 +729,7 @@ export function OnsiteCollectionPage() {
         )}
       </DataPanel>
       <ConfirmModal open={confirmOpen} onClose={() => setConfirmOpen(false)} title="Xác nhận khoản thu"
-        description={`Ghi nhận ${'amount' in parsed ? showMoney(parsed.amount) : amount} bằng ${channel === 'cash' ? 'tiền mặt' : 'chuyển khoản'} cho Order #${id}.`}
+        description={`Ghi nhận ${'amount' in parsed ? showMoney(parsed.amount) : amount} bằng ${channel === 'cash' ? 'tiền mặt' : 'chuyển khoản'} cho đơn ${orderCode(id)}.`}
         consequenceNote={matches ? 'Số tiền khớp nên đơn được ghi có.' : 'Số tiền không khớp nên giao dịch vào đối soát, đơn chưa được ghi có.'}
         confirmLabel="Xác nhận đã thu" onConfirm={submit} />
     </div>
@@ -722,211 +739,257 @@ export function OnsiteCollectionPage() {
 /* =========================================================
    Đối soát — /admin/reconciliation
 ========================================================= */
-export function AdminReconciliationPage() {
-  const rows = useList<ReconciliationView>('/admin/reconciliation');
-  const action = useWrite();
-  const { addToast } = useApp();
-  const [busyId, setBusyId] = useState('');
-  const [query, setQuery] = useState('');
-  const [sort, setSort] = useState('newest');
-  const visible = [...(rows.data ?? [])]
-    .filter((row) => !query.trim() || includesText(`${row.transactionId} ${row.orderId ?? ''}`, query))
-    .sort((a, b) => {
-      const amountA = Number(moneyApi(a.observedAmount));
-      const amountB = Number(moneyApi(b.observedAmount));
-      if (sort === 'amount-desc') return amountB - amountA;
-      if (sort === 'amount-asc') return amountA - amountB;
-      if (sort === 'oldest') return Number(a.transactionId) - Number(b.transactionId);
-      return Number(b.transactionId) - Number(a.transactionId);
-    });
-
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Đối soát thanh toán</h1>
-        <p className="text-sm text-ink-secondary">Các giao dịch đang chờ. Tra cứu lại chỉ cập nhật trạng thái chứng từ, không ghi có thêm cho đơn.</p>
-      </div>
-      <div className="grid sm:grid-cols-2 gap-4">
-        <StatCard label="Đang chờ" value={String(rows.data?.length ?? '—')} icon={<RefreshCw className="w-5 h-5" />} tone="warning" />
-      </div>
-      <Notice error={action.error} />
-      <ListControls query={query} onQuery={setQuery} queryLabel="Tìm mã giao dịch hoặc Order"
-        sort={sort} onSort={setSort} sorts={[
-          { value: 'newest', label: 'Mã mới nhất' },
-          { value: 'oldest', label: 'Mã cũ nhất' },
-          { value: 'amount-desc', label: 'Số tiền giảm dần' },
-          { value: 'amount-asc', label: 'Số tiền tăng dần' },
-        ]} />
-      <DataPanel {...rows}>
-        {visible.length ? <div className="card-surface overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="bg-surface-muted text-xs text-ink-secondary">
-              <tr>
-                <th className="py-3 px-4">Giao dịch</th>
-                <th className="py-3 px-4">Order</th>
-                <th className="py-3 px-4 text-right">Số tiền quan sát</th>
-                <th className="py-3 px-4">Trạng thái</th>
-                <th className="py-3 px-4" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {visible.map((row) => (
-                <tr key={row.transactionId}>
-                  <td className="py-3 px-4 num-tabular">#{row.transactionId}</td>
-                  <td className="py-3 px-4 num-tabular">{row.orderId ? `#${row.orderId}` : '—'}</td>
-                  <td className="py-3 px-4 text-right num-tabular">{showMoney(row.observedAmount)} {row.currency ?? ''}</td>
-                  <td className="py-3 px-4">{row.reconciliationStatus === 'pending' ? 'Chờ đối soát' : row.reconciliationStatus}</td>
-                  <td className="py-3 px-4 text-right">
-                    <Button size="sm" variant="secondary" loading={action.pending && busyId === row.transactionId}
-                      onClick={() => {
-                        setBusyId(row.transactionId);
-                        void action.write(() => recheckReconciliation(row.transactionId), () => {
-                          rows.refresh();
-                          addToast('Đã tra cứu lại với cổng thanh toán', 'success');
-                        });
-                      }}>Tra cứu lại</Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div> : (
-          <EmptyStateBox title={rows.data?.length ? 'Không khớp bộ lọc' : 'Không có giao dịch chờ đối soát'}
-            description={rows.data?.length ? 'Thử mã giao dịch hoặc Order khác.' : 'Khi tiền về lệch số, hết hạn giữ sân hoặc biên lai chưa được xác minh, giao dịch sẽ xuất hiện tại đây.'} />
-        )}
-      </DataPanel>
-    </div>
-  );
+function FinanceHeader({ title, description, action }: { title: string; description: string; action?: React.ReactNode }) {
+  return <header className="border-b-2 border-brand pb-4 flex flex-wrap items-end justify-between gap-3">
+    <div><h1 className="text-2xl font-bold text-ink">{title}</h1>
+      <p className="mt-1 text-sm text-ink-secondary">{description}</p></div>
+    {action}
+  </header>;
 }
 
-/* =========================================================
-   Hoàn tiền — /admin/refunds
-========================================================= */
-export function AdminRefundsPage() {
-  const rows = useList<RefundView>('/admin/refunds');
+export function AdminReconciliationPage() {
+  const rows = useList<ReconciliationView>('/admin/reconciliation');
+  const orders = useRemote('/admin/branches', loadAdminOrders);
+  const byOrder = new Map(orders.data?.map(order => [String(order.id), order]));
   const action = useWrite();
-  const { addToast } = useApp();
-  const [orderId, setOrderId] = useState('');
-  const [reason, setReason] = useState('');
-  const [amount, setAmount] = useState('');
-  const [tab, setTab] = useState('all');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState('newest');
-  const [evidence, setEvidence] = useState<Record<string, string>>({});
+  const [selected, setSelected] = useState<ReconciliationView>();
+  const current = selected;
+  const visible = (rows.data ?? []).filter(row =>
+    includesText(`${row.transactionId} ${row.orderId ? orderCode(row.orderId) : ''} ${orderSearchText(byOrder.get(row.orderId ?? ''))}`, query))
+    .sort((a, b) => compareFinance(sort, a.transactionId, b.transactionId, a.observedAmount, b.observedAmount));
+  const status = (row: ReconciliationView) =>
+    ({ pending: 'Chờ đối soát', resolved: 'Đã xử lý', closed: 'Đã đóng' })[row.reconciliationStatus] ?? row.reconciliationStatus;
 
-  const parsed = amount.trim() ? parseMoneyDraft(amount, false) : null;
-  const filtered = (rows.data ?? [])
-    .filter((row) => tab === 'all' || row.outcome === tab)
-    .filter((row) => !query.trim() || includesText(`${row.refundId} ${row.orderId ?? ''}`, query))
-    .sort((a, b) => {
-      const amountA = Number(moneyApi(a.requestedAmount));
-      const amountB = Number(moneyApi(b.requestedAmount));
-      if (sort === 'amount-desc') return amountB - amountA;
-      if (sort === 'amount-asc') return amountA - amountB;
-      if (sort === 'oldest') return Number(a.refundId) - Number(b.refundId);
-      return Number(b.refundId) - Number(a.refundId);
-    });
-
-  function create() {
-    if (!/^\d+$/.test(orderId.trim()) || !reason.trim() || (parsed && 'error' in parsed)) return;
-    void action.write(() => requestRefund(orderId.trim(), reason.trim(), parsed && 'amount' in parsed ? parsed.amount : undefined), () => {
-      setReason('');
-      setAmount('');
-      rows.refresh();
-      addToast('Đã tạo yêu cầu hoàn tiền', 'success');
-    });
-  }
-
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Hoàn tiền</h1>
-        <p className="text-sm text-ink-secondary">Bỏ trống số tiền để hoàn phần còn lại. Biên lai VNPay được tra cứu ở cổng. Biên lai tại quầy cần mã chứng từ.</p>
+  return <div className="space-y-5">
+    <FinanceHeader title="Đối soát thanh toán" description="Kiểm tra số tiền, đơn liên quan và trạng thái từ cổng thanh toán." />
+    <ListControls query={query} onQuery={setQuery} queryLabel="Tìm giao dịch theo mã đơn, tên, SĐT hoặc chi nhánh"
+      sort={sort} onSort={setSort} sorts={financeSortOptions} />
+    <Notice error={orders.error} retry={orders.refresh} />
+    <DataPanel {...rows}>
+      {visible.length ? <div className="card-surface overflow-x-auto">
+        <table className={financeTable}>
+          <thead className="bg-surface-muted text-ink-secondary"><tr><th>Giao dịch</th><th>Đơn và khách hàng</th><th>Số tiền nhận</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead>
+          <tbody className="divide-y divide-line">{visible.map(row => {
+            const order = byOrder.get(row.orderId ?? '');
+            return <tr key={row.transactionId}>
+              <td className="font-semibold num-tabular">#{row.transactionId}</td>
+              <td>{row.orderId ? orderCode(row.orderId) : 'Chưa có đơn'}
+                {order && <p className="text-xs text-ink-secondary">{order.customerName || order.serviceGuestName || 'Chưa có tên'} · {order.branchName}</p>}
+              </td>
+              <td className="num-tabular">{showMoney(row.observedAmount)}</td>
+              <td>{status(row)}</td>
+              <td className="text-right"><Button size="sm" variant="secondary" onClick={() => { action.reset(); setSelected(row); }}>Chi tiết</Button></td>
+            </tr>;
+          })}</tbody>
+        </table>
+      </div> : <EmptyStateBox title={query ? 'Không khớp tìm kiếm' : 'Không có giao dịch chờ đối soát'}
+        description={query ? 'Thử mã đơn, tên khách hoặc chi nhánh khác.' : 'Giao dịch cần kiểm tra sẽ xuất hiện tại đây.'} />}
+    </DataPanel>
+    {current && <Modal open onClose={() => { if (!action.pending) setSelected(undefined); }} title={`Giao dịch #${current.transactionId}`}
+      size="lg" footer={<>
+        <Button variant="secondary" disabled={action.pending} onClick={() => setSelected(undefined)}>Đóng</Button>
+        {current.reconciliationStatus === 'pending' && <Button loading={action.pending}
+          onClick={() => void action.write(async () => {
+            setSelected(await recheckReconciliation(current.transactionId));
+          }, rows.refresh)}>Tra cứu VNPay</Button>}
+      </>}>
+      <div className="flex justify-between items-center gap-3 border-b border-line pb-3">
+        <div><span className="text-sm text-ink-secondary">Số tiền nhận</span><p className="text-xl font-bold num-tabular">{showMoney(current.observedAmount)}</p></div>
+        <strong className="text-sm">{status(current)}</strong>
       </div>
-      <section className="card-surface p-6 space-y-4 max-w-3xl">
-        <h2 className="font-semibold">Tạo yêu cầu</h2>
-        <Notice error={action.error} />
-        <div className="grid sm:grid-cols-2 gap-4">
-          <TextInput label="Mã Order" required value={orderId} inputMode="numeric" onChange={(e) => setOrderId(e.target.value)} />
-          <TextInput label="Số tiền hoàn" value={amount} hint="Để trống nếu hoàn toàn bộ phần còn lại."
-            error={parsed && 'error' in parsed ? parsed.error : undefined}
-            onChange={(e) => setAmount(e.target.value)} />
-        </div>
-        <TextInput label="Lý do" required value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
-        <div className="flex justify-end">
-          <Button loading={action.pending} disabled={!/^\d+$/.test(orderId.trim()) || !reason.trim() || Boolean(parsed && 'error' in parsed)}
-            onClick={create}>Tạo yêu cầu hoàn</Button>
-        </div>
-      </section>
-      <Tabs activeId={tab} onChange={setTab} tabs={[
-        { id: 'all', label: 'Tất cả', count: rows.data?.length },
-        { id: 'requested', label: 'Chờ duyệt', count: rows.data?.filter((row) => row.outcome === 'requested').length },
-        { id: 'approved', label: 'Đã duyệt', count: rows.data?.filter((row) => row.outcome === 'approved').length },
-        { id: 'reconciliation', label: 'Đối soát', count: rows.data?.filter((row) => row.outcome === 'reconciliation').length },
-        { id: 'completed', label: 'Đã hoàn', count: rows.data?.filter((row) => row.outcome === 'completed').length },
-      ]} />
-      <ListControls query={query} onQuery={setQuery} queryLabel="Tìm mã hoàn hoặc Order"
-        sort={sort} onSort={setSort} sorts={[
-          { value: 'newest', label: 'Mã mới nhất' },
-          { value: 'oldest', label: 'Mã cũ nhất' },
-          { value: 'amount-desc', label: 'Số tiền giảm dần' },
-          { value: 'amount-asc', label: 'Số tiền tăng dần' },
+      <OrderFacts order={byOrder.get(current.orderId ?? '')} orderId={current.orderId} />
+      <Notice error={action.error} />
+      <p className="text-sm text-ink-secondary">Tra cứu VNPay cập nhật chứng từ giao dịch. Thao tác này chỉ tra cứu chứng từ tại cổng.</p>
+    </Modal>}
+  </div>;
+}
+
+export function AdminRefundsPage() {
+  const rows = useList<RefundView>('/admin/refunds');
+  const orders = useRemote('/admin/branches', loadAdminOrders);
+  const byOrder = new Map(orders.data?.map(order => [String(order.id), order]));
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState('newest');
+  const [tab, setTab] = useState('all');
+  const [create, setCreate] = useState(false);
+  const [selected, setSelected] = useState<RefundView>();
+  const current = selected;
+  const visible = (rows.data ?? []).filter(row => (tab === 'all' || row.outcome === tab) &&
+    includesText(`${row.refundId} ${row.reason ?? ""} ${refundSources[row.source ?? ""] ?? ""} ${row.orderId ? orderCode(row.orderId) : ''} ${orderSearchText(byOrder.get(row.orderId ?? ''))}`, query))
+    .sort((a, b) => compareFinance(sort, a.refundId, b.refundId, a.requestedAmount, b.requestedAmount));
+  const refresh = () => { rows.refresh(); orders.refresh(); };
+
+  return <div className="space-y-5">
+    <FinanceHeader title="Hoàn tiền" description="Chọn đơn đã thu và theo dõi từng yêu cầu hoàn."
+      action={<Button onClick={() => setCreate(true)}>Tạo yêu cầu hoàn</Button>} />
+    <Tabs activeId={tab} onChange={setTab} tabs={[
+      { id: 'all', label: 'Tất cả', count: rows.data?.length },
+      ...Object.entries(REFUND_OUTCOME).map(([id, label]) => ({ id, label,
+        count: rows.data?.filter(row => row.outcome === id).length })),
+    ]} />
+    <ListControls query={query} onQuery={setQuery} queryLabel="Tìm yêu cầu theo mã đơn, tên, SĐT hoặc chi nhánh"
+      sort={sort} onSort={setSort} sorts={financeSortOptions} />
+    <Notice error={orders.error} retry={orders.refresh} />
+    <DataPanel {...rows}>
+      {visible.length ? <div className="card-surface overflow-x-auto">
+        <table className={financeTable}>
+          <thead className="bg-surface-muted text-ink-secondary"><tr><th>Yêu cầu</th><th>Đơn và khách hàng</th><th>Số tiền hoàn</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead>
+          <tbody className="divide-y divide-line">{visible.map(row => {
+            const order = byOrder.get(row.orderId ?? '');
+            return <tr key={row.refundId}>
+              <td className="font-semibold num-tabular">#{row.refundId}
+                <p className="text-xs font-normal text-ink-secondary">{refundSources[row.source ?? ''] || 'Hồ sơ cũ'}</p></td>
+              <td>{row.orderId ? orderCode(row.orderId) : 'Chưa có đơn'}
+                {order && <p className="text-xs text-ink-secondary">{order.customerName || order.serviceGuestName || 'Chưa có tên'} · {order.branchName}</p>}
+              </td>
+              <td className="num-tabular">{showMoney(row.completedAmount ?? row.requestedAmount)}</td>
+              <td><StatusPill status={row.outcome} labels={REFUND_OUTCOME} /></td>
+              <td className="text-right"><Button size="sm" variant="secondary" onClick={() => setSelected(row)}>Chi tiết</Button></td>
+            </tr>;
+          })}</tbody>
+        </table>
+      </div> : <EmptyStateBox title="Không có yêu cầu phù hợp" description="Đổi bộ lọc hoặc tạo yêu cầu từ một đơn đã thu." />}
+    </DataPanel>
+    {create && <CreateRefundModal orders={orders} refunds={rows} close={() => setCreate(false)}
+      onCreated={row => { setCreate(false); setTab('all'); setQuery(''); setSelected(row); refresh(); }} />}
+    {current && <RefundDetail key={current.refundId} row={current} order={byOrder.get(current.orderId ?? '')}
+      close={() => setSelected(undefined)} onChanged={row => { setSelected(row); refresh(); }} />}
+  </div>;
+}
+
+function CreateRefundModal({ orders, refunds, close, onCreated }: {
+  orders: ReturnType<typeof useRemote<AdminOrder[]>>;
+  refunds: ReturnType<typeof useList<RefundView>>;
+  close: () => void; onCreated: (row: RefundView) => void;
+}) {
+  const action = useWrite();
+  const [query, setQuery] = useState('');
+  const [branch, setBranch] = useState('');
+  const [orderId, setOrderId] = useState('');
+  const [reason, setReason] = useState('');
+  const [customReason, setCustomReason] = useState('');
+  const [partial, setPartial] = useState(false);
+  const [amount, setAmount] = useState('');
+  const reserved = new Map<string, number>();
+  for (const row of refunds.data ?? []) {
+    if (!row.orderId || row.outcome === 'rejected' || row.outcome === 'completed') continue;
+    reserved.set(row.orderId, (reserved.get(row.orderId) ?? 0) + Number(row.requestedAmount ?? 0));
+  }
+  const candidates = (orders.data ?? []).flatMap(order => {
+    if (!order.collection) return [];
+    const remaining = Math.max(0, Math.round((Number(order.collection.collectedAmount) -
+      Number(order.collection.refundedAmount) - (reserved.get(String(order.id)) ?? 0)) * 100) / 100);
+    return remaining > 0 ? [{ order, remaining }] : [];
+  });
+  const selected = candidates.find(row => String(row.order.id) === orderId);
+  const branches = new Map(orders.data?.map(order => [String(order.branchId), order.branchName]));
+  const visible = candidates.filter(({ order }) => (!branch || String(order.branchId) === branch) &&
+    includesText(orderSearchText(order), query));
+  const parsed = partial && amount ? parseMoneyDraft(amount, false) : null;
+  const value = parsed && 'amount' in parsed ? parsed.amount : undefined;
+  const ready = refunds.data !== undefined && !refunds.error && !refunds.loading && !orders.loading && !orders.error;
+  const reasonText = reason === 'other' ? customReason.trim() : reason;
+  const valid = ready && selected && reasonText && (!partial || Boolean(value && Number(value) <= selected.remaining));
+  return <Modal open onClose={() => { if (!action.pending) close(); }} title="Tạo yêu cầu hoàn tiền" size="lg"
+    footer={<><Button variant="secondary" disabled={action.pending} onClick={close}>Hủy</Button>
+      <Button loading={action.pending} disabled={!valid} onClick={() => {
+        if (!valid || !selected) return;
+        void action.write(async () => onCreated(await requestRefund(String(selected.order.id), reasonText, partial ? value : undefined)), () => {});
+      }}>Tạo yêu cầu hoàn</Button></>}>
+    <DataPanel {...orders}>
+      <div className="grid sm:grid-cols-2 gap-3">
+        <TextInput label="Tìm đơn đã thu" placeholder="Mã đơn, tên khách hoặc SĐT" value={query} onChange={event => setQuery(event.target.value)} />
+        <SelectInput label="Chi nhánh" value={branch} onChange={event => { setBranch(event.target.value); setOrderId(''); }}
+          options={[{ value: '', label: 'Tất cả chi nhánh' }, ...Array.from(branches, ([value, label]) => ({ value, label }))]} />
+      </div>
+      <div className="flex justify-between gap-2 mt-3 px-3 pb-2 text-xs font-semibold text-ink-secondary">
+        <span>Đơn đã thu</span><span>Còn có thể hoàn</span>
+      </div>
+      <div className="max-h-56 overflow-y-auto rounded-control border border-line divide-y divide-line">
+        {visible.length ? visible.map(({ order, remaining }) => <label key={order.id}
+          className={`flex items-start gap-3 p-3 cursor-pointer ${orderId === String(order.id) ? 'bg-brand-soft' : 'hover:bg-surface-muted'}`}>
+          <input className="mt-1 accent-brand" type="radio" name="refund-order" checked={orderId === String(order.id)}
+            onChange={() => { setOrderId(String(order.id)); setAmount(''); }} />
+          <span className="min-w-0 flex-1 text-sm"><strong>{orderCode(order.id)} · {order.customerName || order.serviceGuestName || 'Chưa có tên'}</strong>
+            <span className="block text-xs text-ink-secondary">{order.branchName}</span></span>
+          <span className="text-sm font-semibold num-tabular shrink-0">{showMoney(remaining)}</span>
+        </label>) : <p className="p-3 text-sm text-ink-secondary">Không có đơn đủ điều kiện trong danh sách này.</p>}
+      </div>
+    </DataPanel>
+    <Notice error={refunds.error} retry={refunds.refresh} />
+    {selected && <><OrderFacts order={selected.order} />
+      <div className="grid sm:grid-cols-2 gap-3">
+        <SelectInput label="Lý do hoàn" value={reason} onChange={event => setReason(event.target.value)} options={[
+          { value: '', label: 'Chọn lý do' },
+          ...['Hủy lượt đặt đủ điều kiện hoàn', 'Thu trùng hoặc thu thừa', 'Dịch vụ không được cung cấp', 'Điều chỉnh theo đối soát'].map(label => ({ value: label, label })),
+          { value: 'other', label: 'Lý do khác' },
         ]} />
-      <DataPanel {...rows}>
-        <div className="space-y-3">
-          {filtered.length === 0 && (
-            <EmptyStateBox title="Không có yêu cầu trong mục này" description="Tạo yêu cầu hoàn từ một Order đã thu, hoặc chọn tab khác." />
-          )}
-          {filtered.map((row) => {
-            const proof = evidence[row.refundId] ?? '';
-            const open = row.outcome === 'requested' || row.outcome === 'approved' || row.outcome === 'reconciliation';
-            return (
-              <article key={row.refundId} className="card-surface p-4 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <p className="font-semibold">Hoàn #{row.refundId} · Order #{row.orderId ?? '—'}</p>
-                    <p className="text-sm text-ink-secondary num-tabular">
-                      Yêu cầu {showMoney(row.requestedAmount)}
-                      {row.completedAmount ? ` · Đã hoàn ${showMoney(row.completedAmount)}` : ''} {row.currency ?? ''}
-                    </p>
-                  </div>
-                  <StatusPill status={row.outcome} labels={REFUND_OUTCOME} />
-                </div>
-                {open && (
-                  <div className="grid sm:grid-cols-[1fr_auto] gap-3 items-end">
-                    <TextInput label="Mã chứng từ" value={proof} maxLength={500}
-                      hint="Bắt buộc khi từ chối, và khi ghi kết quả biên lai thu tại quầy."
-                      onChange={(e) => setEvidence((current) => ({ ...current, [row.refundId]: e.target.value }))} />
-                    <div className="flex flex-wrap gap-2">
-                      {row.outcome === 'requested' && (
-                        <Button size="sm" loading={action.pending} onClick={() => void action.write(
-                          () => approveRefund(row.refundId), () => { rows.refresh(); addToast('Đã duyệt yêu cầu hoàn', 'success'); })}>
-                          Duyệt
-                        </Button>
-                      )}
-                      {(row.outcome === 'approved' || row.outcome === 'reconciliation') && (
-                        <Button size="sm" loading={action.pending} onClick={() => void action.write(
-                          () => recordRefundResult(row.refundId, proof.trim() || undefined),
-                          () => { rows.refresh(); addToast('Đã ghi kết quả hoàn tiền', 'success'); })}>
-                          Ghi kết quả
-                        </Button>
-                      )}
-                      <Button size="sm" variant="danger" disabled={!proof.trim()} loading={action.pending}
-                        onClick={() => void action.write(
-                          () => rejectRefund(row.refundId, proof.trim()),
-                          () => { rows.refresh(); addToast('Đã từ chối yêu cầu hoàn', 'info'); })}>
-                        Từ chối
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </article>
-            );
-          })}
-        </div>
-      </DataPanel>
+        <SelectInput label="Phạm vi hoàn" value={partial ? 'partial' : 'full'} onChange={event => setPartial(event.target.value === 'partial')}
+          options={[{ value: 'full', label: `Toàn bộ phần còn lại · ${showMoney(selected.remaining)}` }, { value: 'partial', label: 'Hoàn một phần' }]} />
+      </div>
+      {reason === 'other' && <TextInput label="Nội dung lý do" required maxLength={500}
+        value={customReason} onChange={event => setCustomReason(event.target.value)} />}
+      {partial && <TextInput label="Số tiền hoàn một phần" inputMode="numeric" value={amount} onChange={event => setAmount(event.target.value)}
+        error={parsed && 'error' in parsed ? parsed.error : Number(value) > selected.remaining ? 'Vượt số tiền có thể hoàn.' : undefined} />}
+    </>}
+    <Notice error={action.error} />
+  </Modal>;
+}
+
+function RefundDetail({ row, order, close, onChanged }: {
+  row: RefundView; order?: AdminOrder; close: () => void; onChanged: (row: RefundView) => void;
+}) {
+  const action = useWrite();
+  const [mode, setMode] = useState<'approve' | 'record' | 'reject'>();
+  const [proof, setProof] = useState('');
+  const requested = row.outcome === 'requested';
+  const active = requested || row.outcome === 'approved' || row.outcome === 'reconciliation';
+  const online = order?.collection?.channel === 'online';
+  const canVerify = Boolean(order?.collection?.channel);
+  const requiresProof = mode === 'reject' || (mode === 'record' && !online);
+  function run() {
+    if (!mode || (requiresProof && !proof.trim())) return;
+    void action.write(async () => {
+      const updated = mode === 'approve' ? await approveRefund(row.refundId)
+        : mode === 'reject' ? await rejectRefund(row.refundId, proof.trim())
+        : await recordRefundResult(row.refundId, online ? undefined : proof.trim());
+      onChanged(updated);
+    }, () => { setMode(undefined); setProof(''); });
+  }
+  return <Modal open onClose={() => { if (!action.pending) close(); }} title={`Yêu cầu hoàn #${row.refundId}`} size="lg"
+    footer={<>
+      <Button variant="secondary" disabled={action.pending} onClick={() => mode ? setMode(undefined) : close()}>{mode ? 'Quay lại' : 'Đóng'}</Button>
+      {mode ? <Button variant={mode === 'reject' ? 'danger' : 'primary'} loading={action.pending} disabled={!canVerify || (requiresProof && !proof.trim())}
+        onClick={run}>{mode === 'approve' ? 'Xác nhận duyệt' : mode === 'reject' ? 'Xác nhận từ chối' : online ? 'Tra cứu VNPay' : 'Xác nhận đã trả tiền'}</Button>
+        : active && canVerify && <>
+          <Button variant="secondary" onClick={() => { action.reset(); setMode('reject'); }}>Từ chối</Button>
+          <Button onClick={() => { action.reset(); setMode(requested ? 'approve' : 'record'); }}>{requested ? 'Duyệt yêu cầu' : 'Ghi kết quả'}</Button>
+        </>}
+    </>}>
+    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-line">
+      <div><p className="text-sm text-ink-secondary">Số tiền yêu cầu</p><strong className="text-xl">{showMoney(row.requestedAmount)}</strong>
+        {row.completedAmount != null && <p className="text-sm text-brand">Đã hoàn {showMoney(row.completedAmount)}</p>}</div>
+      <StatusPill status={row.outcome} labels={REFUND_OUTCOME} />
     </div>
-  );
+    <div className="rounded-lg bg-surface-muted p-3 text-sm space-y-1">
+      <p className="font-semibold">{refundSources[row.source ?? ''] || 'Hồ sơ cũ'}
+        {row.requestedAt && ' · ' + new Date(row.requestedAt).toLocaleString('vi-VN', {timeZone: 'Asia/Ho_Chi_Minh'})}</p>
+      <p className="break-words whitespace-pre-wrap">{row.reason || 'Chưa lưu lý do'}</p>
+      {row.source === 'customer' && <p className="text-ink-secondary">Khách gửi yêu cầu riêng. Kiểm tra dịch vụ đã cung cấp và lịch sân trước khi duyệt toàn bộ số tiền.</p>}
+    </div>
+    <OrderFacts order={order} orderId={row.orderId} />
+    {active && !canVerify && <InlineBanner tone="warning" title="Chưa xác minh được khoản thu"
+      description="Tải lại danh sách để kiểm tra đơn và phương thức thanh toán trước khi xử lý." />}
+    {mode === 'approve' && <InlineBanner tone="warning" title="Kiểm tra đơn và số tiền trước khi duyệt"
+      description={online ? 'Khi xác nhận, hệ thống có thể gửi lệnh hoàn trực tiếp đến VNPay.' : order?.collection?.channel ? 'Sau khi duyệt, ghi nhận kết quả khi khách đã nhận lại tiền.' : 'Kiểm tra phương thức thu trước khi tiếp tục. Đơn VNPay có thể gửi lệnh hoàn khi duyệt.'} />}
+    {mode === 'record' && !online && <p className="text-sm text-ink-secondary">Chỉ xác nhận sau khi đã trả tiền và có chứng từ thực tế.</p>}
+    {mode === 'record' && online && <p className="text-sm text-ink-secondary">Hệ thống tra cứu kết quả hoàn từ VNPay.</p>}
+    {requiresProof && <TextInput label={mode === 'reject' ? 'Căn cứ từ chối' : 'Mã chứng từ trả tiền'} required value={proof} maxLength={500}
+      onChange={event => setProof(event.target.value)} />}
+    <Notice error={action.error} />
+  </Modal>;
 }
 
 /* =========================================================
@@ -1138,6 +1201,7 @@ export function AdminVoucherOffersPage() {
   const save = useWrite();
   const { addToast } = useApp();
   const [editing, setEditing] = useState<string | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [points, setPoints] = useState('');
   const [discount, setDiscount] = useState('');
@@ -1162,13 +1226,15 @@ export function AdminVoucherOffersPage() {
       return Number(b.active) - Number(a.active) || a.pointsCost - b.pointsCost;
     });
 
-  function fill(offer?: VoucherOfferView) {
-    setEditing(offer?.voucherOfferId ?? null);
-    setTitle(offer?.title ?? '');
+  function fill(offer?: VoucherOfferView, duplicate = false) {
+    save.reset();
+    setEditorOpen(true);
+    setEditing(duplicate ? null : offer?.voucherOfferId ?? null);
+    setTitle(duplicate && offer ? offer.title.slice(0, 149) + ' (bản sao)' : offer?.title ?? '');
     setPoints(offer ? String(offer.pointsCost) : '');
     setDiscount(offer ? formatMoneyDraft(moneyApi(offer.discountAmount)) : '');
     setMinimum(offer ? formatMoneyDraft(moneyApi(offer.minOrderAmount)) : '');
-    setActive(offer?.active ?? true);
+    setActive(duplicate ? false : offer?.active ?? true);
   }
 
   function submit() {
@@ -1184,19 +1250,19 @@ export function AdminVoucherOffersPage() {
     };
     void save.write(() => saveOffer(editing, body), () => {
       rows.refresh();
-      fill();
+      setEditorOpen(false);
       addToast(editing ? 'Đã cập nhật ưu đãi' : 'Đã tạo ưu đãi', 'success');
     });
   }
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold">Ưu đãi đổi điểm</h1>
-        <p className="text-sm text-ink-secondary">Khách chỉ thấy ưu đãi đang mở. Tắt ưu đãi không thu hồi voucher đã phát.</p>
-      </div>
-      <section className="card-surface p-6 space-y-4 max-w-3xl">
-        <h2 className="font-semibold">{editing ? `Sửa ưu đãi #${editing}` : 'Tạo ưu đãi'}</h2>
+      <FinanceHeader title="Quản lý voucher" description="Quản lý mức giảm, điểm đổi và điều kiện của ưu đãi."
+        action={<Button onClick={() => fill()}>Tạo ưu đãi</Button>} />
+      {editorOpen && <Modal open title={editing ? 'Chỉnh sửa ưu đãi' : 'Tạo ưu đãi'} size="lg"
+        onClose={() => { if (!save.pending) setEditorOpen(false); }}
+        footer={<><Button variant="secondary" disabled={save.pending} onClick={() => setEditorOpen(false)}>Hủy</Button>
+          <Button loading={save.pending} disabled={!valid} onClick={submit}>{editing ? 'Lưu ưu đãi' : 'Tạo ưu đãi'}</Button></>}>
         <Notice error={save.error} />
         <TextInput label="Tên ưu đãi" required maxLength={160} value={title} onChange={(e) => setTitle(e.target.value)} />
         <div className="grid sm:grid-cols-3 gap-4">
@@ -1210,12 +1276,9 @@ export function AdminVoucherOffersPage() {
             onChange={(e) => setMinimum(e.target.value)} />
         </div>
         <SwitchToggle checked={active} onChange={setActive} label="Đang mở cho khách đổi" />
-        <div className="flex justify-end gap-2">
-          {editing && <Button variant="secondary" onClick={() => fill()}>Hủy sửa</Button>}
-          <Button loading={save.pending} disabled={!valid} onClick={submit}>{editing ? 'Lưu ưu đãi' : 'Tạo ưu đãi'}</Button>
-        </div>
-      </section>
-      <ListControls query={query} onQuery={setQuery} queryLabel="Tìm tên ưu đãi"
+        <p className="text-sm text-ink-secondary">Tạm đóng ưu đãi vẫn giữ hiệu lực của voucher đã phát theo điều kiện ban đầu.</p>
+      </Modal>}
+      <ListControls query={query} onQuery={setQuery} queryLabel="Tìm ưu đãi"
         filter={statusFilter} onFilter={setStatusFilter} filters={[
           { value: 'all', label: 'Mọi trạng thái' },
           { value: 'open', label: 'Đang mở' },
@@ -1229,28 +1292,26 @@ export function AdminVoucherOffersPage() {
         ]} />
       <DataPanel {...rows}>
         {!rows.data?.length ? (
-          <EmptyStateBox title="Chưa có ưu đãi" description="Tạo ưu đãi ở biểu mẫu phía trên. Khách chỉ đổi được ưu đãi đang mở." />
+          <EmptyStateBox title="Chưa có ưu đãi" description="Bấm Tạo ưu đãi để thêm chương trình đổi điểm." />
         ) : !visibleOffers.length ? (
           <EmptyStateBox title="Không khớp bộ lọc" description="Đổi từ khóa hoặc trạng thái." />
         ) : (
-        <div className="space-y-3">
-          {visibleOffers.map((offer) => (
-            <article key={offer.voucherOfferId} className="card-surface p-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="font-semibold">{offer.title}</p>
-                <p className="text-sm text-ink-secondary num-tabular">
-                  {offer.pointsCost} điểm · giảm {showMoney(offer.discountAmount)} · đơn từ {showMoney(offer.minOrderAmount)}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className={`text-sm font-semibold ${offer.active ? 'text-state-success' : 'text-ink-secondary'}`}>
-                  {offer.active ? 'Đang mở' : 'Đã đóng'}
-                </span>
-                <Button size="sm" variant="secondary" onClick={() => fill(offer)}>Sửa</Button>
-              </div>
-            </article>
-          ))}
-        </div>
+          <div className="card-surface overflow-x-auto">
+            <table className={financeTable}>
+              <thead className="bg-surface-muted text-ink-secondary"><tr><th>Ưu đãi</th><th>Điểm đổi</th><th>Mức giảm</th><th>Đơn tối thiểu</th><th>Trạng thái</th><th><span className="sr-only">Thao tác</span></th></tr></thead>
+              <tbody className="divide-y divide-line">{visibleOffers.map(offer => <tr key={offer.voucherOfferId}>
+                <td className="max-w-60 whitespace-normal font-semibold">{offer.title}</td>
+                <td className="num-tabular">{offer.pointsCost}</td>
+                <td className="font-semibold text-brand num-tabular">{showMoney(offer.discountAmount)}</td>
+                <td className="num-tabular">{Number(offer.minOrderAmount) > 0 ? showMoney(offer.minOrderAmount) : 'Không giới hạn'}</td>
+                <td><span className={offer.active ? 'text-state-success' : 'text-ink-secondary'}>{offer.active ? 'Đang mở' : 'Đã đóng'}</span></td>
+                <td><div className="flex justify-end gap-2">
+                  <Button size="sm" variant="secondary" onClick={() => fill(offer)}>Sửa</Button>
+                  <Button size="sm" variant="ghost" onClick={() => fill(offer, true)}>Sao chép</Button>
+                </div></td>
+              </tr>)}</tbody>
+            </table>
+          </div>
         )}
       </DataPanel>
     </div>

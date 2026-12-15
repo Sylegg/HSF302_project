@@ -22,5 +22,5 @@ public final class PaymentOperationsApi {
     public record RefundResultRequest(String evidenceRef) {}
 
     public record RefundView(String refundId, String orderId, String requestedAmount, String completedAmount,
-                             String currency, String outcome) {}
+                             String currency, String outcome, String source, String reason, Instant requestedAt) {}
 }

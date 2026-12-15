@@ -13,6 +13,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import vn.edu.hsf302.pickleball.dto.Actor;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundRequest;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundResultRequest;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundView;
 import vn.edu.hsf302.pickleball.exception.ContractException;
@@ -33,6 +34,20 @@ class RefundServiceTest {
     private final RefundLedger ledger = mock(RefundLedger.class);
     private final PaymentGateway gateway = mock(PaymentGateway.class);
     private final RefundService service = new RefundService(ledger, gateway);
+
+    @Test
+    void customerCannotSetAmountOrApprove() {
+        Actor customer = new Actor(9, "customer", null);
+        assertThatThrownBy(() -> service.requestMine(customer, 10, new RefundRequest("Thu sai", "1")))
+                .isInstanceOf(ContractException.class);
+        assertThatThrownBy(() -> service.requestMine(customer, 10, new RefundRequest(" ", null)))
+                .isInstanceOf(ContractException.class);
+        assertThatThrownBy(() -> service.approve(customer, 200))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        service.requestMine(customer, 10, new RefundRequest(" Thu sai ", null));
+        verify(ledger).request(10, null, "Thu sai", 9L);
+        verify(gateway, never()).refund(any());
+    }
 
     @Test
     void providerRefundIsSentOnlyByTheFirstApproval() {
@@ -88,7 +103,7 @@ class RefundServiceTest {
     }
 
     private static RefundView view(String outcome) {
-        return new RefundView("200", "10", "150000", null, "VND", outcome);
+        return new RefundView("200", "10", "150000", null, "VND", outcome, null, null, null);
     }
 
     private static VerifiedPaymentNotice notice(Outcome outcome) {
