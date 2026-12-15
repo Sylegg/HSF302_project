@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
 import java.util.Locale;
@@ -94,7 +95,8 @@ public final class AccountApi {
             @Size(min = 8, max = 72, message = "Mật khẩu phải dài từ 8 đến 72 ký tự.")
             @Pattern(regexp = "(?s)(?=.*\\p{L})(?=.*\\d).*",
                     message = "Mật khẩu phải có ít nhất một chữ cái và một chữ số.") String password,
-            @NotNull(message = "Chi nhánh là bắt buộc.") Long branchId
+            @NotNull(message = "Chi nhánh là bắt buộc.")
+            @Positive(message = "Chi nhánh không hợp lệ.") Long branchId
     ) {
         public CreateStaffRequest {
             name = trim(name);
@@ -102,6 +104,11 @@ public final class AccountApi {
             email = normalizeEmail(email);
         }
     }
+
+    public record StaffBranchRequest(
+            @NotNull(message = "Chi nhánh là bắt buộc.")
+            @Positive(message = "Chi nhánh không hợp lệ.") Long branchId
+    ) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record AccountView(

@@ -114,7 +114,7 @@ export const LoginPage: React.FC = () => {
   const accountSession = useAccountSession();
   const navigate = useNavigate();
   const navigationState = useLocation().state as
-    | { registrationTournamentId?: unknown }
+    | { registrationTournamentId?: unknown; bookingReturnTo?: unknown }
     | null;
 
   const [identifier, setIdentifier] = useState('');
@@ -134,10 +134,14 @@ export const LoginPage: React.FC = () => {
       setRole(nextRole);
       addToast('Đăng nhập thành công', 'success');
       const tournamentId = navigationState?.registrationTournamentId;
+      const bookingReturnTo = navigationState?.bookingReturnTo;
       if (nextRole === 'Customer' && typeof tournamentId === 'string') {
         navigate(`/tournaments/${encodeURIComponent(tournamentId)}`, { replace: true });
+      } else if (nextRole === 'Customer' && typeof bookingReturnTo === 'string'
+          && /^\/(bookings|recurring)\/new(?:\?|$)/.test(bookingReturnTo)) {
+        navigate(bookingReturnTo, { replace: true });
       } else {
-        navigate(nextRole === 'Admin' || nextRole === 'Staff' ? '/ops/dashboard' : '/availability', {
+        navigate(nextRole === 'Admin' || nextRole === 'Staff' ? '/ops/dashboard' : '/', {
           replace: true,
         });
       }
@@ -236,7 +240,7 @@ export const LoginPage: React.FC = () => {
             </p>
             {import.meta.env.DEV && (
               <div className="pt-4 border-t border-line space-y-2.5">
-                <p className="text-xs font-semibold text-ink-secondary">Tài khoản demo:</p>
+                <p className="text-xs font-semibold text-ink-secondary">Chọn nhanh tài khoản</p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {LOGIN_ACCOUNTS.map((account) => (
                     <button

@@ -5,6 +5,7 @@ import { apiMessage } from '../../api/tv2';
 import { useApp } from '../../context/AppContext';
 import { useAccountSession } from '../../context/foundationSessionContext';
 import { formatNumber } from '../../utils/format';
+import { useJson } from '../../pages/tv2/Shared';
 
 const ROLE_LABEL = { Admin: 'Quản trị viên', Staff: 'Nhân viên', Customer: 'Khách hàng' } as const;
 
@@ -43,6 +44,8 @@ export function useSignOut() {
 export const ProfileMenu: React.FC = () => {
   const { role, currentUser, branches, staffAssignedBranchId } = useApp();
   const { signOut, pending } = useSignOut();
+  const liveCustomer = useAccountSession()?.account?.role === 'customer';
+  const loyalty = useJson<{ pointsBalance: number }>(liveCustomer ? '/loyalty' : null);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -65,6 +68,9 @@ export const ProfileMenu: React.FC = () => {
   const isOps = role === 'Admin' || role === 'Staff';
   const branchName = branches.find((b) => b.id === staffAssignedBranchId)?.name;
   const initials = initialsOf(currentUser.name);
+  const pointsText = loyalty.data
+    ? formatNumber(loyalty.data.pointsBalance)
+    : liveCustomer ? null : formatNumber(currentUser.loyaltyPoints);
 
   const itemClass =
     'flex items-center gap-2.5 w-full px-3 py-2 rounded-control text-sm text-ink hover:bg-surface-muted transition-colors duration-150 text-left';
@@ -112,7 +118,7 @@ export const ProfileMenu: React.FC = () => {
                     className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold transition-colors duration-150 num-tabular"
                   >
                     <span className="w-1.5 h-1.5 rounded-full bg-lime-ball shrink-0" aria-hidden="true" />
-                    <span>{formatNumber(currentUser.loyaltyPoints)} điểm</span>
+                    <span>{pointsText ? `${pointsText} điểm` : 'Điểm thưởng'}</span>
                   </Link>
                 )}
               </div>
@@ -139,7 +145,7 @@ export const ProfileMenu: React.FC = () => {
                   <Ticket className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
                   <span className="flex-1">Điểm thưởng & Voucher</span>
                   <span className="px-2 py-0.5 rounded-full bg-brand-soft text-brand text-xs font-semibold num-tabular">
-                    {formatNumber(currentUser.loyaltyPoints)} điểm
+                    {pointsText ?? '—'} điểm
                   </span>
                 </Link>
               </>

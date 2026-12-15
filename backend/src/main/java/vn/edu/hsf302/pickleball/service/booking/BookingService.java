@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -40,6 +41,7 @@ import vn.edu.hsf302.pickleball.repository.booking.RecurringOccurrenceRepository
 import vn.edu.hsf302.pickleball.service.BookingRequestGuard;
 import vn.edu.hsf302.pickleball.service.CourtSchedule;
 import vn.edu.hsf302.pickleball.service.Pricing;
+import vn.edu.hsf302.pickleball.service.booking.port.CollectionLedgerPort;
 import vn.edu.hsf302.pickleball.service.booking.port.LoyaltyEventPort;
 import vn.edu.hsf302.pickleball.service.booking.port.OrderBookingPort;
 import vn.edu.hsf302.pickleball.service.coach.CoachSchedule;
@@ -76,13 +78,17 @@ public class BookingService {
     private final JdbcTemplate sql;
     private final boolean simulatedPayment;
     private final jakarta.persistence.EntityManager entityManager;
+    /** Resolved per call: the payment side depends on BookingService for its own locking. */
+    private final ObjectProvider<CollectionLedgerPort> collections;
 
     /** Khởi tạo luồng đặt sân và giữ HLV theo cùng giao dịch. */
     BookingService(BookingRepository bookings, BookingHistoryRepository histories, BookingPriceBlockRepository blocks,
                    RecurringOccurrenceRepository occurrences, CourtSchedule schedule, Pricing pricing,
                    BookingRequestGuard guard, OrderBookingPort orders, RefundPort refunds, LoyaltyEventPort loyalty,
                    BookingViews views, JdbcTemplate sql, jakarta.persistence.EntityManager entityManager, CoachSchedule coaches,
-                   @Value("${booking.simulated-payment.enabled:false}") boolean simulatedPayment) {
+                   @Value("${booking.simulated-payment.enabled:false}") boolean simulatedPayment,
+                   ObjectProvider<CollectionLedgerPort> collections) {
+        this.collections = collections;
         this.entityManager = entityManager;
         this.bookings = bookings;
         this.histories = histories;
@@ -152,9 +158,7 @@ public class BookingService {
         var decision = lockedDecision != null ? lockedDecision : schedule.lock(draft.branchId(), List.of(selection));
         var hourly = draft.coachId() == null ? null : coaches.lock(draft.branchId(), draft.coachId());
         LocalDateTime now = decision.nowUtc();
-        if (!draft.slot().utcStart().isAfter(now)) {
-            throw ContractException.validation("Không thể đặt khung giờ đã bắt đầu hoặc đã qua.");
-        }
+        BookingValidation.requireBookable(draft.slot(), now);
         var quote = pricing.quote(draft.branchId(), draft.courtTypeId(), draft.slot(), draft.courtCount());
         boolean online = draft.mode() == CollectionMode.ONLINE;
         var booking = new Booking(draft.branchId(), draft.courtTypeId(), draft.source(), draft.mode(), draft.courtCount(),
@@ -247,6 +251,11 @@ public class BookingService {
         }
         var before = booking.getStatus();
         boolean paid = orders.find(bookingId(booking)).map(OrderBookingPort.OrderInfo::collected).orElse(false);
+        if (paid && booking.getCollectionMode() == CollectionMode.AT_VENUE
+                && actor != null && "customer".equals(actor.role())) {
+            throw ContractException.conflict("VENUE_PAYMENT_COLLECTED",
+                    "Nhân viên đã xác nhận thu tiền tại sân. Vui lòng liên hệ quầy nếu cần hủy lịch.");
+        }
         boolean fullRefund = booking.qualifiesForFullRefund(now);
         transition(booking::cancel);
         coaches.transition(booking.getId(), "held", "cancelled");
@@ -293,7 +302,7 @@ public class BookingService {
         if (!now.isBefore(booking.getStartsAt())) {
             throw ContractException.conflict("STATE_CONFLICT", "Không đổi lịch sau giờ bắt đầu.");
         }
-        if (!slot.utcStart().isAfter(now)) throw ContractException.validation("Khung giờ mới phải ở tương lai.");
+        BookingValidation.requireBookable(slot, now);
         if (slot.utcStart().equals(booking.getStartsAt()) && slot.utcEnd().equals(booking.getEndsAt())) {
             return views.view(booking, actor, true);
         }
@@ -305,9 +314,12 @@ public class BookingService {
         var total = quote.total().add(coaches.principalFee(bookingId));
         boolean paid = orders.find(booking.getId()).map(OrderBookingPort.OrderInfo::collected).orElse(false);
         if (paid && total.compareTo(booking.getConfirmedTotal()) != 0) {
+            String consequence = booking.qualifiesForFullRefund(now)
+                    ? "Nếu hủy ngay, lượt này đủ điều kiện gửi yêu cầu hoàn tiền."
+                    : "Nếu hủy ngay, lượt này không đủ điều kiện hoàn tiền theo mốc 24 giờ.";
             throw ContractException.conflict("PRICE_CHANGED",
-                    "Booking đã thanh toán và khung mới có giá khác (" + quote.total().toPlainString()
-                            + " VND). Hãy hủy để được hoàn tiền rồi đặt lại.");
+                    "Booking đã thanh toán và khung mới có giá khác (" + total.toPlainString()
+                            + " VND). Lịch cũ vẫn được giữ. " + consequence);
         }
         // The old and new courts are locked together, so releasing then allocating is atomic: if the new
         // slot cannot be allocated the transaction rolls back and the original slot stays held (BR-023).
@@ -342,15 +354,40 @@ public class BookingService {
 
     /** Staff records the court fee collected at the venue (BR-025: before check-in). */
     public BookingView collect(Actor actor, long branchId, long bookingId) {
+        return collect(actor, branchId, bookingId, null);
+    }
+
+    /**
+     * At-venue collection with the channel and evidence the front desk already verified.
+     * A missing body stays cash, matching the earlier collect call.
+     */
+    public BookingView collect(Actor actor, long branchId, long bookingId, CollectionRequest request) {
         requireOperator(actor, branchId);
         var locked = lock(bookingId, List.of());
         var booking = inBranch(locked.booking(), branchId);
         var order = orders.find(booking.getId()).orElseThrow(ContractException::notFound);
         if (order.collected()) return views.view(booking, actor, true);
-        if (booking.getStatus() != BookingStatus.CONFIRMED && booking.getStatus() != BookingStatus.HELD) {
-            throw ContractException.conflict("STATE_CONFLICT", "Chỉ thu tiền Booking đang giữ hoặc đã xác nhận.");
+        if (booking.getStatus() != BookingStatus.CONFIRMED || booking.getCollectionMode() != CollectionMode.AT_VENUE) {
+            throw ContractException.conflict("STATE_CONFLICT", "Chỉ thu tại quầy cho Booking trả tại sân đã xác nhận.");
         }
-        confirmPaid(actor, locked, "Thu tiền tại quầy");
+        String channel = "cash";
+        String evidence = null;
+        if (request != null) {
+            channel = request.channel() == null || request.channel().isBlank() ? "cash" : request.channel();
+            if (!"cash".equals(channel) && !"bank_transfer".equals(channel)) {
+                throw ContractException.validation("Chọn tiền mặt hoặc chuyển khoản.");
+            }
+            evidence = request.evidenceRef() == null ? "" : request.evidenceRef().strip();
+            if ("bank_transfer".equals(channel) && (evidence.isEmpty() || evidence.length() > 200)) {
+                throw ContractException.validation("Cần mã giao dịch chuyển khoản đã xác minh.");
+            }
+            if (request.observedAmount() == null || request.observedAmount().compareTo(order.amountDue()) != 0) {
+                throw ContractException.stateConflict("Số tiền thu phải bằng số tiền của đơn hiện tại.");
+            }
+            if (evidence.isEmpty()) evidence = null;
+        }
+        collections.getObject().recordCollection(booking.getId(), channel, evidence);
+        confirmPaid(actor, locked, "cash".equals(channel) ? "Thu tiền mặt tại quầy" : "Thu chuyển khoản tại quầy");
         return views.view(booking, actor, true);
     }
 
@@ -374,6 +411,7 @@ public class BookingService {
         if (expired > 0 || locked.allocationIds().isEmpty()) {
             throw ContractException.conflict("HOLD_EXPIRED", "Đã hết thời gian giữ sân. Vui lòng đặt lại.");
         }
+        collections.getObject().recordCollection(booking.getId(), "online", "simulated-payment");
         confirmPaid(actor, locked, "Thanh toán online (giả lập)");
         return views.view(booking, actor, true);
     }
@@ -421,10 +459,49 @@ public class BookingService {
         }
         var before = booking.getStatus();
         transition(() -> booking.markCheckedIn(now));
-        sql.update("UPDATE dbo.court_allocation SET allocation_status = 'in_use' WHERE booking_id = ? AND allocation_status = 'allocated'",
-                booking.getId());
         histories.save(new BookingHistory(booking.getId(), actor.accountId(), BookingEvents.CHECKED_IN, now, before,
                 booking.getStatus(), null));
+        return views.view(booking, actor, true);
+    }
+
+    /** Ghi bàn giao toàn bộ sân của lượt đã check-in trong cùng giao dịch. */
+    public BookingView startCourtUse(Actor actor, long branchId, long bookingId) {
+        requireOperator(actor, branchId);
+        var locked = lock(bookingId, List.of());
+        var booking = inBranch(locked.booking(), branchId);
+        var now = locked.decision().nowUtc();
+        if (booking.getStatus() != BookingStatus.CHECKED_IN) {
+            throw ContractException.conflict("STATE_CONFLICT", "Cần check-in trước khi bàn giao sân.");
+        }
+        var count = sql.queryForObject("""
+                SELECT COUNT(*) FROM dbo.court_allocation WHERE booking_id = ? AND allocation_status = 'in_use'
+                """, Integer.class, bookingId);
+        if (count == booking.getRequestedCourtCount()) return views.view(booking, actor, true);
+        if (now.isBefore(booking.getStartsAt()) || !now.isBefore(booking.getEndsAt())) {
+            throw ContractException.conflict("COURT_USE_WINDOW", "Chỉ bàn giao sân trong khung giờ đã đặt.");
+        }
+        var blocked = sql.queryForObject("""
+                SELECT COUNT(*) FROM dbo.court_allocation a
+                JOIN dbo.court c ON c.court_id = a.court_id
+                JOIN dbo.branch b ON b.branch_id = c.branch_id
+                WHERE a.booking_id = ? AND a.allocation_status IN ('allocated','in_use')
+                  AND (c.court_status <> 'active' OR b.operating_status <> 'active' OR EXISTS (
+                      SELECT 1 FROM dbo.court_allocation other
+                      WHERE other.court_id = a.court_id AND other.allocation_id <> a.allocation_id
+                        AND other.allocation_status = 'in_use'))
+                """, Integer.class, bookingId);
+        if (blocked > 0 || locked.allocationIds().size() != booking.getRequestedCourtCount()) {
+            throw ContractException.conflict("COURT_NOT_READY", "Sân chưa sẵn sàng. Chờ bàn giao lượt trước hoặc điều phối sân khác.");
+        }
+        int updated = sql.update("""
+                UPDATE dbo.court_allocation SET allocation_status = 'in_use'
+                WHERE booking_id = ? AND allocation_status = 'allocated'
+                """, bookingId);
+        if (updated + count != booking.getRequestedCourtCount()) {
+            throw ContractException.conflict("COURT_NOT_READY", "Chưa đủ sân để bàn giao cho Booking.");
+        }
+        histories.save(new BookingHistory(bookingId, actor.accountId(), BookingEvents.COURT_USE_STARTED, now,
+                booking.getStatus(), booking.getStatus(), null));
         return views.view(booking, actor, true);
     }
 
@@ -553,10 +630,7 @@ public class BookingService {
     public Locked lock(long bookingId, List<CourtSchedule.Selection> extra) {
         Long branchId = sql.queryForList("SELECT branch_id FROM dbo.booking WHERE booking_id = ?", Long.class, bookingId)
                 .stream().findFirst().orElseThrow(ContractException::notFound);
-        var active = sql.query("""
-                SELECT allocation_id, court_id FROM dbo.court_allocation
-                WHERE booking_id = ? AND allocation_status IN ('held', 'allocated', 'in_use') ORDER BY allocation_id
-                """, (r, i) -> new long[] {r.getLong(1), r.getLong(2)}, bookingId);
+        var active = activeAllocations(bookingId);
         var selections = new ArrayList<CourtSchedule.Selection>(extra);
         var courtIds = new LinkedHashSet<Long>();
         active.forEach(row -> courtIds.add(row[1]));
@@ -566,7 +640,18 @@ public class BookingService {
         var booking = bookings.findByIdForUpdate(bookingId).orElseThrow(ContractException::notFound);
         // The row is now locked; refresh in case this transaction had already loaded an older copy.
         entityManager.refresh(booking);
-        return new Locked(booking, decision, active.stream().map(row -> row[0]).toList());
+        var latest = activeAllocations(bookingId);
+        if (latest.stream().anyMatch(row -> !courtIds.contains(row[1]))) {
+            throw ContractException.conflict("SCHEDULE_CONFLICT", "Phân sân vừa thay đổi. Vui lòng tải lại Booking và thử lại.");
+        }
+        return new Locked(booking, decision, latest.stream().map(row -> row[0]).toList());
+    }
+
+    private List<long[]> activeAllocations(long bookingId) {
+        return sql.query("""
+                SELECT allocation_id, court_id FROM dbo.court_allocation
+                WHERE booking_id = ? AND allocation_status IN ('held', 'allocated', 'in_use') ORDER BY allocation_id
+                """, (r, i) -> new long[] {r.getLong(1), r.getLong(2)}, bookingId);
     }
 
     public void requireAccess(Actor actor, Booking booking) {

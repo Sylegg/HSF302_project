@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { useLocation } from 'react-router-dom';
-import { adminBranch, api, opsBranch, type Account, type BranchOption, type Hour } from '../api/tv2';
+import { adminBranch, api, opsBranch, type Hour } from '../api/tv2';
 import { Button, SelectInput, TextInput } from '../components/ui/Primitives';
 import { Access, DataPanel, Notice, useList, useWrite } from './tv2/Shared';
 import { Pagination, usePagination } from '../components/domain/Pagination';
 import { useApp } from '../context/AppContext';
+import { OperatorBranch } from './tv2/Operations';
 
 type Profile = { coachId: string; name: string; coachStatus: 'active' | 'inactive'; hourlyPrice: string; slots: Hour[] };
 const weekdays = ['Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy', 'Chủ nhật'];
@@ -13,16 +14,18 @@ const weekdays = ['Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sá
 export function LiveCoachesPage() {
   const admin = useLocation().pathname.startsWith('/admin/');
   return <Access roles={admin ? ['admin'] : ['admin', 'staff']}>
-    {account => <Coaches account={account} admin={admin} />}
+    {account => <main className="space-y-5">
+      <h1 className="text-2xl font-semibold">Huấn luyện viên</h1>
+      <OperatorBranch account={account}>
+        {branch => <Coaches key={branch} branch={branch} admin={admin} />}
+      </OperatorBranch>
+    </main>}
   </Access>;
 }
 
 /** Điều phối chọn chi nhánh, đọc hồ sơ và cập nhật lịch. */
-function Coaches({ account, admin }: { account: Account; admin: boolean }) {
-  const branches = useList<BranchOption>(account.role === 'admin' ? '/admin/branches' : null);
-  const [choice, setChoice] = useState('');
-  const branch = account.role === 'staff' ? account.staffBranchId ?? '' : choice || branches.data?.[0]?.branchId || '';
-  const profilePath = branch ? (admin ? adminBranch(branch) : opsBranch(branch)) + '/coaches' : null;
+function Coaches({ branch, admin }: { branch: string; admin: boolean }) {
+  const profilePath = (admin ? adminBranch(branch) : opsBranch(branch)) + '/coaches';
   const profiles = useList<Profile>(profilePath);
   const [selection, setSelection] = useState('');
   const { items, controls } = usePagination(profiles.data ?? []);
@@ -37,7 +40,6 @@ function Coaches({ account, admin }: { account: Account; admin: boolean }) {
   /** Lưu hồ sơ tạo mới hoặc cập nhật và tải lại danh sách. */
   function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!profilePath) return;
     const payload = Object.fromEntries(new FormData(event.currentTarget));
     void save.write(async () => {
       const result = await api<Profile>(adding ? profilePath : profilePath + '/' + coach?.coachId,
@@ -48,12 +50,6 @@ function Coaches({ account, admin }: { account: Account; admin: boolean }) {
   }
 
   return <div className="min-w-0 space-y-5">
-    <h1 className="text-2xl font-semibold">Huấn luyện viên</h1>
-    {account.role === 'admin' && <DataPanel {...branches}>
-      <SelectInput label="Chi nhánh" value={branch} onChange={event => {
-        controls.onChange(0); setChoice(event.target.value); setSelection(''); setSavedCoachId(""); setAdding(false);
-      }} options={(branches.data ?? []).map(item => ({ value: item.branchId, label: item.name }))} />
-    </DataPanel>}
     <Notice error={save.error} />
     <DataPanel {...profiles}>
       <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">

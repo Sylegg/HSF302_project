@@ -7,8 +7,10 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -133,7 +135,7 @@ public class AccountServiceImpl implements AccountService {
         }
 
         String passwordHash = passwordEncoder.encode(request.password());
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS);
         Account account;
         if (phoneMatch != null || emailMatch != null) {
             account = phoneMatch != null ? phoneMatch : emailMatch;
@@ -156,6 +158,7 @@ public class AccountServiceImpl implements AccountService {
                 expiresAt
         );
         verificationRepository.save(verification);
+        verificationRepository.flush();
 
         sendOtpEmail(email, PURPOSE_REGISTRATION, otp, name);
         log.info("Issued registration OTP for email={}", email);
@@ -169,8 +172,10 @@ public class AccountServiceImpl implements AccountService {
     private void invalidatePendingRegistrationOtps(Long accountId, LocalDateTime now) {
         for (AccountVerification verification : verificationRepository
                 .findByAccountIdAndPurposeAndConsumedAtIsNull(accountId, PURPOSE_REGISTRATION)) {
-            verification.markConsumed(now);
-            verificationRepository.save(verification);
+            if (!now.isBefore(verification.getIssuedAt()) && now.isBefore(verification.getExpiresAt())) {
+                verification.markConsumed(now);
+                verificationRepository.save(verification);
+            }
         }
     }
 
@@ -178,23 +183,24 @@ public class AccountServiceImpl implements AccountService {
     @Transactional(noRollbackFor = ContractException.class)
     public AccountView verifyRegistration(VerifyRegistrationRequest request) {
         String email = normalizeEmail(request.email());
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS);
 
         AccountVerification verification = verificationRepository
                 .findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(email, PURPOSE_REGISTRATION)
                 .orElseThrow(() -> ContractException.validation("Không tìm thấy mã OTP đăng ký còn hiệu lực."));
 
+        Account account = pendingAccountForOtp(email, verification);
         validateAndConsumeOtp(verification, request.otp(), now);
-
-        Account account = accountRepository.findByEmail(email)
-                .orElseThrow(ContractException::notFound);
-
-        if (!"pending_verification".equals(account.getStatus())) {
-            throw ContractException.stateConflict("Tài khoản không ở trạng thái chờ xác minh.");
-        }
 
         account.activate(now);
         return toView(accountRepository.save(account));
+    }
+
+    private Account pendingAccountForOtp(String email, AccountVerification verification) {
+        return accountRepository.findByEmail(email)
+                .filter(this::isPendingRegistration)
+                .filter(account -> Objects.equals(account.getId(), verification.getAccountId()))
+                .orElseThrow(() -> ContractException.validation("Không tìm thấy yêu cầu OTP đăng ký cho email này."));
     }
 
     @Override
@@ -209,6 +215,9 @@ public class AccountServiceImpl implements AccountService {
         AccountVerification verification = verificationRepository
                 .findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(email, purpose)
                 .orElseThrow(() -> ContractException.validation("Không tìm thấy yêu cầu OTP cho email này."));
+        Account account = PURPOSE_REGISTRATION.equals(purpose)
+                ? pendingAccountForOtp(email, verification)
+                : accountRepository.findById(verification.getAccountId()).orElse(null);
 
         if (verification.getConsumedAt() != null) {
             throw ContractException.stateConflict("Mã OTP đã được sử dụng.");
@@ -228,9 +237,7 @@ public class AccountServiceImpl implements AccountService {
         verification.refreshOtp(hashOtp(otp), now, expiresAt);
         verificationRepository.save(verification);
 
-        String displayName = accountRepository.findById(verification.getAccountId())
-                .map(Account::getDisplayName).orElse(null);
-        sendOtpEmail(email, purpose, otp, displayName);
+        sendOtpEmail(email, purpose, otp, account == null ? null : account.getDisplayName());
         log.info("Resent {} OTP for email={}", purpose, email);
         return toChallengeView(email, purpose, expiresAt, otp);
     }
@@ -305,9 +312,7 @@ public class AccountServiceImpl implements AccountService {
         String email = normalizeEmail(request.email());
         validatePassword(request.password());
 
-        if (!branchRepository.existsById(request.branchId())) {
-            throw ContractException.notFound();
-        }
+        requireActiveBranch(request.branchId());
         if (accountRepository.existsByPhone(phone)) {
             throw ContractException.stateConflict("Số điện thoại đã được đăng ký.");
         }
@@ -323,6 +328,26 @@ public class AccountServiceImpl implements AccountService {
                 request.branchId()
         );
         return toView(accountRepository.save(staff));
+    }
+
+    @Override
+    @Transactional
+    public AccountView assignStaffBranch(Long accountId, Long branchId) {
+        requireActiveBranch(branchId);
+        Account account = accountRepository.findByIdForUpdate(accountId)
+                .orElseThrow(ContractException::notFound);
+        if (!"staff".equals(account.getRole())) {
+            throw ContractException.validation("Chỉ có thể phân công chi nhánh cho tài khoản Staff.");
+        }
+        account.assignBranch(branchId);
+        return toView(account);
+    }
+
+    private void requireActiveBranch(Long branchId) {
+        var branch = branchRepository.findForAssignment(branchId).orElseThrow(ContractException::notFound);
+        if (!"active".equals(branch.getStatus())) {
+            throw ContractException.validation("Chỉ có thể phân công Staff vào chi nhánh đang hoạt động.");
+        }
     }
 
     @Override

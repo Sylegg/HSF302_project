@@ -80,15 +80,32 @@ public class TournamentMatches {
         event.startMatches();
     }
 
+    private record Assignment(long allocation, long court) {}
+
+    private List<Assignment> assigned(long tournament, int match) {
+        return jdbc.query("""
+                SELECT allocation_id, court_id FROM dbo.court_allocation
+                WHERE match_tournament_id = ? AND match_no = ? AND allocation_status = 'allocated'
+                ORDER BY allocation_id
+                """, (r,i) -> new Assignment(r.getLong(1), r.getLong(2)), tournament, match);
+    }
+
     /** Giữ sân cho trận có đủ đội, đồng thời kiểm tra trùng lịch người chơi. */
     @Transactional
     public MatchView schedule(Actor actor, long branch, long tournament, int match, long court, VenueSlot slot) {
         authorize(actor, branch);
         var selection = new CourtSchedule.SpecificCourts(List.of(court));
-        var decision = courts.lock(branch, List.of(selection));
+        var old = assigned(tournament, match);
+        var ids = new java.util.TreeSet<Long>();
+        ids.add(court);
+        old.forEach(a -> ids.add(a.court()));
+        var decision = courts.lock(branch, List.of(new CourtSchedule.SpecificCourts(List.copyOf(ids))));
         var event = tournaments.findForUpdate(tournament, branch).orElseThrow(ContractException::notFound);
         MatchView current = match(tournament, match);
-        if (!"in_progress".equals(event.getStatus()) || !"unscheduled".equals(current.status())
+        boolean moving = "scheduled".equals(current.status()) && current.startsAt() != null
+                && current.startsAt().isAfter(decision.nowUtc().toInstant(ZoneOffset.UTC)) && old.size() == 1;
+        if (!old.equals(assigned(tournament, match)) || !"in_progress".equals(event.getStatus())
+                || !(moving || ("unscheduled".equals(current.status()) && old.isEmpty()))
                 || current.teamNos().size() != 2 || !slot.utcStart().isAfter(decision.nowUtc())) {
             throw ContractException.stateConflict("Trận chưa đủ điều kiện xếp lịch.");
         }
@@ -106,12 +123,14 @@ public class TournamentMatches {
                       ON t.tournament_id = p.tournament_id AND t.team_no = p.team_no
                     JOIN dbo.tournament_matches m ON m.tournament_id = t.tournament_id AND m.match_no = t.match_no
                     WHERE p.customer_account_id = ? AND m.match_status IN ('scheduled', 'in_play')
+                      AND NOT (m.tournament_id = ? AND m.match_no = ?)
                       AND m.scheduled_start < ? AND m.scheduled_end > ?
-                    """, Integer.class, player, slot.utcEnd(), slot.utcStart());
+                    """, Integer.class, player, tournament, match, slot.utcEnd(), slot.utcStart());
             if (busy != null && busy > 0) {
                 throw ContractException.stateConflict("Người chơi đã có trận trong khoảng giờ này.");
             }
         }
+        if (moving) courts.release(decision, List.of(old.getFirst().allocation()));
         courts.checkAndAllocate(decision, List.of(new CourtSchedule.CourtPlan(slot,
                 new CourtSchedule.Match(tournament, match), selection)));
         jdbc.update("""
@@ -127,6 +146,10 @@ public class TournamentMatches {
         authorize(actor, branch);
         var event = tournaments.findForUpdate(tournament, branch).orElseThrow(ContractException::notFound);
         MatchView current = match(tournament, match);
+        if ("scheduled".equals(current.status()) && (current.startsAt() == null || current.startsAt().isAfter(
+                jdbc.queryForObject("SELECT SYSUTCDATETIME()", LocalDateTime.class).toInstant(ZoneOffset.UTC)))) {
+            throw ContractException.stateConflict("Chưa đến giờ thi đấu.");
+        }
         if (score == null || score.isBlank() || score.length() > 1000 || !current.teamNos().contains(winner)) {
             throw ContractException.validation("Điểm hoặc đội thắng không hợp lệ.");
         }
@@ -175,18 +198,21 @@ public class TournamentMatches {
     public List<MatchView> read(long tournament) {
         var rows = jdbc.query("""
                 SELECT m.match_no, m.round_no, m.scheduled_start, m.scheduled_end, m.match_status,
-                    r.winner_team_no, r.score_description
+                    r.winner_team_no, r.score_description,
+                    (SELECT TOP (1) c.court_code FROM dbo.court_allocation a JOIN dbo.court c ON c.court_id=a.court_id
+                     WHERE a.match_tournament_id=m.tournament_id AND a.match_no=m.match_no
+                       AND a.allocation_status IN ('allocated','in_use','released') ORDER BY a.allocation_id DESC)
                 FROM dbo.tournament_matches m LEFT JOIN dbo.match_result_revision r
                   ON r.tournament_id = m.tournament_id AND r.match_no = m.match_no AND r.is_current = 1
                 WHERE m.tournament_id = ? ORDER BY m.round_no, m.match_no
                 """, (row, index) -> new MatchView(row.getInt(1), row.getInt(2), List.of(),
                 row.getTimestamp(3) == null ? null : row.getObject(3, LocalDateTime.class).toInstant(ZoneOffset.UTC),
                 row.getTimestamp(4) == null ? null : row.getObject(4, LocalDateTime.class).toInstant(ZoneOffset.UTC),
-                row.getString(5), row.getObject(6, Integer.class), row.getString(7)), tournament);
+                row.getString(5), row.getObject(6, Integer.class), row.getString(7), row.getString(8)), tournament);
         return rows.stream().map(row -> new MatchView(row.matchNo(), row.roundNo(),
                 jdbc.queryForList("SELECT team_no FROM dbo.match_team WHERE tournament_id = ? AND match_no = ? ORDER BY team_slot",
                         Integer.class, tournament, row.matchNo()), row.startsAt(), row.endsAt(),
-                row.status(), row.winnerTeamNo(), row.score())).toList();
+                row.status(), row.winnerTeamNo(), row.score(), row.courtCode())).toList();
     }
 
     /** Lấy trận trong đúng giải đã yêu cầu. */
