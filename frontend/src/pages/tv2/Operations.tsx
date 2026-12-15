@@ -13,7 +13,7 @@ import { Access, BranchSelect, Cell, VenueDataPanel as DataPanel, Heading, Venue
   submit, useJson, useList, useWrite } from './Shared';
 import { isVenueDate, onHalfHour, VenueDateInput, venueDate, VenueTimeInput } from './Fields';
 import { CoachPicker, coachQuery, noCoach, OtherTimes } from './BookingOptions';
-import { groupCourtPrices } from './priceGroups';
+import { groupCourtPrices, quoteWithDiscount } from './priceGroups';
 import { bookingThrough, latestCapacity, selectCourtQuantity } from './availabilityState';
 
 type QuoteInput = {courtTypeId:string; date:string; startTime:string; endTime:string; courtCount:string};
@@ -133,6 +133,10 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
     endTime: selection.endTime,
     courtCount: String(count),
   });
+  const chosenOffer = offers.data?.find(item => item.voucherOfferId === offer);
+  const priced = quote.data?.quote && chosenOffer
+    ? quoteWithDiscount(quote.data.quote.total, chosenOffer.discountAmount, chosenOffer.minOrderAmount)
+    : null;
   const goToBooking = (path: string) => {
     if (slotStarted(selection.date, selection.startTime, Date.now())) setNow(Date.now());
     else {
@@ -350,11 +354,16 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
                     options={[{value:'',label:'Không chọn ưu đãi'}, ...offers.data.map(item => ({
                       value:item.voucherOfferId, label:item.title + ' · giảm ' + vnd(item.discountAmount) + ' từ ' + vnd(item.minOrderAmount)
                     }))]} />
-                  {offer && <p className="text-sm">Kiểm tra voucher trong ví tại bước xác nhận.</p>}
+                  {priced?.applied && chosenOffer && <div className="flex justify-between text-sm num-tabular">
+                    <span className="text-ink-secondary">Giảm ưu đãi</span>
+                    <span className="font-medium text-ink">−{vnd(chosenOffer.discountAmount)}</span>
+                  </div>}
+                  {chosenOffer && priced && !priced.applied && <p className="text-sm text-ink-secondary">{priced.reason}</p>}
+                  {priced?.applied && <p className="text-sm text-ink-secondary">Giá đã trừ ưu đãi. Voucher trong ví được kiểm tra khi xác nhận đặt sân.</p>}
                 </>}
                 <div className="flex items-baseline justify-between">
                   <span className="text-sm font-medium text-ink-secondary">Tổng tạm tính</span>
-                  <span className="text-2xl font-bold text-brand num-tabular">{vnd(quote.data.quote.total)}</span>
+                  <span className="text-2xl font-bold text-brand num-tabular">{vnd(priced?.payable ?? quote.data.quote.total)}</span>
                 </div>
               </div>
             )}
