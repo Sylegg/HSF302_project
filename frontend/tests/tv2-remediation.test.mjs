@@ -53,3 +53,26 @@ test('a delayed schedule response does not add another hold interval to the coun
   assert.equal(holdRefreshRemaining(origin + 4000, checkedAt, sample, sample.receivedAt), 2500);
   assert.ok(holdRefreshRemaining(origin + 500, checkedAt, sample, sample.receivedAt) < 0);
 });
+
+test('one hour at the same price is one line without mutating the quote', async () => {
+  const { groupCourtPrices } = await load('priceGroups');
+  const blocks = [
+    {startTime:'12:30', endTime:'13:00', courtCount:1, unitPrice:'45000', amount:'45000'},
+    {startTime:'13:00', endTime:'13:30', courtCount:1, unitPrice:'45000.0000', amount:'45000'},
+  ];
+  assert.deepEqual(groupCourtPrices(blocks), [{...blocks[0], endTime:'13:30', amount:'90000.0000'}]);
+  assert.equal(blocks[0].endTime, '13:00');
+});
+
+test('peak pricing, gaps and changes in court count keep separate lines', async () => {
+  const { groupCourtPrices } = await load('priceGroups');
+  const blocks = [
+    {startTime:'16:30', endTime:'17:00', courtCount:1, unitPrice:'45000', amount:'45000'},
+    {startTime:'17:00', endTime:'17:30', courtCount:1, unitPrice:'70000', amount:'70000'},
+    {startTime:'17:30', endTime:'18:00', courtCount:2, unitPrice:'70000', amount:'140000'},
+    {startTime:'18:00', endTime:'18:30', courtCount:2, unitPrice:'70000', amount:'140000'},
+    {startTime:'19:00', endTime:'19:30', courtCount:2, unitPrice:'70000', amount:'140000'},
+  ];
+  assert.deepEqual(groupCourtPrices(blocks).map(r => [r.endTime, r.amount]),
+    [['17:00','45000'], ['17:30','70000'], ['18:30','280000.0000'], ['19:30','140000']]);
+});

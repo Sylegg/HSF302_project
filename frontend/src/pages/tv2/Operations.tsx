@@ -13,6 +13,7 @@ import { Access, BranchSelect, Cell, VenueDataPanel as DataPanel, Heading, Venue
   submit, useJson, useList, useWrite } from './Shared';
 import { isVenueDate, onHalfHour, VenueDateInput, venueDate, VenueTimeInput } from './Fields';
 import { CoachPicker, coachQuery, noCoach, OtherTimes } from './BookingOptions';
+import { groupCourtPrices } from './priceGroups';
 import { bookingThrough, latestCapacity, selectCourtQuantity } from './availabilityState';
 
 type QuoteInput = {courtTypeId:string; date:string; startTime:string; endTime:string; courtCount:string};
@@ -276,7 +277,7 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
             {branchName && <p className="text-xs text-ink-secondary mt-0.5">{branchName}</p>}
           </div>
           <span className="px-2.5 py-1 rounded-full bg-surface-muted text-xs font-semibold text-ink num-tabular shrink-0">
-            {count ? `${count} sân` : 'Chưa chọn số sân'}{durationMinutes > 0 ? ` · ${durationMinutes}p` : ''}
+            {count ? `${count} sân` : 'Chưa chọn số sân'}{durationMinutes > 0 ? ` · ${durationMinutes} phút` : ''}
           </span>
         </div>
 
@@ -323,15 +324,23 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
 
             {quote.data.quote && (
               <div className="pt-3 border-t border-line space-y-2">
-                <ul aria-label="Chi tiết giá theo khung 30 phút" className="space-y-2">
-                  {quote.data.quote.blocks.map(block => <li key={block.startTime}
-                    className="flex flex-wrap justify-between gap-x-2 text-xs num-tabular">
-                    <span>{block.startTime}–{block.endTime}</span>
-                    <span>{block.courtCount} sân × {vnd(block.unitPrice)}</span>
-                    <strong>{vnd(block.amount)}</strong>
-                  </li>)}
+                <ul aria-label="Đơn giá thuê sân" className="space-y-2">
+                  {groupCourtPrices(quote.data.quote.blocks).map((block, _, groups) => (
+                    <li key={block.startTime} className="flex flex-wrap items-start justify-between gap-2 text-sm num-tabular">
+                      {groups.length === 1 ? <>
+                        <span className="text-ink-secondary">Đơn giá mỗi sân</span>
+                        <span className="font-medium">{vnd(block.unitPrice)} / 30 phút</span>
+                      </> : <>
+                        <div>
+                          <span>{block.startTime}–{block.endTime}</span>
+                          <p className="text-xs text-ink-secondary">{vnd(block.unitPrice)} / 30 phút / sân</p>
+                        </div>
+                        <strong>{vnd(block.amount)}</strong>
+                      </>}
+                    </li>
+                  ))}
                 </ul>
-                <div className="flex justify-between text-xs text-ink-secondary num-tabular">
+                <div className="flex justify-between text-sm text-ink-secondary num-tabular">
                   <span>Phí thuê sân</span>
                   <span className="font-medium text-ink">{vnd(quote.data.quote.courtFee)}</span>
                 </div>

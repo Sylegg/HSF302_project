@@ -12,7 +12,8 @@ import { Button, HoldCountdown, InlineBanner, SelectInput, StatusBadge, Tabs, Te
 import { ConfirmModal, EmptyStateBox, Modal } from '../../components/ui/Overlays';
 import { useOptionalFoundationSession } from '../../context/foundationSessionContext';
 import { bookingDurations, bookingSelectionSearch, bookingStartTimes, readBookingSelection } from '../../utils/bookingSelection';
-import { timeToMinutes } from '../../utils/format';
+import { addMinutesToTime, timeToMinutes } from '../../utils/format';
+import { groupCourtPrices } from '../tv2/priceGroups';
 import { Access, BranchSelect, Cell, DataPanel, Heading, Notice, Table, submit, useJson, useList, useRemote, useWrite } from '../tv2/Shared';
 import { RecurringSeriesDetailModal } from './Recurring';
 import { CoachPicker, coachQuery, noCoach, OtherTimes } from '../tv2/BookingOptions';
@@ -565,8 +566,11 @@ export function BookingDetailModal({
             {future && b.status === 'confirmed' &&
               <AttachCoach key={b.bookingId} booking={b} operator={operator} onDone={refreshAll} />}
             {(!!b.priceBlocks?.length || b.priceSummary) && <section className="space-y-2"><h3 className="font-semibold">Chi tiết giá</h3>
-              {!!b.priceBlocks?.length && <Table headings={['Giờ', 'Số sân', 'Đơn giá / 30 phút', 'Thành tiền']}>
-                {b.priceBlocks.map(p => <tr key={p.startsAt}><Cell>{p.localTime}</Cell><Cell>{p.courtQuantity}</Cell>
+              {!!b.priceBlocks?.length && <Table headings={['Khung giờ', 'Số sân', 'Đơn giá / 30 phút / sân', 'Thành tiền']}>
+                {groupCourtPrices(b.priceBlocks.map(p => ({
+                  startTime: p.localTime, endTime: addMinutesToTime(p.localTime, 30),
+                  courtCount: p.courtQuantity, unitPrice: p.unitPrice, amount: p.amount,
+                }))).map(p => <tr key={p.startTime}><Cell>{p.startTime}–{p.endTime}</Cell><Cell>{p.courtCount}</Cell>
                   <Cell>{vnd(p.unitPrice)}</Cell><Cell>{vnd(p.amount)}</Cell></tr>)}
               </Table>}
               <BookingPriceSummary booking={b} />
