@@ -3,7 +3,7 @@ import { bookingTimes } from '../../utils/bookingSelection';
 import { timeToMinutes } from '../../utils/format';
 import { bookBranch, vnd } from '../../api/tv2';
 import type { DayStartOption } from '../../api/tv2';
-import { Notice, useJson } from './Shared';
+import { OperationError, useJson } from './Shared';
 
 export type CoachChoice = {coachId: string; startTime: string; endTime: string};
 export const noCoach: CoachChoice = {coachId:'', startTime:'', endTime:''};
@@ -24,7 +24,9 @@ export function CoachPicker({branch, start, end, choice, change}: {
       onChange={event => change({coachId:event.target.value, startTime:start, endTime:end})}
       options={[{value:'',label:'Không thuê HLV'}, ...(missing ? [{value:choice.coachId,label:'HLV không còn khả dụng'}] : []),
         ...(coaches.data ?? []).map(item => ({value:item.coachId,label:item.name}))]} />
-    <Notice error={coaches.error} retry={coaches.refresh} />
+    <OperationError error={coaches.error} retry={coaches.refresh} title="Không thể tải danh sách HLV có thể thuê"
+      notFound="Chi nhánh đã chọn không còn tồn tại." />
+    {coaches.data?.length === 0 && <p className="text-sm text-ink-secondary">Chi nhánh hiện chưa có HLV đang hoạt động để thuê.</p>}
     {choice.coachId && <div className="grid grid-cols-2 gap-3">
       <SelectInput label="HLV từ" value={choice.startTime} options={options.slice(0,-2)}
         onChange={event => change({...choice, startTime:event.target.value, endTime:end})} />

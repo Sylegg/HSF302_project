@@ -132,7 +132,7 @@ export type ScheduleAllocation = {allocationId: Id; courtId: Id; startsAt: strin
 export type CourtSchedule = {branchName: string; operatingStatus: Active; dayStartsAt: string; checkedAt: string;
   hours: Hour[]; courts: ScheduleCourt[]; allocations: ScheduleAllocation[]};
 export type Availability = {branchId: Id; courtTypeId: Id; available: boolean; availableCourtCount: number;
-  maxCourtsPerBooking: number; checkedAt: string; coachAvailable?: boolean | null;
+  maxCourtsPerBooking: number; checkedAt: string; coachAvailable?: boolean | null; coachUnavailableReason?: string | null;
   quote?: {courtFee: Money; coachFee?: Money | null; total: Money; currency: string;
     blocks: {startTime: string; endTime: string; courtCount: number; unitPrice: Money; amount: Money}[]} | null};
 export type DayAvailability = {hours: Hour[]; starts: DayStartOption[]; checkedAt: string};

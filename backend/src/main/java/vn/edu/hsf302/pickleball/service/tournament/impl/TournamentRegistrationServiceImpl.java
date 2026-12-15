@@ -42,8 +42,11 @@ public class TournamentRegistrationServiceImpl implements TournamentRegistration
         }
         if (tournament.getRegistrationStart() != null) {
             var now = teams.nowUtc();
-            if (now.isBefore(tournament.getRegistrationStart()) || !now.isBefore(tournament.getRegistrationEnd())) {
-                throw ContractException.stateConflict("Hiện ngoài thời gian đăng ký của giải.");
+            if (now.isBefore(tournament.getRegistrationStart())) {
+                throw ContractException.stateConflict("Giải chưa đến giờ mở đăng ký. Hãy xem mốc mở đăng ký trong thông tin giải.");
+            }
+            if (!now.isBefore(tournament.getRegistrationEnd())) {
+                throw ContractException.stateConflict("Đã qua giờ đóng đăng ký của giải.");
             }
         }
         var members = request.members();
@@ -65,7 +68,7 @@ public class TournamentRegistrationServiceImpl implements TournamentRegistration
             throw ContractException.stateConflict("Một thành viên đã thuộc đội khác trong giải.");
         }
         if (tournaments.countOccupiedTeamSlots(tournamentId) >= tournament.getMaxTeams()) {
-            throw ContractException.stateConflict("Giải đã đủ số đội đăng ký.");
+            throw ContractException.stateConflict("Giải đã đủ " + tournament.getMaxTeams() + " đội. Không còn suất đăng ký.");
         }
         return members == null
                 ? teams.insertConfirmed(tournamentId, customerId, second.id(), teamName)

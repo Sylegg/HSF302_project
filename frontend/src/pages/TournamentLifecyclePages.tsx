@@ -41,9 +41,9 @@ const statusLabels: Record<Status, string> = {
   cancelled: 'Đã hủy',
 };
 const actions = {
-  publish: { title: 'Công bố giải đấu?', description: 'Giải sẽ xuất hiện trong danh sách giải đã công bố.', label: 'Công bố', success: 'Đã công bố giải.' },
-  'close-registration': { title: 'Đóng đăng ký?', description: 'Giải sẽ chuyển sang trạng thái đã đóng đăng ký.', label: 'Đóng đăng ký', success: 'Đã đóng đăng ký.' },
-  delete: { title: 'Xóa giải đấu?', description: 'Giải sẽ biến mất khỏi danh sách quản lý và trang công khai. Dữ liệu lịch sử được lưu lại.', label: 'Xóa giải', success: 'Đã xóa giải.' },
+  publish: { title: 'Công bố giải đấu?', description: 'Giải sẽ xuất hiện trong danh sách giải đã công bố.', label: 'Công bố', success: 'Đã công bố giải.', failure: 'Không thể công bố giải' },
+  'close-registration': { title: 'Đóng đăng ký?', description: 'Giải sẽ chuyển sang trạng thái đã đóng đăng ký.', label: 'Đóng đăng ký', success: 'Đã đóng đăng ký.', failure: 'Không thể đóng đăng ký giải' },
+  delete: { title: 'Xóa giải đấu?', description: 'Giải sẽ biến mất khỏi danh sách quản lý và trang công khai. Dữ liệu lịch sử được lưu lại.', label: 'Xóa giải', success: 'Đã xóa giải.', failure: 'Không thể xóa giải' },
 };
 
 const statusSteps: Record<Exclude<Status, 'cancelled'>, number> = {
@@ -190,7 +190,7 @@ function BranchOperations({ account }: { account: Account }) {
     </header>
     <section className="card-surface space-y-4 p-5">
       <div className="grid gap-4 sm:grid-cols-2">
-        {admin ? <DataPanel {...branchOptions}>
+        {admin ? <DataPanel {...branchOptions} notice={props => <OperationError {...props} title="Không thể tải danh sách chi nhánh để quản lý giải" />}>
           <SelectInput label="Chi nhánh" value={branchId} disabled={busy}
             options={[...(!branchId ? [{ value: '', label: 'Chọn chi nhánh' }] : []),
               ...(branchOptions.data ?? []).map(item => ({ value: item.branchId, label: item.name }))]}
@@ -247,7 +247,7 @@ function BranchOperations({ account }: { account: Account }) {
       confirmLabel={actions[action.type].label}
       danger={action.type === 'delete'}
       onConfirm={() => {
-        setActionErrorTitle(`Không thể ${actions[action.type].label.toLowerCase()} cho giải #${action.tournament.tournamentId}`);
+        setActionErrorTitle(`${actions[action.type].failure} #${action.tournament.tournamentId}`);
         const base = `${scope(action.type === 'close-registration' ? 'ops' : 'admin', action.tournament.branchId)}/${action.tournament.tournamentId}`;
         void mutate(
           action.type === 'delete' ? base : `${base}/${action.type}`,
@@ -284,6 +284,11 @@ function ManagedBracket({ tournament, onChange }: { tournament: Tournament; onCh
   function submitSchedule(match: Match, slot: MatchSchedule) {
     setFailedAction({ title: `Không thể lưu lịch trận #${match.matchNo}`, matchNo: match.matchNo, kind: 'schedule' });
     void write(async () => {
+      const issues = [];
+      if (!slot.courtId) issues.push('Chọn sân thi đấu.');
+      if (!slot.date) issues.push('Chọn ngày thi đấu.');
+      if (!slot.startTime || !slot.endTime) issues.push('Nhập đủ giờ bắt đầu và kết thúc.');
+      if (issues.length) throw new ApiError(422, { detail: issues.join(' ') });
       const start = timeToMinutes(slot.startTime);
       const duration = timeToMinutes(slot.endTime) - start;
       if (duration <= 0) {
@@ -320,7 +325,10 @@ function ManagedBracket({ tournament, onChange }: { tournament: Tournament; onCh
       : { title: 'Không thể xếp nhánh đấu' });
     const path = result ? `/matches/${result.matchNo}/result` : '/bracket';
     void write(() => {
-      if (result && !result.score) throw new ApiError(422, { detail: 'Nhập tỉ số trước khi lưu kết quả.' });
+      if (result && (!result.score || !result.winnerTeamNo)) {
+        const detail = [!result.winnerTeamNo && 'Chọn đội thắng.', !result.score && 'Nhập tỉ số.'].filter(Boolean).join(' ');
+        throw new ApiError(422, { detail });
+      }
       return api(base + path, 'POST', result && { score: result.score, winnerTeamNo: result.winnerTeamNo });
     }, () => {
       addToast(result ? `Đã lưu kết quả trận #${result.matchNo}.` : 'Đã xếp nhánh đấu.', 'success');
@@ -449,7 +457,7 @@ function MatchCard({ match, courts = [], pending, submit, submitSchedule, schedu
       Đã xếp lịch. Mục ghi kết quả sẽ tự mở khi đến giờ bắt đầu.
     </p>}
     {submitSchedule && match.teamNos.length === 2 && (match.status === 'unscheduled' || waitingForStart) &&
-      <form key={start + end} className="flex flex-wrap items-end gap-2" onSubmit={schedule}>
+      <form noValidate key={start + end} className="flex flex-wrap items-end gap-2" onSubmit={schedule}>
         <label className="grid gap-1">Sân<select key={currentCourt} name="courtId" required defaultValue={currentCourt}>
           <option value="" disabled>Chọn sân</option>{courts.map(court => <option key={court.courtId} value={court.courtId}>{court.courtCode}</option>)}
         </select></label>
@@ -463,7 +471,7 @@ function MatchCard({ match, courts = [], pending, submit, submitSchedule, schedu
         </div>}
       </form>}
     {submit && (scheduledStart <= now || ['in_play', 'result_recorded', 'finalized'].includes(match.status)) &&
-      <form className="flex flex-wrap items-end gap-2" onSubmit={record}>
+      <form noValidate className="flex flex-wrap items-end gap-2" onSubmit={record}>
         <label className="grid gap-1">Đội thắng<select name="winnerTeamNo" defaultValue={match.winnerTeamNo ?? ''} required>
           <option value="" disabled>Chọn đội</option>{match.teamNos.map(team => <option key={team} value={team}>Đội #{team}</option>)}
         </select></label>

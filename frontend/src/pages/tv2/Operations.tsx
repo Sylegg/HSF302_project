@@ -318,7 +318,7 @@ export function QuoteForm({branchId, branchName, branchSlot, initial, preview = 
             <InlineBanner
               tone={quote.data.available ? 'success' : 'warning'}
               title={quote.data.available ? 'Có sân theo yêu cầu' : quote.data.coachAvailable === false ? 'HLV không rảnh trong giờ đã chọn' : 'Không đủ sân trống'}
-              description={`Số sân trống khả dụng: ${quote.data.availableCourtCount}`}
+              description={quote.data.coachUnavailableReason ?? `Số sân trống khả dụng: ${quote.data.availableCourtCount}`}
             />
 
             {quote.data.quote && (

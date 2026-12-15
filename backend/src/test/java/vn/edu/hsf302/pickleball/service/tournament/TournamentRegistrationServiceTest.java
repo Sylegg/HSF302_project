@@ -54,7 +54,9 @@ class TournamentRegistrationServiceTest {
         when(tournaments.countOccupiedTeamSlots(8L)).thenReturn(2L);
 
         assertThatThrownBy(() -> service.registerTeam(customer, 8L, request))
-                .isInstanceOf(ContractException.class).hasMessageContaining("đã đủ số đội");
+                .isInstanceOf(ContractException.class)
+                .hasMessageContaining("Giải đã đủ 2 đội")
+                .hasMessageContaining("Không còn suất đăng ký");
     }
 
     /** Kiểm tra người gửi phải thuộc chính đội đăng ký. */

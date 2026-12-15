@@ -13,7 +13,7 @@ import { ConfirmModal, EmptyStateBox, Modal } from '../../components/ui/Overlays
 import { useOptionalFoundationSession } from '../../context/foundationSessionContext';
 import { bookingDurations, bookingSelectionSearch, bookingStartTimes, readBookingSelection } from '../../utils/bookingSelection';
 import { timeToMinutes } from '../../utils/format';
-import { Access, BranchSelect, Cell, DataPanel, Heading, Notice, Table, submit, useJson, useList, useRemote, useWrite } from '../tv2/Shared';
+import { Access, BranchSelect, Cell, DataPanel, Heading, Notice, OperationError, Table, submit, useJson, useList, useRemote, useWrite } from '../tv2/Shared';
 import { RecurringSeriesDetailModal } from './Recurring';
 import { CoachPicker, coachQuery, noCoach, OtherTimes } from '../tv2/BookingOptions';
 import { bookingThrough } from '../tv2/availabilityState';
@@ -219,7 +219,7 @@ function NewBookingForm() {
               title={quote.data.available ? 'Còn sân theo yêu cầu'
                 : quote.data.availableCourtCount >= Number(courtCount) && quote.data.coachAvailable === false
                   ? 'HLV không rảnh trong khung đã chọn' : 'Không đủ sân trống'}
-              description={`Số sân trống: ${quote.data.availableCourtCount}`} />
+              description={quote.data.coachUnavailableReason ?? `Số sân trống: ${quote.data.availableCourtCount}`} />
             {quote.data.quote?.coachFee && <p className="text-sm text-ink-secondary">Phí HLV {vnd(quote.data.quote.coachFee)}</p>}
             {discount > 0 && selected && <p>Giảm voucher −{vnd(selected.discountAmount)}</p>}
             {selected && mode !== 'online' && <p className="text-sm text-ink-secondary">Voucher chỉ áp dụng khi thanh toán online.</p>}
@@ -634,7 +634,8 @@ function AttachCoach({ booking, operator, onDone }: { booking: Booking; operator
       () => { setDone(true); onDone(); });
   }
 
-  return <DataPanel {...result}>
+  return <DataPanel {...result} notice={props => <OperationError {...props} title="Không thể tải danh sách HLV có thể thuê" />}>
+    {result.data?.length === 0 && <p className="text-sm text-ink-secondary">Chi nhánh hiện chưa có HLV đang hoạt động để thuê.</p>}
     {!!result.data?.length && <form className="card-surface space-y-3 p-5" onSubmit={attach}>
       <h2 className="font-semibold">Thuê HLV</h2>
       <div className="grid gap-3 sm:grid-cols-3">
@@ -642,7 +643,8 @@ function AttachCoach({ booking, operator, onDone }: { booking: Booking; operator
         <TextInput label="Bắt đầu" name="startTime" type="time" defaultValue={booking.slot.startTime} required />
         <TextInput label="Kết thúc" name="endTime" type="time" defaultValue={booking.slot.endTime} required />
       </div>
-      <Notice error={save.error} />
+      <OperationError error={save.error} title="Không thể thêm lượt thuê HLV"
+        notFound="HLV không còn hoạt động tại chi nhánh hoặc đơn đặt sân đã thay đổi. Hãy tải lại trang." />
       {done && <div role="status" className="rounded-control border border-state-success-border bg-state-success-bg p-3 text-sm text-state-success">Đã lưu lượt thuê huấn luyện viên.</div>}
       <Button type="submit" loading={save.pending}>Đặt HLV</Button>
     </form>}
