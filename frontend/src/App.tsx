@@ -1,3 +1,4 @@
+import { CoachPortalPage } from './pages/CoachPortalPage';
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
@@ -133,7 +134,7 @@ const RequireRole: React.FC<{ allow: UserRole[]; children: React.ReactElement }>
   const account = accountSession?.account;
   const role: UserRole = account?.role === 'admin' ? 'Admin'
     : account?.role === 'staff' ? 'Staff'
-    : account?.role === 'customer' ? 'Customer' : 'Guest';
+    : account?.role === 'coach' ? 'Coach' : account?.role === 'customer' ? 'Customer' : 'Guest';
 
   if (accountSession?.loading) {
     return (
@@ -151,7 +152,7 @@ const RequireRole: React.FC<{ allow: UserRole[]; children: React.ReactElement }>
         <ErrorStateScreen
             code="403"
             onRetryOrBack={() =>
-                window.location.assign(role === 'Admin' || role === 'Staff' ? '/ops/dashboard' : '/')
+                window.location.assign(role === 'Coach' ? '/coach' : role === 'Admin' || role === 'Staff' ? '/ops/dashboard' : '/')
             }
         />
     );
@@ -174,6 +175,7 @@ export const App: React.FC = () => {
                   }
               >
                 <Routes>
+                  <Route path="/coach/*" element={<RequireRole allow={['Coach']}><CoachPortalPage /></RequireRole>} />
                   {/* Prompt 0: Design System & Style Guide */}
                   <Route path="/style-guide" element={<StyleGuidePage />} />
 

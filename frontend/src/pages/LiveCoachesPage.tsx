@@ -1,3 +1,4 @@
+import { AvatarEditor } from './CoachPortalPage';
 import { useState, type FormEvent } from 'react';
 import { useLocation } from 'react-router-dom';
 import { adminBranch, api, opsBranch, type Hour } from '../api/tv2';
@@ -5,7 +6,7 @@ import { Button, SelectInput, TextInput } from '../components/ui/Primitives';
 import { Access, DataPanel, Notice, useList, useWrite } from './tv2/Shared';
 import { OperatorBranch } from './tv2/Operations';
 
-type Profile = { coachId: string; name: string; coachStatus: 'active' | 'inactive'; hourlyPrice: string; slots: Hour[] };
+type Profile = { coachId: string; name: string; coachStatus: 'active' | 'inactive'; hourlyPrice: string; slots: Hour[]; bio: string; specialization:string; experienceYears:number; linkedStatus:string|null };
 const weekdays = ['Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy', 'Chủ nhật'];
 
 /** Mở trang hồ sơ hoặc lịch HLV theo vai trò của phiên hiện tại. */
@@ -29,11 +30,13 @@ function Coaches({ branch, admin }: { branch: string; admin: boolean }) {
   const coach = profiles.data?.find(row => row.coachId === selection) ?? profiles.data?.[0];
   const save = useWrite();
   const [adding, setAdding] = useState(false);
+  const [challenge, setChallenge] = useState<{ email: string; devOtp?: string | null }>();
 
   /** Lưu hồ sơ tạo mới hoặc cập nhật và tải lại danh sách. */
   function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const payload = Object.fromEntries(new FormData(event.currentTarget));
+    if (payload.experienceYears === '') delete payload.experienceYears;
     void save.write(async () => {
       const result = await api<Profile>(adding ? profilePath : profilePath + '/' + coach?.coachId,
         adding ? 'POST' : 'PUT', payload);
@@ -46,9 +49,9 @@ function Coaches({ branch, admin }: { branch: string; admin: boolean }) {
     <DataPanel {...profiles}>
       <div className="flex flex-wrap items-end gap-3">
         {!!profiles.data?.length && <SelectInput label="HLV" value={coach?.coachId ?? ''}
-          onChange={event => { setSelection(event.target.value); setAdding(false); }}
+          onChange={event => { setSelection(event.target.value); setAdding(false); setChallenge(undefined); }}
           options={profiles.data.map(row => ({ value: row.coachId, label: row.name }))} />}
-        {admin && branch && <Button variant="secondary" onClick={() => setAdding(true)}>Thêm HLV</Button>}
+        {admin && branch && <Button variant="secondary" onClick={() => { setAdding(true); setChallenge(undefined); }}>Thêm HLV</Button>}
         {!profiles.data?.length && !adding && <p>Chi nhánh chưa có hồ sơ HLV.</p>}
       </div>
       {admin && (adding || coach) && <form key={adding ? 'new' : coach?.coachId} onSubmit={saveProfile}
@@ -58,9 +61,31 @@ function Coaches({ branch, admin }: { branch: string; admin: boolean }) {
           defaultValue={adding ? '' : coach?.hourlyPrice} required />
         <SelectInput label="Trạng thái" name="coachStatus" defaultValue={adding ? 'active' : coach?.coachStatus}
           options={[{ value: 'active', label: 'Hoạt động' }, { value: 'inactive', label: 'Ngừng hoạt động' }]} />
+        <TextInput label="Giới thiệu" name="bio" maxLength={1000} defaultValue={adding?'':coach?.bio ?? ''}/>
+        <TextInput label="Chuyên môn" name="specialization" maxLength={160} defaultValue={adding?'':coach?.specialization ?? ''}/>
+        <TextInput label="Kinh nghiệm (năm)" name="experienceYears" type="number" min={0} max={80} defaultValue={adding?'':coach?.experienceYears ?? ''}/>
         <Button type="submit" loading={save.pending}>Lưu hồ sơ</Button>
         {adding && <Button type="button" variant="secondary" onClick={() => setAdding(false)}>Hủy</Button>}
       </form>}
+      {admin && !adding && coach && <section className="card-surface p-4 space-y-4">
+        <AvatarEditor path={'/admin/coaches/'+coach.coachId+'/avatar'} coachId={coach.coachId}/>
+        <h2>Tài khoản · {coach.linkedStatus ?? 'Chưa liên kết'}</h2>
+        {coach.linkedStatus==='pending_verification' && <p>HLV dùng mã OTP gửi tới email tại <a className="underline" href="/register/verify">trang kích hoạt tài khoản</a>.</p>}
+        {!coach.linkedStatus && <form className="grid gap-3 sm:grid-cols-2" onSubmit={e=>{
+          e.preventDefault(); const body=Object.fromEntries(new FormData(e.currentTarget));
+          void save.write(async () => {
+            const result = await api<{ email: string; devOtp?: string | null }>(
+              '/admin/coaches/'+coach.coachId+'/account','POST',body);
+            setChallenge(result);
+          },profiles.refresh);
+        }}>
+          <TextInput label="Tên hiển thị tài khoản" name="name" defaultValue={coach.name.slice(0,100)} minLength={2} maxLength={100} required/>
+          <TextInput label="Điện thoại" name="phone" type="tel" pattern="(0[0-9]{9}|\+[1-9][0-9]{1,14})" maxLength={32} required/><TextInput label="Email nhận OTP" name="email" type="email" maxLength={150} required/>
+          <TextInput label="Mật khẩu ban đầu" name="password" type="password" autoComplete="new-password" pattern="(?=.*[0-9])(?=.*[A-Za-zÀ-ỹ]).{8,72}" minLength={8} maxLength={72} required/>
+          <Button type="submit" loading={save.pending}>Cấp tài khoản</Button>
+        </form>}
+        {challenge?.devOtp && <p role="status">OTP dev cho {challenge.email}: <strong>{challenge.devOtp}</strong></p>}
+      </section>}
       {!adding && coach && <Availability key={branch + ':' + coach.coachId} coach={coach} branch={branch} refresh={profiles.refresh} />}
     </DataPanel>
   </div>;

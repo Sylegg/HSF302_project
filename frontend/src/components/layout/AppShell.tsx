@@ -1,4 +1,4 @@
-import { tv2DemoLoginPath, useOptionalFoundationSession } from '../../context/foundationSessionContext';
+import { tv2DemoLoginPath, useAccountSession, useOptionalFoundationSession } from '../../context/foundationSessionContext';
 import { useBranchScope } from '../../context/BranchScope';
 import { ProfileMenu } from './ProfileMenu';
 import React, { useEffect, useRef, useState } from 'react';
@@ -38,6 +38,7 @@ import { Notice, useJson } from '../../pages/tv2/Shared';
 import { formatVND } from '../../utils/format';
 import { Button } from '../ui/Primitives';
 import { ToastContainer } from '../ui/Overlays';
+import { AiChatWidget } from '../chat/AiChatWidget';
 
 const BrandLogo: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
   <Link to="/" className="inline-flex items-center gap-2.5 group" translate="no">
@@ -89,12 +90,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   } = useApp();
 
   const session = useOptionalFoundationSession();
+  const identity = useAccountSession();
   const { branchId: scopedBranchId, nameOf } = useBranchScope();
   const account = session?.account;
   const livePage = session !== null;
   const location = useLocation();
   const pathname = location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
-  const labels = {admin: 'Admin', staff: 'Staff', customer: 'Customer'} as const;
+  const labels = {coach: 'Coach', admin: 'Admin', staff: 'Staff', customer: 'Customer'} as const;
   const role: UserRole = account ? labels[account.role] : demoRole;
   const navigate = useNavigate();
 
@@ -210,6 +212,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setQuickSearch('');
   };
 
+  if (role === 'Coach') return <div className="min-h-screen bg-slate-50"><header className="bg-white border-b px-6 py-4 flex justify-between"><a href="/coach" className="font-bold text-brand">CourtLine · Huấn luyện viên</a><button onClick={async () => { await identity?.logout(); navigate('/login'); }}>Đăng xuất</button></header>{children}</div>;
   return (
     <div className="min-h-screen flex flex-col bg-canvas text-ink">
       {/* Skip to Main Content Link for Keyboard Accessibility */}
@@ -512,6 +515,20 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       </div>
                     )}
                   </div>
+                  {role === 'Customer' && (
+                    <NavLink
+                      to="/orders"
+                      className={({ isActive }) =>
+                        `px-3 py-2 rounded-control text-[13px] font-medium whitespace-nowrap transition-colors duration-150 ${
+                          isActive
+                            ? 'bg-brand-soft text-brand font-semibold'
+                            : 'text-ink-secondary hover:text-ink hover:bg-surface-muted'
+                        }`
+                      }
+                    >
+                      Thuê vợt &amp; Nước
+                    </NavLink>
+                  )}
                   {publicNavItems.map((item) => (
                     <NavLink
                       key={item.to}
@@ -573,6 +590,19 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     </NavLink>
                   ))}
                 </div>
+                {role === 'Customer' && (
+                  <NavLink
+                    to="/orders"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={({ isActive }) =>
+                      `block px-3 py-2 rounded-control text-sm font-medium ${
+                        isActive ? 'bg-brand-soft text-brand font-semibold' : 'text-ink-secondary'
+                      }`
+                    }
+                  >
+                    Thuê vợt &amp; Nước
+                  </NavLink>
+                )}
                 {publicNavItems.map((item) => (
                   <NavLink
                     key={item.to}
@@ -642,7 +672,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </footer>
         </div>
       )}
-
+      {!isAuthPage && (role === 'Guest' || role === 'Customer') && <AiChatWidget />}
     </div>
   );
 };

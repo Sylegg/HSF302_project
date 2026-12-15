@@ -13,13 +13,13 @@ import { ConfirmModal, EmptyStateBox, Modal } from '../../components/ui/Overlays
 import { useOptionalFoundationSession } from '../../context/foundationSessionContext';
 import { bookingDurations, bookingStartTimes } from '../../utils/bookingSelection';
 import { addMinutesToTime } from '../../utils/format';
-import { groupCourtPrices } from '../tv2/priceGroups';
+import { groupCourtPrices, quoteWithDiscount } from '../tv2/priceGroups';
 import { Access, Cell, DataPanel, Heading, Notice, Table, submit, useJson, useList, useRemote, useWrite } from '../tv2/Shared';
 import { RecurringSeriesDetailModal } from './Recurring';
 import { CoachPicker, coachQuery, noCoach } from '../tv2/BookingOptions';
 import { bookingThrough } from '../tv2/availabilityState';
 
-type CoachOption = { coachId: string; name: string };
+
 
 function usePageContainerClass() {
   const session = useOptionalFoundationSession();
@@ -95,8 +95,9 @@ function NewBookingForm({schedule, bookingRequestId}: {schedule: BookingSelectio
   const vouchers = total > 0 ? voucherRows.filter(row => !row.reason).map(row => row.item) : [];
   const blockedVouchers = total > 0 ? voucherRows.filter(row => row.reason) : [];
   const selected = vouchers.find(item => item.voucherId === voucherChoice);
-  const discount = mode === 'online' && selected ? Number(selected.discountAmount) : 0;
-  const expectedTotal = String(total - discount);
+  const gross = quote.data?.quote?.total ?? '0';
+  const priced = selected && (mode === 'online' || !review) ? quoteWithDiscount(gross, selected.discountAmount) : null;
+  const expectedTotal = priced?.applied ? priced.payable : gross;
   const payload = { ...schedule, collectionMode: mode,
     coachSlot: coach.coachId ? coach : undefined, voucherId:selected?.voucherId, expectedTotal };
   const save = useWrite();
@@ -106,6 +107,7 @@ function NewBookingForm({schedule, bookingRequestId}: {schedule: BookingSelectio
   function book() {
     if (!ready || !quote.data?.available || !quote.data.quote || save.pending) return;
     if (!review) {
+      if (selected && (gateway.data?.enabled || import.meta.env.DEV)) setMode('online');
       setReview(true);
       return;
     }
@@ -150,7 +152,7 @@ function NewBookingForm({schedule, bookingRequestId}: {schedule: BookingSelectio
               <InlineBanner tone="warning" title="Lịch đã chọn không còn khả dụng" description="Chọn Thay đổi lịch sân để tra cứu lại."/>}
           </section>
           <fieldset className="space-y-4" disabled={!ready || review || save.pending} onChange={save.reset}>
-          <CoachPicker branch={branchId} start={startTime} end={endTime} choice={coach} change={setCoach} />
+          <CoachPicker branch={branchId} date={date} start={startTime} end={endTime} choice={coach} change={setCoach} />
           <Notice error={wallet.error} retry={wallet.refresh} />
           <Notice error={offers.error} retry={offers.refresh} />
           <SelectInput label="Voucher trong ví" value={selected?.voucherId ?? ''}
@@ -194,8 +196,17 @@ function NewBookingForm({schedule, bookingRequestId}: {schedule: BookingSelectio
                   ? 'HLV không rảnh trong khung đã chọn' : 'Không đủ sân trống'}
               description={quote.data.available ? 'Mã sân sẽ hiển thị trong chi tiết đặt sân sau khi xác nhận.' : undefined} />
             {quote.data.quote?.coachFee && <p className="text-sm text-ink-secondary">Phí HLV {vnd(quote.data.quote.coachFee)}</p>}
-            {discount > 0 && selected && <p>Giảm voucher −{vnd(selected.discountAmount)}</p>}
-            {selected && mode !== 'online' && <p className="text-sm text-ink-secondary">Voucher chỉ áp dụng khi thanh toán online.</p>}
+            {priced?.applied && selected && quote.data.quote && <>
+              <p className="flex justify-between gap-3 text-sm num-tabular">
+                <span className="text-ink-secondary">Tạm tính trước giảm</span>
+                <span>{vnd(quote.data.quote.total)}</span>
+              </p>
+              <p className="flex justify-between gap-3 text-sm num-tabular">
+                <span>Giảm voucher</span>
+                <span>−{vnd(selected.discountAmount)}</span>
+              </p>
+            </>}
+            {selected && review && mode !== 'online' && <p className="text-sm text-ink-secondary">Voucher chỉ áp dụng khi thanh toán online.</p>}
             {quote.data.quote && <div className="flex items-baseline justify-between pt-2 border-t border-line">
               <span className="text-sm text-ink-secondary">Tạm tính</span>
               <span className="text-2xl font-bold text-brand num-tabular">{vnd(expectedTotal)}</span>
@@ -605,32 +616,25 @@ export function BookingDetailModal({
 
 /** Đặt HLV bổ sung trong khoảng thời gian của một Booking đã xác nhận. */
 function AttachCoach({ booking, operator, onDone }: { booking: Booking; operator: boolean; onDone: () => void }) {
-  const result = useJson<CoachOption[]>(bookBranch(booking.branchId) + '/bookable-coaches');
+  const [choice, setChoice] = useState({...noCoach, startTime:booking.slot.startTime, endTime:booking.slot.endTime});
+  const [available,setAvailable] = useState(false);
   const save = useWrite();
   const [done, setDone] = useState(false);
-
-  /** Gửi khung giờ thuê và tải lại thông tin Booking sau khi lưu. */
   function attach(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const payload = Object.fromEntries(new FormData(event.currentTarget));
+    if (!available || !choice.coachId) return;
     const base = operator ? opsBranch(booking.branchId) : '';
-    void save.write(() => api(base + '/bookings/' + booking.bookingId + '/coach', 'POST', payload),
+    void save.write(() => api(base + '/bookings/' + booking.bookingId + '/coach', 'POST', choice),
       () => { setDone(true); onDone(); });
   }
-
-  return <DataPanel {...result}>
-    {!!result.data?.length && <form className="card-surface space-y-3 p-5" onSubmit={attach}>
-      <h2 className="font-semibold">Thuê HLV</h2>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <SelectInput label="HLV" name="coachId" options={result.data.map(coach => ({ value: coach.coachId, label: coach.name }))} />
-        <TextInput label="Bắt đầu" name="startTime" type="time" defaultValue={booking.slot.startTime} required />
-        <TextInput label="Kết thúc" name="endTime" type="time" defaultValue={booking.slot.endTime} required />
-      </div>
-      <Notice error={save.error} />
-      {done && <p role="status">Đã lưu lượt thuê HLV.</p>}
-      <Button type="submit" loading={save.pending}>Đặt HLV</Button>
-    </form>}
-  </DataPanel>;
+  return <form className="card-surface space-y-3 p-5" onSubmit={attach}>
+    <h2 className="font-semibold">Thuê HLV</h2>
+    <CoachPicker branch={booking.branchId} date={booking.slot.date} start={booking.slot.startTime}
+      end={booking.slot.endTime} choice={choice} change={setChoice} onAvailability={setAvailable}/>
+    <Notice error={save.error}/>
+    {done && <p role="status">Đã lưu lượt thuê HLV.</p>}
+    <Button type="submit" loading={save.pending} disabled={!available}>Đặt HLV</Button>
+  </form>;
 }
 
 function BookingPriceSummary({ booking }: { booking: Booking }) {

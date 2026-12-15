@@ -13,18 +13,18 @@ IF (SELECT COUNT(*) FROM sys.tables WHERE schema_id = @dbo AND name <> N'flyway_
 IF (SELECT COUNT(*) FROM sys.key_constraints WHERE schema_id = @dbo AND type = 'PK'
     AND parent_object_id <> ISNULL(OBJECT_ID(N'dbo.flyway_schema_history'), -1)) <> 36
     THROW 51003, 'Expected 36 project PKs.', 1;
-IF (SELECT COUNT(*) FROM sys.foreign_keys WHERE schema_id = @dbo) <> 72
+IF (SELECT COUNT(*) FROM sys.foreign_keys WHERE schema_id = @dbo) <> 73
    OR EXISTS (SELECT 1 FROM sys.foreign_keys WHERE schema_id = @dbo
               AND (is_disabled = 1 OR is_not_trusted = 1 OR delete_referential_action <> 0 OR update_referential_action <> 0))
-    THROW 51004, 'Expected 72 trusted NO ACTION FKs.', 1;
-IF (SELECT COUNT(*) FROM sys.check_constraints WHERE schema_id = @dbo) <> 88
+    THROW 51004, 'Expected 73 trusted NO ACTION FKs.', 1;
+IF (SELECT COUNT(*) FROM sys.check_constraints WHERE schema_id = @dbo) <> 90
    OR EXISTS (SELECT 1 FROM sys.check_constraints WHERE schema_id = @dbo AND (is_disabled = 1 OR is_not_trusted = 1))
-    THROW 51005, 'Expected 88 trusted CHECKs including the request-fields check.', 1;
+    THROW 51005, 'Expected 90 trusted CHECKs including the request-fields check.', 1;
 IF (SELECT COUNT(*) FROM sys.key_constraints WHERE schema_id = @dbo AND type = 'UQ') <> 12
     THROW 51006, 'Expected 12 UNIQUE constraints.', 1;
 IF (SELECT COUNT(*) FROM sys.indexes i INNER JOIN sys.tables t ON i.object_id = t.object_id
-    WHERE t.schema_id = @dbo AND i.is_unique = 1 AND i.has_filter = 1 AND i.is_disabled = 0) <> 14
-    THROW 51007, 'Expected 14 filtered unique indexes including the Booking request key.', 1;
+    WHERE t.schema_id = @dbo AND i.is_unique = 1 AND i.has_filter = 1 AND i.is_disabled = 0) <> 15
+    THROW 51007, 'Expected 15 filtered unique indexes including the Booking request key.', 1;
 IF (SELECT COUNT(*) FROM sys.indexes i INNER JOIN sys.tables t ON i.object_id = t.object_id
     WHERE t.schema_id = @dbo AND t.name <> N'flyway_schema_history'
     AND i.type = 2 AND i.is_unique = 0 AND i.is_disabled = 0) <> 17

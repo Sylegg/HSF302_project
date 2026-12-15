@@ -5,7 +5,7 @@ import { list, type Id } from './tv2';
 export type AccountRecord = {
   id: Id | number;
   name?: string | null;
-  role: 'admin' | 'staff' | 'customer';
+  role: 'admin' | 'staff' | 'customer' | 'coach';
   staffBranchId?: Id | number | null;
   phone?: string | null;
   email?: string | null;
@@ -84,7 +84,7 @@ export function toManagedAccount(account: AccountRecord): UserAccount {
     name: account.name?.trim() || account.email || account.phone || `Tài khoản #${account.id}`,
     phone: account.phone || '',
     email: account.email || '',
-    role: account.role === 'admin' ? 'Admin' : account.role === 'staff' ? 'Staff' : 'Customer',
+    role: account.role === 'admin' ? 'Admin' : account.role === 'staff' ? 'Staff' : account.role === 'coach' ? 'Coach' : 'Customer',
     branchId: account.staffBranchId == null ? undefined : String(account.staffBranchId),
     status: account.status === 'pending_verification' ? 'pending_verify' : account.status,
     createdAt: '—',
@@ -228,4 +228,8 @@ export function orderWork(order: LiveOrder) {
 
 export const branchOrdersPath = (branchId: Id) => `/ops/branches/${encodeURIComponent(branchId)}/orders`;
 export const branchOfferingsPath = (branchId: Id) => `/ops/branches/${encodeURIComponent(branchId)}/service-offerings`;
+export const customerOrderOfferingsPath = (orderId: Id) =>
+  `/orders/me/${encodeURIComponent(orderId)}/service-offerings`;
+export const customerAdditionalOrderPath = (orderId: Id) =>
+  `/orders/me/${encodeURIComponent(orderId)}/additional`;
 export const listBranches = (signal: AbortSignal) => list<BranchRecord>('/admin/branches', signal);
