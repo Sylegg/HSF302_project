@@ -225,4 +225,8 @@ export function orderWork(order: LiveOrder) {
 
 export const branchOrdersPath = (branchId: Id) => `/ops/branches/${encodeURIComponent(branchId)}/orders`;
 export const branchOfferingsPath = (branchId: Id) => `/ops/branches/${encodeURIComponent(branchId)}/service-offerings`;
+export const customerOrderOfferingsPath = (orderId: Id) =>
+  `/orders/me/${encodeURIComponent(orderId)}/service-offerings`;
+export const customerAdditionalOrderPath = (orderId: Id) =>
+  `/orders/me/${encodeURIComponent(orderId)}/additional`;
 export const listBranches = (signal: AbortSignal) => list<BranchRecord>('/admin/branches', signal);
