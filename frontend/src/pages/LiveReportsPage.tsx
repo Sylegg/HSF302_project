@@ -1,6 +1,5 @@
 import { bookingCode } from '../utils/format';
 import { useState } from 'react';
-import { useLocation } from 'react-router-dom';
 import { opsBranch } from '../api/tv2';
 import { useOptionalFoundationSession } from '../context/foundationSessionContext';
 import { Button, InlineBanner, SelectInput, TextInput } from '../components/ui/Primitives';
@@ -51,7 +50,6 @@ function CourtSchedule({ slots }: { slots: Slot[] }) {
 /** Đọc và hiển thị thống kê thật theo phạm vi của phiên đăng nhập. */
 function LiveReports({ dashboard }: { dashboard: boolean }) {
   const account = useOptionalFoundationSession()?.account;
-  const adminRoute = useLocation().pathname.startsWith('/admin/');
   const today = dateFormat.format(new Date());
   const [fromDate, setFromDate] = useState(today);
   const [toDate, setToDate] = useState(today);
@@ -60,15 +58,16 @@ function LiveReports({ dashboard }: { dashboard: boolean }) {
   const [allBranches, setAllBranches] = useState(false);
   const [reloadedPath, setReloadedPath] = useState<string | null>(null);
   const isAdmin = account?.role === 'admin';
-  const viewAll = isAdmin && adminRoute && !dashboard && allBranches;
+  const adminReport = isAdmin && !dashboard;
+  const viewAll = adminReport && allBranches;
   const branch = viewAll ? '' : branchId;
   const invalidDates = !dashboard && (!fromDate || !toDate || fromDate > toDate);
   const query = new URLSearchParams({ fromDate, toDate, granularity });
-  if (adminRoute && branch) query.set('branchId', branch);
+  if (adminReport && branch) query.set('branchId', branch);
   let path: string | null = null;
   if (account && (branch || viewAll) && !invalidDates) {
     path = dashboard ? opsBranch(branch) + '/dashboard' :
-      (adminRoute ? '/admin/reports' : opsBranch(branch) + '/reports') + '?' + query;
+      (adminReport ? '/admin/reports' : opsBranch(branch) + '/reports') + '?' + query;
   }
   const report = useJson<Report | Dashboard>(path);
   const result = report.data;
@@ -94,7 +93,7 @@ function LiveReports({ dashboard }: { dashboard: boolean }) {
         setAllBranches(id === 'all');
         if (id !== 'all') chooseBranch(id);
       }} options={[...(!branch && !viewAll ? [{ value: '', label: 'Chọn chi nhánh' }] : []),
-        ...(adminRoute && !dashboard ? [{ value: 'all', label: 'Toàn hệ thống' }] : []),
+        ...(adminReport ? [{ value: 'all', label: 'Toàn hệ thống' }] : []),
         ...(catalog.data ?? []).map(item => ({ value: item.branchId, label: item.name }))]} />}
       {!dashboard && <>
         <TextInput label="Từ ngày" type="date" value={fromDate} onChange={event => { resetReportView(); setFromDate(event.target.value); }} />

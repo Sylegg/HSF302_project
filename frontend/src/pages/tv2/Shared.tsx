@@ -70,6 +70,20 @@ export function Notice({ error, retry }: { error: unknown; retry?: () => void })
   </div>;
 }
 
+export function OperationError({ title, error, issues = [], notFound, retry }: {
+  title: string; error?: unknown; issues?: string[]; notFound?: string; retry?: () => void;
+}) {
+  const status = error instanceof ApiError ? error.status : undefined;
+  const messages = [...issues];
+  if (error != null) messages.push(status === 404 && notFound ? notFound : apiMessage(error));
+  if (!messages.length) return null;
+  return <InlineBanner tone={status === 409 ? 'warning' : 'danger'} title={title}
+    description={messages.length === 1 ? messages[0] : <ul className="list-disc space-y-1 pl-4">
+      {messages.map(message => <li key={message}>{message}</li>)}
+    </ul>}
+    action={retry && <Button variant="secondary" onClick={retry}>Thử lại</Button>} />;
+}
+
 export function VenueNotice({error, retry, role}: {error: unknown; retry?: () => void; role?: Account['role']}) {
   if (!error) return null;
   const status = error instanceof ApiError ? error.status : 0;

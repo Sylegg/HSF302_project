@@ -4,7 +4,6 @@ import { ProfileMenu } from './ProfileMenu';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Award,
   BarChart3,
   Bell,
   BookOpen,
@@ -153,7 +152,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { to: '/ops/orders', label: 'Mượn/Trả vợt & Order', icon: CreditCard, roles: ['Staff', 'Admin'] },
         { to: '/ops/service-offerings', label: 'Dịch vụ chi nhánh', icon: Sparkles, roles: ['Staff', 'Admin'] },
         { to: '/ops/maintenance', label: 'Lịch bảo trì sân', icon: Wrench, roles: ['Staff', 'Admin'] },
-        { to: '/ops/tournaments', label: 'Vận hành giải đấu', icon: Trophy, roles: ['Staff', 'Admin'] },
+        { to: '/ops/tournaments', label: 'Quản lý giải đấu', icon: Trophy, roles: ['Staff', 'Admin'] },
       ],
     },
     {
@@ -165,7 +164,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { to: '/admin/services', label: 'Danh mục Dịch vụ', icon: Sparkles, roles: ['Admin'] },
         { to: '/admin/coaches', label: 'HLV & Lịch rảnh', icon: UserCheck, roles: ['Admin'] },
         { to: '/ops/coaches', label: 'HLV & Lịch rảnh', icon: UserCheck, roles: ['Staff'] },
-        { to: '/admin/tournaments', label: 'Quản trị Giải đấu', icon: Award, roles: ['Admin'] },
       ],
     },
     {
@@ -175,8 +173,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { to: '/admin/reconciliation', label: 'Đối soát thanh toán', icon: FileCheck2, roles: ['Admin'] },
         { to: '/admin/refunds', label: 'Quản lý Hoàn tiền', icon: RefreshCcw, roles: ['Admin'] },
         { to: '/admin/voucher-offers', label: 'Ưu đãi Đổi điểm', icon: Ticket, roles: ['Admin'] },
-        { to: '/ops/reports', label: 'Báo cáo Thực thu', icon: BarChart3, roles: ['Staff', 'Admin'] },
-        { to: '/admin/reports', label: 'Báo cáo toàn hệ thống', icon: BarChart3, roles: ['Admin'] },
+        { to: '/ops/reports', label: 'Báo cáo thực thu', icon: BarChart3, roles: ['Staff', 'Admin'] },
       ],
     },
     {

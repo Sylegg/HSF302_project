@@ -19,7 +19,7 @@ const destinations = {
 };
 
 const tournamentDestinations = {
-  admin: '/admin/tournaments',
+  admin: '/ops/tournaments',
   staff: '/ops/tournaments',
   customer: '/tournaments',
 };

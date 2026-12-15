@@ -53,3 +53,21 @@ test('a delayed schedule response does not add another hold interval to the coun
   assert.equal(holdRefreshRemaining(origin + 4000, checkedAt, sample, sample.receivedAt), 2500);
   assert.ok(holdRefreshRemaining(origin + 500, checkedAt, sample, sample.receivedAt) < 0);
 });
+
+test('a match can reuse its own reserved court time while other allocations still block it', async () => {
+  const { scheduleRangeIsFree } = await load('scheduleState');
+  const court = { courtId: '2', courtStatus: 'active' };
+  const movingMatch = { tournamentId: '8', matchNo: 1 };
+  const reservation = { ...movingMatch, courtId: '2', status: 'allocated',
+    startsAt: '2026-12-16T01:03:00Z', endsAt: '2026-12-16T04:03:00Z' };
+  const day = { operatingStatus: 'active', dayStartsAt: '2026-12-15T17:00:00Z',
+    hours: [{ openTime: '07:00', closeTime: '22:00' }], allocations: [reservation] };
+
+  assert.equal(scheduleRangeIsFree(day, court, 9 * 60, 180, movingMatch), true);
+  assert.equal(scheduleRangeIsFree(day, court, 9 * 60, 180), false);
+  assert.equal(scheduleRangeIsFree(day, court, 9 * 60, 180, { ...movingMatch, tournamentId: '9' }), false);
+  assert.equal(scheduleRangeIsFree(day, court, 6 * 60, 120, movingMatch), false);
+  const booking = { courtId: '2', status: 'held', startsAt: reservation.endsAt, endsAt: '2026-12-16T05:00:00Z' };
+  assert.equal(scheduleRangeIsFree({ ...day, allocations: [reservation, booking] }, court, 9 * 60, 180, movingMatch), false);
+  assert.equal(scheduleRangeIsFree({ ...day, allocations: [reservation, booking] }, court, 8 * 60 + 3, 180, movingMatch), true);
+});

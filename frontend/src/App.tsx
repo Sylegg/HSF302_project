@@ -294,7 +294,7 @@ export const App: React.FC = () => {
                   </Route>
                   <Route
                       path="/admin/tournaments"
-                      element={<RequireRole allow={['Admin']}><ManageTournamentLifecyclePage adminMode /></RequireRole>}
+                      element={<RequireRole allow={['Admin']}><Navigate to="/ops/tournaments" replace /></RequireRole>}
                   />
                   <Route
                       path="/ops/tournaments"
@@ -323,7 +323,7 @@ export const App: React.FC = () => {
                   />
                   <Route
                       path="/admin/reports"
-                      element={<RequireRole allow={['Admin']}><ReportsPage /></RequireRole>}
+                      element={<RequireRole allow={['Admin']}><Navigate to="/ops/reports" replace /></RequireRole>}
                   />
                   <Route
                       path="/ops/reports"

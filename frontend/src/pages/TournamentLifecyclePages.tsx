@@ -1,16 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pagination, usePagination } from '../components/domain/Pagination';
 import { useApp } from '../context/AppContext';
 import type { FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Award, CalendarDays, Plus, Users } from 'lucide-react';
-import { api, ApiError, apiMessage } from '../api/tv2';
-import type { Account, BranchOption, Court, Page } from '../api/tv2';
+import { api, ApiError, localDate, opsBranch } from '../api/tv2';
+import type { Account, BranchOption, Court, CourtSchedule, Page } from '../api/tv2';
 import { useBranchScope } from '../context/BranchScope';
 import { Button, InlineBanner, SelectInput, Stepper, TextInput } from '../components/ui/Primitives';
 import { ConfirmModal, EmptyStateBox, Modal } from '../components/ui/Overlays';
 import { useOptionalFoundationSession } from '../context/foundationSessionContext';
-import { Access, DataPanel, useJson, useList, useWrite } from './tv2/Shared';
+import { Access, DataPanel, OperationError, useJson, useList, useWrite } from './tv2/Shared';
+import { scheduleCellIsOpen, scheduleRangeIsFree } from './tv2/scheduleState';
+import { timeToMinutes } from '../utils/format';
 
 type Status = 'draft' | 'registration_open' | 'registration_closed' | 'in_progress' | 'completed' | 'cancelled';
 type Tournament = {
@@ -25,6 +27,7 @@ type Tournament = {
 };
 type Match = { courtCode?: string | null; matchNo: number; roundNo: number; teamNos: number[]; startsAt: string | null;
   endsAt: string | null; status: string; winnerTeamNo: number | null; score: string | null };
+type MatchSchedule = { courtId: string; date: string; startTime: string; endTime: string };
 type Draft = { maxTeams: string; start: string; end: string; prize: string };
 type DraftRequest = { maxTeams: number; registrationStart: string | null; registrationEnd: string | null; prizeDescription: string | null };
 type PendingAction = { type: 'publish' | 'close-registration' | 'delete'; tournament: Tournament };
@@ -74,7 +77,9 @@ function toInput(value?: string | null) {
 }
 
 function registrationInstant(value: string) {
-  return value ? new Date(value.slice(0, 19) + '+07:00').toISOString().replace('.000Z', 'Z') : null;
+  const date = new Date(value + '+07:00');
+  return Number.isFinite(date.getTime()) && date.getUTCFullYear() >= 1 && date.getUTCFullYear() <= 9999
+    ? date.toISOString() : null;
 }
 
 function initialDraft(initial?: Tournament): Draft {
@@ -82,45 +87,53 @@ function initialDraft(initial?: Tournament): Draft {
     end: toInput(initial?.registrationEnd), prize: initial?.prizeDescription ?? '' };
 }
 
-function DraftForm({ initial, onSave, onCancel, busy }: {
+function DraftForm({ initial, onSave, onCancel, busy, saveError, clearError }: {
   initial?: Tournament; onSave: (payload: DraftRequest) => Promise<void>; onCancel: () => void; busy: boolean;
+  saveError: unknown; clearError: () => void;
 }) {
   const [draft, setDraft] = useState<Draft>(() => initialDraft(initial));
-  const [error, setError] = useState('');
+  const [issues, setIssues] = useState<string[]>([]);
   const set = (field: keyof Draft, value: string) => {
     setDraft(previous => ({ ...previous, [field]: value }));
-    setError('');
+    setIssues([]);
+    clearError();
   };
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
+    clearError();
+    const problems: string[] = [];
     const maxTeams = Number(draft.maxTeams);
     if (!Number.isInteger(maxTeams) || maxTeams < 1 || maxTeams > 2147483647) {
-      setError('Nhập số đội tối đa là số nguyên dương hợp lệ.');
-      return;
+      problems.push('Số đội tối đa phải là số nguyên từ 1 đến 2.147.483.647.');
     }
     const registrationStart = registrationInstant(draft.start);
     const registrationEnd = registrationInstant(draft.end);
-    if (Boolean(registrationStart) !== Boolean(registrationEnd) ||
-        (registrationStart && registrationEnd && registrationStart >= registrationEnd)) {
-      setError('Nhập đủ hai mốc đăng ký và chọn mốc mở trước mốc đóng.');
-      return;
+    if (draft.start && !registrationStart) problems.push('Thời điểm mở đăng ký không hợp lệ.');
+    if (draft.end && !registrationEnd) problems.push('Thời điểm đóng đăng ký không hợp lệ.');
+    if (draft.end && !draft.start) problems.push('Nhập thời điểm mở đăng ký.');
+    if (draft.start && !draft.end) problems.push('Nhập thời điểm đóng đăng ký.');
+    if (registrationStart && registrationEnd && registrationStart >= registrationEnd) {
+      problems.push('Thời điểm đóng đăng ký phải sau thời điểm mở.');
     }
+    setIssues(problems);
+    if (problems.length) return;
     await onSave({ maxTeams, registrationStart, registrationEnd, prizeDescription: draft.prize.trim() || null });
   }
-  return <form onSubmit={submit} className="card-surface space-y-4 p-5">
+  return <form noValidate onSubmit={submit} className="card-surface space-y-4 p-5">
     <h2 className="font-semibold text-ink">{initial ? `Cấu hình giải #${initial.tournamentId}` : 'Tạo bản nháp'}</h2>
     <div className="grid gap-4 sm:grid-cols-3">
       <TextInput label="Số đội tối đa" type="number" min={1} required value={draft.maxTeams} onChange={e => set('maxTeams', e.target.value)} />
-      <TextInput label="Mở đăng ký (UTC+7)" type="datetime-local" step="1" value={draft.start} onChange={e => set('start', e.target.value.slice(0, 19))} />
-      <TextInput label="Đóng đăng ký (UTC+7)" type="datetime-local" step="1" value={draft.end} onChange={e => set('end', e.target.value.slice(0, 19))} />
+      <TextInput label="Mở đăng ký (UTC+7)" type="datetime-local" step="1" value={draft.start} onChange={e => set('start', e.target.value)} />
+      <TextInput label="Đóng đăng ký (UTC+7)" type="datetime-local" step="1" value={draft.end} onChange={e => set('end', e.target.value)} />
     </div>
     <label className="block space-y-1">
       <span className="text-sm font-semibold text-ink">Mô tả giải thưởng</span>
       <textarea className="block w-full rounded-control border border-line bg-surface p-3 text-sm" rows={3}
         maxLength={1000} value={draft.prize} onChange={e => set('prize', e.target.value)} />
     </label>
-    {error && <div role="alert"><InlineBanner tone="danger" title={error} /></div>}
+    <OperationError title={initial ? 'Không thể lưu cấu hình giải' : 'Không thể tạo giải đấu'}
+      error={saveError} issues={issues} notFound={initial ? 'Giải không còn ở chi nhánh này. Hãy tải lại danh sách.' : 'Chi nhánh đã chọn không còn tồn tại. Hãy chọn chi nhánh khác.'} />
     <div className="flex flex-wrap justify-end gap-2">
       <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>Hủy</Button>
       <Button type="submit" variant="primary" loading={busy}>{initial ? 'Lưu thay đổi' : 'Lưu bản nháp'}</Button>
@@ -128,25 +141,26 @@ function DraftForm({ initial, onSave, onCancel, busy }: {
   </form>;
 }
 
-function Operations({ account, adminMode }: { account: Account; adminMode: boolean }) {
+function Operations({ account }: { account: Account }) {
   const { branchId } = useBranchScope();
-  return <BranchOperations key={branchId} account={account} adminMode={adminMode} />;
+  return <BranchOperations key={branchId} account={account} />;
 }
 
-function BranchOperations({ account, adminMode }: { account: Account; adminMode: boolean }) {
+function BranchOperations({ account }: { account: Account }) {
   const admin = account.role === 'admin';
   const { catalog: branchOptions, branchId, chooseBranch, nameOf } = useBranchScope();
-  const path = branchId ? scope(adminMode ? 'admin' : 'ops', branchId) : null;
+  const path = branchId ? scope(admin ? 'admin' : 'ops', branchId) : null;
   const [page, setPage] = useState(0);
   const list = useJson<Page<Tournament>>(path ? `${path}?page=${page}&size=20` : null);
   const [selectedId, setSelectedId] = useState('');
   const selected = list.data?.items.find(item => item.tournamentId === selectedId) ?? list.data?.items[0];
-  const editable = adminMode && (selected?.status === 'draft' || selected?.status === 'registration_closed');
+  const editable = admin && (selected?.status === 'draft' || selected?.status === 'registration_closed');
   const [editing, setEditing] = useState<'new' | Tournament | null>(null);
   const [action, setAction] = useState<PendingAction | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const { pending: busy, error: writeError, reset: resetWrite, write } = useWrite();
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [actionErrorTitle, setActionErrorTitle] = useState('');
 
   function clearFeedback() {
     setFeedback(null);
@@ -168,9 +182,9 @@ function BranchOperations({ account, adminMode }: { account: Account; adminMode:
 
   return <div className="space-y-5">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-2xl font-semibold text-ink sm:text-[28px]">{adminMode ? 'Quản trị giải đấu' : 'Vận hành giải đấu'}</h1>
+      <h1 className="text-2xl font-semibold text-ink sm:text-[28px]">Quản lý giải đấu</h1>
       <div className="flex flex-wrap items-center gap-3">
-        {adminMode && <Button variant="primary" disabled={!branchId || busy} leftIcon={<Plus className="h-4 w-4" />}
+        {admin && <Button variant="primary" disabled={!branchId || busy} leftIcon={<Plus className="h-4 w-4" />}
           onClick={() => { setEditing('new'); clearFeedback(); }}>Tạo giải đấu</Button>}
       </div>
     </header>
@@ -191,14 +205,17 @@ function BranchOperations({ account, adminMode }: { account: Account; adminMode:
         onChange={next => { setEditing(null); clearFeedback(); setPage(next); }} />}
     </section>
     {feedback && <div role="status"><InlineBanner tone="success" title={feedback} /></div>}
-    {writeError != null && <div role="alert"><InlineBanner tone="danger" title={apiMessage(writeError)} /></div>}
+    {!editing && <OperationError error={writeError} title={actionErrorTitle}
+      notFound="Giải không còn ở chi nhánh này. Hãy tải lại danh sách." />}
     {editing && <DraftForm key={editing === 'new' ? `new-${branchId}` : editing.tournamentId}
-      initial={editing === 'new' ? undefined : editing} busy={busy} onCancel={() => setEditing(null)}
+      initial={editing === 'new' ? undefined : editing} busy={busy} saveError={writeError} clearError={resetWrite}
+      onCancel={() => { setEditing(null); clearFeedback(); }}
       onSave={payload => editing === 'new'
         ? mutate(scope('admin', branchId), 'POST', 'Đã tạo giải nháp.', payload)
         : mutate(`${scope('admin', editing.branchId)}/${editing.tournamentId}`, 'PUT', 'Đã lưu cấu hình giải.', payload)} />}
-    <DataPanel {...list}>
-      {!selected ? <EmptyStateBox title={branchId ? 'Chi nhánh chưa có giải đấu' : 'Chưa có chi nhánh để quản lý'} description={adminMode ? 'Chọn chi nhánh khác hoặc tạo bản nháp mới.' : 'Các giải do Admin tạo sẽ xuất hiện tại đây.'} />
+    <DataPanel {...list} notice={props => <OperationError {...props} title="Không thể tải danh sách giải của chi nhánh"
+      notFound="Chi nhánh đã chọn không còn tồn tại. Hãy chọn chi nhánh khác." />}>
+      {!selected ? <EmptyStateBox title={branchId ? 'Chi nhánh chưa có giải đấu' : 'Chưa có chi nhánh để quản lý'} description={admin ? 'Chọn chi nhánh khác hoặc tạo bản nháp mới.' : 'Các giải do Admin tạo sẽ xuất hiện tại đây.'} />
         : <section className="card-surface space-y-5 p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2"><h2 className="text-lg font-semibold">Giải #{selected.tournamentId}</h2><Label status={selected.status} /></div>
@@ -208,7 +225,7 @@ function BranchOperations({ account, adminMode }: { account: Account; adminMode:
                 <Button variant="danger" disabled={busy || Boolean(editing)}
                   onClick={() => setAction({ type: 'delete', tournament: selected })}>Xóa giải</Button>
               </>}
-              {adminMode && selected.status === 'draft' &&
+              {admin && selected.status === 'draft' &&
                 <Button variant="primary" disabled={busy || Boolean(editing)}
                   onClick={() => setAction({ type: 'publish', tournament: selected })}>Công bố</Button>}
               {selected.status === 'registration_open' &&
@@ -230,6 +247,7 @@ function BranchOperations({ account, adminMode }: { account: Account; adminMode:
       confirmLabel={actions[action.type].label}
       danger={action.type === 'delete'}
       onConfirm={() => {
+        setActionErrorTitle(`Không thể ${actions[action.type].label.toLowerCase()} cho giải #${action.tournament.tournamentId}`);
         const base = `${scope(action.type === 'close-registration' ? 'ops' : 'admin', action.tournament.branchId)}/${action.tournament.tournamentId}`;
         void mutate(
           action.type === 'delete' ? base : `${base}/${action.type}`,
@@ -261,11 +279,51 @@ function ManagedBracket({ tournament, onChange }: { tournament: Tournament; onCh
   const { pending, error, write } = useWrite();
   const { addToast } = useApp();
   const event = detail.data ?? tournament;
+  const [failedAction, setFailedAction] = useState<{ title: string; matchNo?: number; kind?: 'schedule' | 'result' }>();
+
+  function submitSchedule(match: Match, slot: MatchSchedule) {
+    setFailedAction({ title: `Không thể lưu lịch trận #${match.matchNo}`, matchNo: match.matchNo, kind: 'schedule' });
+    void write(async () => {
+      const start = timeToMinutes(slot.startTime);
+      const duration = timeToMinutes(slot.endTime) - start;
+      if (duration <= 0) {
+        throw new ApiError(422, { detail: 'Giờ kết thúc phải sau giờ bắt đầu.' });
+      }
+      const day = await api<CourtSchedule>(opsBranch(tournament.branchId) + '/court-schedule?' +
+        new URLSearchParams({ date: slot.date }));
+      if (Date.parse(day.dayStartsAt) + start * 60_000 <= Date.parse(day.checkedAt)) {
+        throw new ApiError(422, { detail: 'Chọn giờ bắt đầu trong tương lai.' });
+      }
+      const court = day.courts.find(item => item.courtId === slot.courtId);
+      if (!court || court.courtStatus !== 'active' || day.operatingStatus !== 'active') {
+        throw new ApiError(409, { detail: 'Sân đã chọn hiện không hoạt động. Vui lòng chọn sân khác.' });
+      }
+      if (!scheduleCellIsOpen(day, court, start, duration)) {
+        throw new ApiError(409, { detail: 'Khung giờ nằm ngoài giờ mở cửa của chi nhánh.' });
+      }
+      const movingMatch = match.status === 'scheduled' ? { tournamentId: tournament.tournamentId, matchNo: match.matchNo } : undefined;
+      if (!scheduleRangeIsFree(day, court, start, duration, movingMatch)) {
+        throw new ApiError(409, { detail: 'Sân đã có lịch trong khung giờ này. Vui lòng chọn sân hoặc giờ khác.' });
+      }
+      return api(`${base}/matches/${match.matchNo}/schedule`, 'POST', slot);
+    }, () => {
+      addToast('Đã lưu lịch trận.', 'success');
+      detail.refresh();
+      onChange();
+    });
+  }
 
   /** Gửi thao tác giải đấu với CSRF và tải lại nhánh đã lưu. */
-  function submit(path: string, payload?: unknown) {
-    void write(() => api(base + path, 'POST', payload), () => {
-      addToast(path === '/bracket' ? 'Đã xếp nhánh.' : path.endsWith('/schedule') ? 'Đã lưu lịch trận.' : 'Đã lưu kết quả.', 'success');
+  function submit(result?: { matchNo: number; score: string; winnerTeamNo: number }) {
+    setFailedAction(result
+      ? { title: `Không thể lưu kết quả trận #${result.matchNo}`, matchNo: result.matchNo, kind: 'result' }
+      : { title: 'Không thể xếp nhánh đấu' });
+    const path = result ? `/matches/${result.matchNo}/result` : '/bracket';
+    void write(() => {
+      if (result && !result.score) throw new ApiError(422, { detail: 'Nhập tỉ số trước khi lưu kết quả.' });
+      return api(base + path, 'POST', result && { score: result.score, winnerTeamNo: result.winnerTeamNo });
+    }, () => {
+      addToast(result ? `Đã lưu kết quả trận #${result.matchNo}.` : 'Đã xếp nhánh đấu.', 'success');
       detail.refresh();
       onChange();
     });
@@ -274,14 +332,18 @@ function ManagedBracket({ tournament, onChange }: { tournament: Tournament; onCh
   return <section className="space-y-4 border-t pt-4">
     <div className="flex items-center justify-between gap-3">
       <h3 className="font-semibold">Nhánh đấu</h3>
-      {event.status === 'registration_closed' && <Button disabled={pending} onClick={() => submit('/bracket')}>Xếp nhánh</Button>}
+      {event.status === 'registration_closed' && <Button disabled={pending} onClick={() => submit()}>Xếp nhánh</Button>}
     </div>
-    {error != null && <div role="alert"><InlineBanner tone="danger" title={apiMessage(error)} /></div>}
-    <DataPanel {...detail}>
+    {failedAction?.matchNo === undefined && <OperationError error={error} title={failedAction?.title ?? 'Thao tác thất bại'} />}
+    <OperationError error={courts.error} retry={courts.refresh} title="Không thể tải danh sách sân" />
+    <DataPanel {...detail} notice={props => <OperationError {...props} title="Không thể tải nhánh đấu"
+      notFound="Giải không còn ở chi nhánh này. Hãy tải lại danh sách." />}>
       <TournamentResult tournament={event} />
       <BracketRounds matches={event.matches} renderMatch={match => <MatchCard match={match}
         courts={(courts.data ?? []).filter(court => court.courtStatus === 'active')}
-        pending={pending} submit={submit} />} />
+        pending={pending} submit={submit} submitSchedule={submitSchedule}
+        scheduleError={failedAction?.matchNo === match.matchNo && failedAction.kind === 'schedule' ? error : undefined}
+        resultError={failedAction?.matchNo === match.matchNo && failedAction.kind === 'result' ? error : undefined} />} />
     </DataPanel>
   </section>;
 }
@@ -334,26 +396,47 @@ function BracketMatchList({ matches, renderMatch }: { matches: Match[]; renderMa
 }
 
 /** Hiện trận, kết quả và các thao tác hợp lệ theo trạng thái máy chủ. */
-function MatchCard({ match, courts = [], pending, submit }: { match: Match; courts?: Court[]; pending?: boolean;
-  submit?: (path: string, payload: unknown) => void }) {
-  const path = `/matches/${match.matchNo}`;
+function MatchCard({ match, courts = [], pending, submit, submitSchedule, scheduleError, resultError }: {
+  match: Match; courts?: Court[]; pending?: boolean;
+  submit?: (result: { matchNo: number; score: string; winnerTeamNo: number }) => void;
+  submitSchedule?: (match: Match, slot: MatchSchedule) => void; scheduleError?: unknown; resultError?: unknown;
+}) {
+  const start = toInput(match.startsAt);
+  const end = toInput(match.endsAt);
+  const currentCourt = courts.find(court => court.courtCode === match.courtCode)?.courtId ?? '';
+  const [now, setNow] = useState(Date.now);
+  const scheduledStart = match.status === 'scheduled' && match.startsAt ? Date.parse(match.startsAt) : NaN;
+  const waitingForStart = scheduledStart > now;
+  const managed = Boolean(submit);
+
+  useEffect(() => {
+    if (!managed || !waitingForStart) return;
+    const remaining = Math.max(0, scheduledStart - Date.now());
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(remaining, 60_000));
+    return () => window.clearTimeout(timer);
+  }, [managed, waitingForStart, scheduledStart, now]);
 
   /** Đọc khung giờ địa phương và sân từ biểu mẫu xếp lịch. */
   function schedule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    submit?.(path + '/schedule', Object.fromEntries(form));
+    submitSchedule?.(match, {
+      courtId: String(form.get('courtId') ?? ''),
+      date: String(form.get('date') ?? ''),
+      startTime: String(form.get('startTime') ?? ''),
+      endTime: String(form.get('endTime') ?? ''),
+    });
   }
 
   /** Gửi điểm số và mã đội thắng đã chọn. */
   function record(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    submit?.(path + '/result', { score: form.get('score'), winnerTeamNo: Number(form.get('winnerTeamNo')) });
+    submit?.({ matchNo: match.matchNo, score: String(form.get('score') ?? '').trim(), winnerTeamNo: Number(form.get('winnerTeamNo')) });
   }
 
   return <article className="card-surface space-y-3 p-4 num-tabular">
-    <h5 className="font-semibold">Trận #{match.matchNo}{match.courtCode && ' · Sân '+match.courtCode}</h5>
+    <h5 className="font-semibold">Trận #{match.matchNo}{match.courtCode && ` · ${match.courtCode}`}</h5>
     <ul className="divide-y divide-line rounded-control border border-line">
       {match.teamNos.map(team => <li key={team} className={`px-3 py-2 text-sm ${team === match.winnerTeamNo ? 'bg-brand-soft font-semibold text-brand' : ''}`}>
         Đội #{team}{match.winnerTeamNo != null && (team === match.winnerTeamNo ? ' · Thắng' : ' · Thua')}
@@ -362,30 +445,39 @@ function MatchCard({ match, courts = [], pending, submit }: { match: Match; cour
     </ul>
     {match.startsAt && match.endsAt && <p className="text-sm text-ink-secondary">{dateTime.format(new Date(match.startsAt))} – {dateTime.format(new Date(match.endsAt))}</p>}
     {match.score && <p className="text-sm">Điểm · {match.score}</p>}
-    {submit && match.teamNos.length === 2 && (match.status === 'unscheduled' || (match.status === 'scheduled' && match.startsAt && Date.parse(match.startsAt)>Date.now())) &&
-      <form className="flex flex-wrap items-end gap-2" onSubmit={schedule}>
-        <label className="grid gap-1">Sân<select name="courtId" required defaultValue="">
+    {managed && waitingForStart && <p className="text-sm text-ink-secondary">
+      Đã xếp lịch. Mục ghi kết quả sẽ tự mở khi đến giờ bắt đầu.
+    </p>}
+    {submitSchedule && match.teamNos.length === 2 && (match.status === 'unscheduled' || waitingForStart) &&
+      <form key={start + end} className="flex flex-wrap items-end gap-2" onSubmit={schedule}>
+        <label className="grid gap-1">Sân<select key={currentCourt} name="courtId" required defaultValue={currentCourt}>
           <option value="" disabled>Chọn sân</option>{courts.map(court => <option key={court.courtId} value={court.courtId}>{court.courtCode}</option>)}
         </select></label>
-        <label className="grid gap-1">Ngày<input type="date" name="date" required /></label>
-        <label className="grid gap-1">Bắt đầu<input type="time" name="startTime" required /></label>
-        <label className="grid gap-1">Kết thúc<input type="time" name="endTime" required /></label>
+        <label className="grid gap-1">Ngày<input type="date" name="date" min={localDate()} defaultValue={start.slice(0, 10)} required /></label>
+        <label className="grid gap-1">Bắt đầu<input type="time" name="startTime" defaultValue={start.slice(11, 16)} required /></label>
+        <label className="grid gap-1">Kết thúc<input type="time" name="endTime" defaultValue={end.slice(11, 16)} required /></label>
         <Button type="submit" disabled={pending}>{match.status === 'scheduled' ? 'Đổi lịch' : 'Xếp lịch'}</Button>
+        {scheduleError != null && <div className="basis-full">
+          <OperationError error={scheduleError} title={`Không thể lưu lịch trận #${match.matchNo}`}
+            notFound="Sân hoặc trận đấu đã thay đổi. Hãy tải lại trang và chọn lại." />
+        </div>}
       </form>}
-    {submit && (match.status !== 'scheduled' || (match.startsAt && Date.parse(match.startsAt)<=Date.now())) && ['scheduled', 'in_play', 'result_recorded', 'finalized'].includes(match.status) &&
+    {submit && (scheduledStart <= now || ['in_play', 'result_recorded', 'finalized'].includes(match.status)) &&
       <form className="flex flex-wrap items-end gap-2" onSubmit={record}>
         <label className="grid gap-1">Đội thắng<select name="winnerTeamNo" defaultValue={match.winnerTeamNo ?? ''} required>
           <option value="" disabled>Chọn đội</option>{match.teamNos.map(team => <option key={team} value={team}>Đội #{team}</option>)}
         </select></label>
         <label className="grid gap-1">Điểm<input name="score" defaultValue={match.score ?? ''} maxLength={1000} required /></label>
         <Button type="submit" disabled={pending}>Lưu kết quả</Button>
+        {resultError != null && <div className="basis-full"><OperationError error={resultError}
+          title={`Không thể lưu kết quả trận #${match.matchNo}`} notFound="Trận đấu không còn tồn tại. Hãy tải lại trang." /></div>}
       </form>}
   </article>;
 }
 
-export function ManageTournamentLifecyclePage({ adminMode = false }: { adminMode?: boolean }) {
-  return <Access roles={adminMode ? ['admin'] : ['admin', 'staff']}>
-    {account => <Operations key={account.accountId + ':' + adminMode} account={account} adminMode={adminMode} />}
+export function ManageTournamentLifecyclePage() {
+  return <Access roles={['admin', 'staff']}>
+    {account => <Operations key={account.accountId + ':' + account.role} account={account} />}
   </Access>;
 }
 
@@ -410,7 +502,8 @@ function PublishedList() {
         options={[{ value: '', label: 'Tất cả trạng thái' }, ...Object.entries(statusLabels).filter(([key]) => !['draft', 'cancelled'].includes(key))
           .map(([value, label]) => ({ value, label }))]} />
     </section>
-    <DataPanel {...list}>
+    <OperationError error={branches.error} retry={branches.refresh} title="Không thể tải bộ lọc chi nhánh" />
+    <DataPanel {...list} notice={props => <OperationError {...props} title="Không thể tải danh sách giải đã công bố" />}>
       {items.length === 0 ? <EmptyStateBox title="Chưa có giải phù hợp" description="Thử đổi bộ lọc hoặc quay lại sau khi có giải được công bố." /> : <div className="grid gap-4 md:grid-cols-2">
         {items.map(item => <article className="card-surface flex h-full min-w-0 flex-col gap-4 p-5" key={item.tournamentId}>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -431,7 +524,8 @@ function PublishedList() {
 
 export function PublishedTournamentHighlights({ branches }: { branches: BranchOption[] }) {
   const published = useJson<Page<Tournament>>('/tournaments?page=0&size=2');
-  return <DataPanel {...published} empty={!published.data?.items.length}>
+  return <DataPanel {...published} empty={!published.data?.items.length}
+    notice={props => <OperationError {...props} title="Không thể tải các giải nổi bật" />}>
     <div className="grid gap-6 md:grid-cols-2">
       {published.data?.items.map(item => <article className="card-surface space-y-4 p-5" key={item.tournamentId}>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -469,6 +563,7 @@ function TeamRegistrationForm({ tournament }: { tournament: Tournament }) {
   const [secondName, setSecondName] = useState('');
   const [secondPhone, setSecondPhone] = useState('');
   const [created, setCreated] = useState<TeamRegistration>();
+  const [issues, setIssues] = useState<string[]>([]);
   const registration = created ?? previous.data;
   const readError = previous.error instanceof ApiError && previous.error.status === 404
     ? undefined : previous.error;
@@ -476,11 +571,32 @@ function TeamRegistrationForm({ tournament }: { tournament: Tournament }) {
   const canRegister = tournament.status === 'registration_open'
     && (!tournament.registrationStart || Date.parse(tournament.registrationStart) <= now)
     && (!tournament.registrationEnd || Date.parse(tournament.registrationEnd) > now);
-  const duplicatePhone = Boolean(firstPhone.trim()) && firstPhone.replace(/\s+/g, '') === secondPhone.replace(/\s+/g, '');
+  const registrationMessage = tournament.status !== 'registration_open' ? 'Giải hiện không nhận đăng ký đội.'
+    : tournament.registrationStart && Date.parse(tournament.registrationStart) > now
+      ? `Giải mở đăng ký lúc ${registrationTime.format(new Date(tournament.registrationStart))}.`
+      : 'Đã hết hạn đăng ký đội.';
+
+  function clearRegistrationErrors() {
+    reset();
+    setIssues([]);
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canRegister || duplicatePhone || !firstName.trim() || !secondName.trim()) return;
+    clearRegistrationErrors();
+    const problems: string[] = [];
+    const phone1 = firstPhone.replace(/\s+/g, '');
+    const phone2 = secondPhone.replace(/\s+/g, '');
+    if (!canRegister) problems.push(registrationMessage);
+    [[firstName, phone1], [secondName, phone2]].forEach(([memberName, phone], index) => {
+      if (!memberName.trim()) problems.push(`Nhập họ tên thành viên ${index + 1}.`);
+      if (!/^(?:0\d{9}|\+[1-9]\d{1,14})$/.test(phone)) {
+        problems.push(`Số điện thoại thành viên ${index + 1} phải có 10 chữ số bắt đầu bằng 0 hoặc dùng mã quốc gia dạng +84.`);
+      }
+    });
+    if (phone1 && phone1 === phone2) problems.push('Hai thành viên cần dùng số điện thoại khác nhau.');
+    setIssues(problems);
+    if (problems.length) return;
     void write(async () => {
       const result = await api<TeamRegistration>(`${base}/teams`, 'POST', {
         teamName: name.trim() || null,
@@ -499,17 +615,18 @@ function TeamRegistrationForm({ tournament }: { tournament: Tournament }) {
         <h2 id="team-registration-heading" className="font-semibold text-ink">Đăng ký đội đôi</h2>
       </div>
       {canRegister && !opened && !previous.loading && !readError &&
-        <Button variant="primary" onClick={() => { reset(); setOpened(true); }}>Đăng ký đội</Button>}
+        <Button variant="primary" onClick={() => { clearRegistrationErrors(); setOpened(true); }}>Đăng ký đội</Button>}
     </div>
-    <DataPanel loading={previous.loading && !created} error={readError} refresh={previous.refresh}>
+    <DataPanel loading={previous.loading && !created} error={readError} refresh={previous.refresh}
+      notice={props => <OperationError {...props} title="Không thể kiểm tra đăng ký của bạn" />}>
       {registration ? <div role="status"><InlineBanner
         tone={registration.registrationStatus === 'confirmed' ? 'success' : 'info'}
         title={`Đội #${registration.teamNo} · ${registrationLabels[registration.registrationStatus] ?? registration.registrationStatus}`} /></div>
         : null}
-      {!canRegister ? <p className="text-sm text-ink-secondary">Giải hiện ngoài thời gian nhận đăng ký.</p>
-        : opened && <form onSubmit={submit} className="space-y-4">
+      {!canRegister ? <p className="text-sm text-ink-secondary">{registrationMessage}</p>
+        : opened && <form noValidate onSubmit={submit} className="space-y-4">
           <TextInput label="Tên đội (tùy chọn)" maxLength={160} value={name}
-            onChange={event => { setName(event.target.value); reset(); }} />
+            onChange={event => { setName(event.target.value); clearRegistrationErrors(); }} />
           <div className="grid gap-4 sm:grid-cols-2">
             {[
               { label: 'Thành viên 1', name: firstName, phone: firstPhone, setName: setFirstName, setPhone: setFirstPhone },
@@ -517,17 +634,17 @@ function TeamRegistrationForm({ tournament }: { tournament: Tournament }) {
             ].map(member => <fieldset key={member.label} className="min-w-0 space-y-3 rounded-card border border-line p-4">
               <legend className="px-1 font-semibold text-ink">{member.label}</legend>
               <TextInput label="Họ và tên" maxLength={160} required value={member.name}
-                onChange={event => { member.setName(event.target.value); reset(); }} />
+                onChange={event => { member.setName(event.target.value); clearRegistrationErrors(); }} />
               <TextInput label="Số điện thoại" type="tel" maxLength={24} required value={member.phone}
-                onChange={event => { member.setPhone(event.target.value); reset(); }} />
+                onChange={event => { member.setPhone(event.target.value); clearRegistrationErrors(); }} />
             </fieldset>)}
           </div>
           <p className="text-sm text-ink-secondary">Dùng số điện thoại đã đăng ký CourtLine của từng thành viên.</p>
-          {duplicatePhone && <InlineBanner tone="warning" title="Hai thành viên cần dùng số điện thoại khác nhau." />}
-          {error != null && <div role="alert"><InlineBanner tone="danger" title={apiMessage(error)} /></div>}
+          <OperationError title="Không thể đăng ký đội đôi" error={error} issues={issues}
+            notFound="Giải đã bị gỡ hoặc không còn nhận đăng ký." />
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="secondary" disabled={pending} onClick={() => setOpened(false)}>Hủy</Button>
-            <Button type="submit" variant="primary" loading={pending} disabled={duplicatePhone}>Gửi đăng ký</Button>
+            <Button type="submit" variant="primary" loading={pending}>Gửi đăng ký</Button>
           </div>
         </form>}
     </DataPanel>
@@ -555,7 +672,8 @@ export function PublishedTournamentDetailModal({ id, branches, onClose }: {
     description={branchName}
     footer={<Button variant="secondary" onClick={onClose}>Đóng</Button>}
   >
-    <DataPanel {...result}>
+    <DataPanel {...result} notice={props => <OperationError {...props} title={`Không thể tải giải #${id}`}
+      notFound="Giải chưa được công bố hoặc đã bị gỡ khỏi danh sách." />}>
       {tournament && <div className="space-y-5">
         <header className="space-y-3 rounded-card bg-brand-deep p-6 text-white">
           <Label status={tournament.status} />
