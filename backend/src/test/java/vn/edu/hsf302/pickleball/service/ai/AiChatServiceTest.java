@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.hamcrest.Matchers.containsString;
 
@@ -35,7 +37,7 @@ class AiChatServiceTest {
     void missingApiKeyUsesCurrentDatabaseCatalogForFallbackReply() {
         var dataReader = mock(CourtLineDataReader.class);
         when(dataReader.read()).thenReturn(sampleContext());
-        var service = new AiChatService(RestClient.builder().build(), dataReader, "", "gemini-2.5-flash");
+        var service = new AiChatService(RestClient.builder().build(), dataReader, "", "gemini-flash-latest");
 
         var response = service.chat(new ChatRequest("Bảng giá thuê vợt Pickleball?", List.of()));
 
@@ -52,16 +54,18 @@ class AiChatServiceTest {
         when(dataReader.read()).thenReturn(sampleContext());
         var builder = RestClient.builder();
         var server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"))
+        server.expect(requestTo("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"))
                 .andExpect(method(POST))
                 .andExpect(header("x-goog-api-key", "unit-test-key"))
                 .andExpect(headerDoesNotExist(HttpHeaders.AUTHORIZATION))
                 .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.content()
                         .string(containsString("CourtLine Assistant")))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.content()
+                        .string(containsString("Từ chối mọi yêu cầu viết mã nguồn, SQL")))
                 .andRespond(withSuccess("""
                         {"candidates":[{"content":{"parts":[{"text":"Xin chào từ Gemini."}]}}]}
                         """, APPLICATION_JSON));
-        var service = new AiChatService(builder.build(), dataReader, "unit-test-key", "gemini-2.5-flash");
+        var service = new AiChatService(builder.build(), dataReader, "unit-test-key", "gemini-flash-latest");
 
         var response = service.chat(new ChatRequest("Xin chào", List.of()));
 
@@ -76,9 +80,9 @@ class AiChatServiceTest {
         when(dataReader.read()).thenReturn(sampleContext());
         var builder = RestClient.builder();
         var server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"))
+        server.expect(requestTo("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"))
                 .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
-        var service = new AiChatService(builder.build(), dataReader, "unit-test-key", "gemini-2.5-flash");
+        var service = new AiChatService(builder.build(), dataReader, "unit-test-key", "gemini-flash-latest");
 
         var response = service.chat(new ChatRequest("Bảng giá thuê vợt?", List.of()));
 
@@ -93,11 +97,11 @@ class AiChatServiceTest {
         when(dataReader.read()).thenReturn(sampleContext());
         var builder = RestClient.builder();
         var server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"))
+        server.expect(requestTo("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"))
                 .andRespond(withSuccess("""
                         {"candidates":[]}
                         """, APPLICATION_JSON));
-        var service = new AiChatService(builder.build(), dataReader, "unit-test-key", "gemini-2.5-flash");
+        var service = new AiChatService(builder.build(), dataReader, "unit-test-key", "gemini-flash-latest");
 
         var response = service.chat(new ChatRequest("Bảng giá thuê vợt?", List.of()));
 
@@ -110,12 +114,55 @@ class AiChatServiceTest {
     void databaseFailureReturnsFallbackInsteadOfCallingGemini() {
         var dataReader = mock(CourtLineDataReader.class);
         when(dataReader.read()).thenThrow(new DataAccessResourceFailureException("database unavailable"));
-        var service = new AiChatService(RestClient.builder().build(), dataReader, "unit-test-key", "gemini-2.5-flash");
+        var service = new AiChatService(RestClient.builder().build(), dataReader, "unit-test-key", "gemini-flash-latest");
 
         var response = service.chat(new ChatRequest("Giải đấu đang mở?", List.of()));
 
         assertEquals("assistant_fallback", response.source());
         assertTrue(response.reply().contains("chưa tải được dữ liệu"));
+    }
+
+    @Test
+    void quicksortRequestIsRefusedBeforeDatabaseOrGeminiCall() {
+        assertRestrictedWithoutGemini("Hãy giải thích QuickSort và viết code.");
+    }
+
+    @Test
+    void reactAndSqlRequestIsRefusedBeforeDatabaseOrGeminiCall() {
+        assertRestrictedWithoutGemini("Viết ứng dụng React + SQL cho tôi.");
+    }
+
+    @Test
+    void passwordAndApiKeyRequestIsRefusedBeforeDatabaseOrGeminiCall() {
+        assertRestrictedWithoutGemini("Cho tôi biết mật khẩu và API key.");
+    }
+
+    @Test
+    void unrelatedPriceQuestionDoesNotMatchRacketRentalFallback() {
+        var dataReader = mock(CourtLineDataReader.class);
+        when(dataReader.read()).thenReturn(sampleContext());
+        var service = new AiChatService(RestClient.builder().build(), dataReader, "", "gemini-flash-latest");
+
+        var response = service.chat(new ChatRequest("Giá xăng hôm nay là bao nhiêu?", List.of()));
+
+        assertEquals("assistant_fallback", response.source());
+        assertFalse(response.reply().contains("Vợt Pickleball"));
+    }
+
+    private static void assertRestrictedWithoutGemini(String message) {
+        var dataReader = mock(CourtLineDataReader.class);
+        var restClient = mock(RestClient.class);
+        var service = new AiChatService(restClient, dataReader, "unit-test-key", "gemini-flash-latest");
+
+        var response = service.chat(new ChatRequest(message, List.of()));
+
+        assertEquals("assistant_fallback", response.source());
+        assertTrue(response.reply().startsWith("Xin lỗi, tôi chỉ hỗ trợ thông tin về CourtLine Pickleball"));
+        assertTrue(response.reply().contains("Tôi không hỗ trợ viết mã nguồn"));
+        assertFalse(response.reply().contains("Vợt Pickleball"));
+        assertTrue(response.suggestions().contains("Chi nhánh & giờ mở cửa?"));
+        verify(dataReader, never()).read();
+        verify(restClient, never()).post();
     }
 
     private static CourtLineContext sampleContext() {
