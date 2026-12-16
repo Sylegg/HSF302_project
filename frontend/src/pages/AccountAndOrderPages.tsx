@@ -39,8 +39,18 @@ import {
   UserAccount,
 } from '../types/domain';
 import { formatNumber, formatVND } from '../utils/format';
+import { getServiceCategory, getServiceImage, type ServiceCategory } from '../utils/serviceMedia';
 
 const MAX_ORDER_QUANTITY = 999;
+type ServiceFilter = 'all' | ServiceCategory;
+const SERVICE_FILTER_TABS = [
+  {id: 'all', label: 'Tất cả'},
+  {id: 'racket', label: 'Thuê vợt'},
+  {id: 'drink_ball', label: 'Nước uống & Bóng'},
+];
+function ServiceCategoryTabs({value, onChange}: {value: ServiceFilter; onChange: (value: ServiceFilter) => void}) {
+  return <Tabs tabs={SERVICE_FILTER_TABS} activeId={value} onChange={id => onChange(id as ServiceFilter)}/>;
+}
 const CUSTOMER_SERVICEABLE_ORDER_STATUSES = new Set(['draft', 'awaiting_collection', 'collected', 'completed']);
 function canRequestCustomerServices(order: LiveOrder) {
   return order.canRequestServices === true && Boolean(order.bookingId) && order.type === 'main'
@@ -658,7 +668,9 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
   const [serviceError, setServiceError] = useState('');
   const [serviceBookingDate, setServiceBookingDate] = useState(localDate);
   const [serviceBookingId, setServiceBookingId] = useState('');
+  const [opsServiceFilter, setOpsServiceFilter] = useState<ServiceFilter>('all');
   const [customerOrderOpen, setCustomerOrderOpen] = useState(false);
+  const [customerServiceFilter, setCustomerServiceFilter] = useState<ServiceFilter>('all');
   const [customerServiceOrderId, setCustomerServiceOrderId] = useState('');
   const [customerOfferings, setCustomerOfferings] = useState<OfferingRecord[]>([]);
   const [customerCart, setCustomerCart] = useState<Record<string, number>>({});
@@ -857,6 +869,9 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
   const customerAvailableOfferings = customerOfferings.filter(
     offering => offering.availabilityStatus === 'available',
   );
+  const visibleCustomerOfferings = customerAvailableOfferings.filter(offering =>
+    customerServiceFilter === 'all'
+      || getServiceCategory(offering.serviceName, offering.serviceKind) === customerServiceFilter);
   const customerOrderTotal = customerAvailableOfferings.reduce((total, offering) =>
     total + (customerCart[offering.offeringId] || 0) * Number(offering.unitPrice), 0);
 
@@ -904,6 +919,8 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
     .sort((a, b) => a.slot.startTime.localeCompare(b.slot.startTime));
   const selectedServiceBooking = courtBookings.find(booking => booking.bookingId === serviceBookingId);
   const availableServices = (scopeReady ? offerings : []).filter(offering => offering.availabilityStatus === 'available').map(toService);
+  const visibleAvailableServices = availableServices.filter(service =>
+    opsServiceFilter === 'all' || getServiceCategory(service.name, service.category) === opsServiceFilter);
   const cartTotal = availableServices.reduce((sum, sv) => {
     const qty = cart[sv.id] || 0;
     const price = sv.branchConfigs[branchForService]?.price || sv.defaultPrice;
@@ -1083,16 +1100,24 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                 ) : (
                   <div className="space-y-2.5">
                     <p className="text-sm font-semibold text-ink">Chọn nước uống, vợt hoặc bóng</p>
-                    {customerAvailableOfferings.map(offering => {
+                    <ServiceCategoryTabs value={customerServiceFilter} onChange={setCustomerServiceFilter}/>
+                    {visibleCustomerOfferings.length === 0 && (
+                      <p className="text-sm text-ink-secondary">Không có dịch vụ trong nhóm này.</p>
+                    )}
+                    {visibleCustomerOfferings.map(offering => {
                       const quantity = customerCart[offering.offeringId] || 0;
                       return (
                         <div key={offering.offeringId}
                           className="flex items-center justify-between gap-3 rounded-control border border-line bg-canvas p-3.5">
-                          <div>
+                          <div className="flex min-w-0 items-center gap-3">
+                            <img src={getServiceImage(offering.serviceName, offering.serviceKind, offering.imageUrl)}
+                              alt="" className="h-14 w-14 shrink-0 rounded-lg border border-line bg-white object-contain p-1"/>
+                            <div>
                             <p className="text-sm font-semibold text-ink">{offering.serviceName}</p>
                             <p className="text-xs text-ink-secondary num-tabular">
                               {formatVND(Number(offering.unitPrice))} / {offering.unitLabel}
                             </p>
+                            </div>
                           </div>
                           <div className="flex items-center gap-2">
                             <button type="button" aria-label={`Giảm số lượng ${offering.serviceName}`}
@@ -1294,13 +1319,20 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
 
                   <div className="rounded-control bg-surface-muted/60 p-3.5">
                     <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">Vợt &amp; nước đã đặt</p>
-                    <p className="mt-1.5 text-sm font-semibold text-ink">
-                      {items.length > 0
-                        ? items.map(item => `${item.quantity}× ${item.name}${
-                          item.fulfillmentStatus === 'cancelled' ? ' (đã hủy)' : ''
-                        }`).join(' · ')
-                        : 'Chưa có chi tiết món trong đơn.'}
-                    </p>
+                    {items.length > 0 ? (
+                      <div className="mt-2 space-y-2">
+                        {items.map(item => (
+                          <div key={item.id} className="flex items-center gap-2.5">
+                            <img src={getServiceImage(item.name, item.type, item.imageUrl)} alt=""
+                              className="h-9 w-9 shrink-0 rounded-md border border-line bg-white object-contain p-1"/>
+                            <p className="text-sm font-semibold text-ink">
+                              {item.quantity}× {item.name}
+                              {item.fulfillmentStatus === 'cancelled' ? ' (đã hủy)' : ''}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : <p className="mt-1.5 text-sm text-ink-secondary">Chưa có chi tiết món trong đơn.</p>}
                     {rentalLabel && (
                       <span className="mt-2 inline-flex rounded-full border border-brand/20 bg-brand/5 px-2.5 py-1 text-xs font-semibold text-brand">
                         {rentalLabel}
@@ -1490,10 +1522,14 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
 
           <div className="space-y-2.5">
             <p className="text-sm font-semibold text-ink">Chọn dịch vụ phục vụ tại chi nhánh</p>
+            <ServiceCategoryTabs value={opsServiceFilter} onChange={setOpsServiceFilter}/>
             {availableServices.length === 0 && <p className="text-sm text-ink-secondary">
               Chi nhánh này chưa có dịch vụ khả dụng.
             </p>}
-            {availableServices.map((sv) => {
+            {visibleAvailableServices.length === 0 && availableServices.length > 0 && (
+              <p className="text-sm text-ink-secondary">Không có dịch vụ trong nhóm này.</p>
+            )}
+            {visibleAvailableServices.map((sv) => {
               const price = sv.branchConfigs[branchForService]?.price || sv.defaultPrice;
               const qty = cart[sv.id] || 0;
               return (
@@ -1501,11 +1537,15 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                   key={sv.id}
                   className="p-3.5 rounded-control border border-line bg-canvas flex items-center justify-between gap-3"
                 >
-                  <div>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <img src={getServiceImage(sv.name, sv.category, sv.imageUrl)} alt=""
+                      className="h-14 w-14 shrink-0 rounded-lg border border-line bg-white object-contain p-1"/>
+                    <div>
                     <p className="text-sm font-semibold text-ink">{sv.name}</p>
                     <p className="text-xs text-ink-secondary num-tabular">
                       {formatVND(price)} / {sv.unit}
                     </p>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -1676,6 +1716,7 @@ export const OrderDetailModal: React.FC<{
   const [returnInputError, setReturnInputError] = useState('');
   const [customerOfferings, setCustomerOfferings] = useState<OfferingRecord[]>([]);
   const [customerCart, setCustomerCart] = useState<Record<string, number>>({});
+  const [detailCustomerServiceFilter, setDetailCustomerServiceFilter] = useState<ServiceFilter>('all');
   const [customerRequestOpen, setCustomerRequestOpen] = useState(false);
   const [orderRevision, setOrderRevision] = useState(0);
 
@@ -1762,6 +1803,9 @@ export const OrderDetailModal: React.FC<{
   const customerAvailableServices = customerOfferings
     .filter(offering => offering.availabilityStatus === 'available')
     .map(toService);
+  const visibleCustomerServices = customerAvailableServices.filter(service =>
+    detailCustomerServiceFilter === 'all'
+      || getServiceCategory(service.name, service.category) === detailCustomerServiceFilter);
   const customerCartTotal = customerAvailableServices.reduce((total, service) =>
     total + (customerCart[service.id] || 0) * (service.branchConfigs[order?.branchId || '']?.price || service.defaultPrice), 0);
 
@@ -1995,12 +2039,18 @@ export const OrderDetailModal: React.FC<{
                     {order.items.map((item) => (
                       <tr key={item.id}>
                         <td className="py-3.5 px-4">
-                          <p className="font-semibold text-ink">{item.name}</p>
-                          {item.type === 'rent' && typeof item.returnedQuantity === 'number' && (
-                            <p className="text-xs text-ink-secondary num-tabular mt-0.5">
-                              Đã trả: <strong>{item.returnedQuantity}/{item.quantity}</strong> ({item.unit})
-                            </p>
-                          )}
+                          <div className="flex items-center gap-2.5">
+                            <img src={getServiceImage(item.name, item.type, item.imageUrl)} alt=""
+                              className="h-9 w-9 shrink-0 rounded-md border border-line bg-white object-contain p-1"/>
+                            <div>
+                              <p className="font-semibold text-ink">{item.name}</p>
+                              {item.type === 'rent' && typeof item.returnedQuantity === 'number' && (
+                                <p className="text-xs text-ink-secondary num-tabular mt-0.5">
+                                  Đã trả: <strong>{item.returnedQuantity}/{item.quantity}</strong> ({item.unit})
+                                </p>
+                              )}
+                            </div>
+                          </div>
                         </td>
                         <td className="py-3.5 px-4 text-center num-tabular">
                           {item.quantity} {item.unit}
@@ -2179,16 +2229,23 @@ export const OrderDetailModal: React.FC<{
           }
         >
           {apiError && <InlineBanner tone="danger" title="Không thể thêm dịch vụ" description={apiError} />}
+          <ServiceCategoryTabs value={detailCustomerServiceFilter} onChange={setDetailCustomerServiceFilter}/>
           {customerAvailableServices.length === 0 ? (
             <p className="text-sm text-ink-secondary">Chi nhánh hiện chưa có dịch vụ khả dụng.</p>
-          ) : customerAvailableServices.map(service => {
+          ) : visibleCustomerServices.length === 0 ? (
+            <p className="text-sm text-ink-secondary">Không có dịch vụ trong nhóm này.</p>
+          ) : visibleCustomerServices.map(service => {
             const quantity = customerCart[service.id] || 0;
             const price = service.branchConfigs[order.branchId]?.price || service.defaultPrice;
             return (
               <div key={service.id} className="flex items-center justify-between gap-3 rounded-control border border-line p-3">
-                <div>
-                  <p className="text-sm font-semibold text-ink">{service.name}</p>
-                  <p className="text-xs text-ink-secondary">{formatVND(price)} / {service.unit}</p>
+                <div className="flex min-w-0 items-center gap-3">
+                  <img src={getServiceImage(service.name, service.category, service.imageUrl)} alt=""
+                    className="h-14 w-14 shrink-0 rounded-lg border border-line bg-white object-contain p-1"/>
+                  <div>
+                    <p className="text-sm font-semibold text-ink">{service.name}</p>
+                    <p className="text-xs text-ink-secondary">{formatVND(price)} / {service.unit}</p>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <button

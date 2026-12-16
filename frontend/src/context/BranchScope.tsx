@@ -6,6 +6,7 @@ import { useAccountSession } from './foundationSessionContext';
 
 type Scope = {
   catalog: ReturnType<typeof useList<Branch>>;
+  branchOptions: BranchOption[];
   branchId: string;
   branchInactive: boolean;
   nameOf: (id: string) => string;
@@ -66,7 +67,9 @@ export function BranchScope({ children }: { children: ReactNode }) {
   }
 
   const branchInactive = !!adminId && branch?.operatingStatus === 'inactive';
-  return <BranchContext.Provider value={{ catalog, branchId, branchInactive, nameOf, chooseBranch }}>
+  return <BranchContext.Provider value={{
+    catalog, branchOptions: publicCatalog.data ?? [], branchId, branchInactive, nameOf, chooseBranch,
+  }}>
     {children}
   </BranchContext.Provider>;
 }

@@ -73,9 +73,11 @@ export async function api<T>(path: string, method: Method = 'GET', data?: unknow
     headers[csrf.headerName] = csrf.token;
     if (data !== undefined && !(data instanceof FormData)) headers['Content-Type'] = 'application/json';
   }
+  const body = data === undefined ? undefined
+    : data instanceof FormData ? data : JSON.stringify(data);
   const response = await fetch('/api/v1' + path, {
     method, headers, credentials: 'same-origin', signal,
-    body: data instanceof FormData ? data : data === undefined ? undefined : JSON.stringify(data),
+    body,
   });
   if (!response.ok) {
     const problem: Problem | undefined = response.headers.get('content-type')?.includes('application/problem+json')
@@ -123,7 +125,7 @@ export type PricingReadiness = {
 export type Service = {serviceId: Id; name: string; kind: 'rental' | 'sale'; unitLabel: string};
 export type Offering = {offeringId: Id; branchId: Id; serviceId: Id; unitPrice: Money;
   availabilityStatus: 'available' | 'unavailable'; serviceName?: string; serviceKind?: 'rental' | 'sale';
-  unitLabel?: string};
+  unitLabel?: string; imageUrl?: string | null};
 export type Maintenance = {maintenanceId: Id; courtIds: Id[]; startsAt: string; endsAt: string; status: string};
 export type ScheduleCourt = {courtId: Id; courtCode: string; courtTypeName: string; courtStatus: Active};
 export type ScheduleAllocation = {allocationId: Id; courtId: Id; startsAt: string; endsAt: string;

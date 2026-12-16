@@ -64,7 +64,8 @@ public final class OrderApi {
             Long confirmedByAccountId,
             LocalDateTime servedAt,
             BigDecimal returnedQuantity,
-            LocalDateTime returnedAt
+            LocalDateTime returnedAt,
+            String imageUrl
     ) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

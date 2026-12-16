@@ -251,7 +251,7 @@ export const App: React.FC = () => {
                   />
                   <Route
                       path="/admin/services"
-                      element={<RequireRole allow={['Admin']}><AdminServicesPage /></RequireRole>}
+                      element={<RequireRole allow={['Staff', 'Admin']}><AdminServicesPage /></RequireRole>}
                   />
                   <Route
                       path="/ops/schedule"

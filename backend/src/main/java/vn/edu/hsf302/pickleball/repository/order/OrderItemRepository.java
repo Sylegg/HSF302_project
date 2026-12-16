@@ -13,10 +13,11 @@ public interface OrderItemRepository extends JpaRepository<OrderItem, Long> {
     interface ServiceNameRow {
         Long getOfferingId();
         String getServiceName();
+        String getImageUrl();
     }
 
     @Query(value = """
-            SELECT o.branch_service_offering_id AS offeringId, s.name AS serviceName
+            SELECT o.branch_service_offering_id AS offeringId, s.name AS serviceName, o.image_url AS imageUrl
             FROM dbo.branch_service_offering o JOIN dbo.service s ON s.service_id = o.service_id
             WHERE o.branch_service_offering_id IN (:offeringIds)
             """, nativeQuery = true)
