@@ -18,6 +18,7 @@ import vn.edu.hsf302.pickleball.repository.payment.FinancialTransactionRepositor
 import vn.edu.hsf302.pickleball.repository.payment.OrderCollectionRepository;
 import vn.edu.hsf302.pickleball.repository.payment.PaymentAttemptRepository;
 import vn.edu.hsf302.pickleball.service.payment.PaymentService;
+import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayGateway;
 
 @Service
 @Transactional(readOnly = true)
@@ -52,12 +53,13 @@ public class PaymentServiceImpl implements PaymentService {
         if (orderId == null && attempt != null) orderId = attempt.getOrderId();
         if (orderId == null) orderId = collections.findByFinancialTransactionId(transaction.getId())
                 .map(OrderCollection::getOrderId).orElse(null);
-        boolean vnpay = "vnpay".equals(transaction.getProviderScope());
-        String channel = attempt != null ? attempt.getChannel().code() : vnpay ? "online" : null;
+        boolean onlineGateway = "vnpay".equals(transaction.getProviderScope())
+                || ZaloPayGateway.SCOPE.equals(transaction.getProviderScope());
+        String channel = attempt != null ? attempt.getChannel().code() : onlineGateway ? "online" : null;
         return new ReconciliationView(transaction.getId().toString(), orderId == null ? null : orderId.toString(),
                 transaction.getAmountObserved() == null ? null : transaction.getAmountObserved().toPlainString(),
                 transaction.getCurrency(), transaction.getReconciliationStatus().code(), channel,
-                vnpay && attempt != null && "online".equals(channel) && attempt.getProviderAttemptReference() != null,
+                onlineGateway && attempt != null && "online".equals(channel) && attempt.getProviderAttemptReference() != null,
                 transaction.getRecordedAt(), transaction.getVerificationStatus() == null ? null : transaction.getVerificationStatus().code());
     }
 }

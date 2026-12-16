@@ -26,7 +26,8 @@ class OnlinePaymentServiceTest {
     private final PaymentLedgerStore ledger = mock(PaymentLedgerStore.class);
     private final PaymentSettlement settlement = mock(PaymentSettlement.class);
     private final PaymentGateway gateway = mock(PaymentGateway.class);
-    private final OnlinePaymentService service = new OnlinePaymentService(ledger, settlement, gateway);
+    private final OnlinePaymentService service = new OnlinePaymentService(ledger, settlement, gateway,
+            mock(vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayGateway.class));
 
     @Test
     void pollLooksOnlyAtTheLastDayAndAppliesFinalResults() {

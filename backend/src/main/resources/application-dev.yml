@@ -12,3 +12,12 @@ booking:
   # Simulated online payment for local development when VNPay keys are absent.
   simulated-payment:
     enabled: true
+
+zalopay:
+  app-id: ${ZALOPAY_APP_ID:0}
+  key1: ${ZALOPAY_KEY1:}
+  key2: ${ZALOPAY_KEY2:}
+  create-order-url: ${ZALOPAY_CREATE_ORDER_URL:https://sb-openapi.zalopay.vn/v2/create}
+  query-order-url: ${ZALOPAY_QUERY_ORDER_URL:https://sb-openapi.zalopay.vn/v2/query}
+  callback-url: ${ZALOPAY_CALLBACK_URL:http://localhost:8080/api/payments/zalopay/callback}
+  redirect-url: ${ZALOPAY_REDIRECT_URL:http://localhost:5173/payment/result}

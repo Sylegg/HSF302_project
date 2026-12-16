@@ -21,7 +21,9 @@ import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.PaymentStatusVi
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.VenueCollectionRequest;
 import vn.edu.hsf302.pickleball.service.payment.OnlinePaymentService;
 import vn.edu.hsf302.pickleball.service.payment.PaymentCollectionService;
+import vn.edu.hsf302.pickleball.service.payment.ZaloPayCheckoutService;
 import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway;
+import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayGateway;
 
 /** UC-025 (Customer online payment) and UC-026 (collection at the venue by Staff/Admin). */
 @RestController
@@ -30,11 +32,16 @@ class PaymentController {
     private final PaymentCollectionService payments;
     private final OnlinePaymentService online;
     private final PaymentGateway gateway;
+    private final ZaloPayGateway zaloPay;
+    private final ZaloPayCheckoutService zaloPayCheckout;
 
-    PaymentController(PaymentCollectionService payments, OnlinePaymentService online, PaymentGateway gateway) {
+    PaymentController(PaymentCollectionService payments, OnlinePaymentService online, PaymentGateway gateway,
+                      ZaloPayGateway zaloPay, ZaloPayCheckoutService zaloPayCheckout) {
         this.payments = payments;
         this.online = online;
         this.gateway = gateway;
+        this.zaloPay = zaloPay;
+        this.zaloPayCheckout = zaloPayCheckout;
     }
 
     /** Tells the booking form whether online checkout can start. Authentication is still required. */
@@ -43,12 +50,27 @@ class PaymentController {
         return Map.of("enabled", gateway.enabled());
     }
 
+    /** True only when the ZaloPay sandbox app id, both keys and the callback/redirect URLs are set. */
+    @GetMapping("/payments/zalopay/config")
+    Map<String, Boolean> zaloPayConfig() {
+        return Map.of("enabled", zaloPay.enabled());
+    }
+
     /** 201 for a new attempt, 200 when the same requestReference is sent again. */
     @PostMapping("/orders/{orderId}/payment-attempts")
     ResponseEntity<PaymentStartView> start(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
                                            @PathVariable long orderId, @RequestBody PaymentAttemptRequest request,
                                            HttpServletRequest http) {
         var started = payments.startOnline(principal.actor(), orderId, request, http.getRemoteAddr());
+        return ResponseEntity.status(started.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .cacheControl(CacheControl.noStore()).body(started.view());
+    }
+
+    /** 201 for a new ZaloPay attempt, 200 when the same request or a live ZaloPay attempt is reused. */
+    @PostMapping("/orders/{orderId}/zalopay-payment-attempts")
+    ResponseEntity<PaymentStartView> startZaloPay(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+                                                  @PathVariable long orderId, @RequestBody PaymentAttemptRequest request) {
+        var started = zaloPayCheckout.start(principal.actor(), orderId, request);
         return ResponseEntity.status(started.created() ? HttpStatus.CREATED : HttpStatus.OK)
                 .cacheControl(CacheControl.noStore()).body(started.view());
     }

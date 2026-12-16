@@ -18,6 +18,7 @@ import vn.edu.hsf302.pickleball.repository.booking.BookingHistoryRepository;
 import vn.edu.hsf302.pickleball.repository.payment.PaymentLedgerStore;
 import vn.edu.hsf302.pickleball.repository.payment.PaymentLedgerStore.AttemptRow;
 import vn.edu.hsf302.pickleball.repository.payment.PaymentLedgerStore.OrderRow;
+import vn.edu.hsf302.pickleball.repository.payment.PaymentLedgerStore.TransactionRow;
 import vn.edu.hsf302.pickleball.service.booking.BookingService;
 import vn.edu.hsf302.pickleball.service.booking.port.OrderBookingPort;
 import vn.edu.hsf302.pickleball.service.coach.CoachSchedule;
@@ -75,6 +76,22 @@ class PaymentSettlementTest {
         verify(ledger).markAttemptReconciliation(30);
         verify(ledger, never()).insertCollection(anyLong(), anyLong());
         verify(vouchers, never()).settleOnCollection(anyLong(), any());
+    }
+
+    @Test
+    void anOpenZaloPayHoldIsPromotedInsteadOfInsertedAgain() {
+        stubPendingAttempt("pending");
+        var hold = new TransactionRow(100, 30L, 10L, null, null, "zalopay", null, "receipt", null,
+                new BigDecimal("120000"), "VND", "unverified", "not_required", "zalopay:create:ZP", T, null, null,
+                null, null, null);
+        when(ledger.receiptOfAttempt(30)).thenReturn(Optional.of(hold));
+        when(ledger.finalizeOpenZaloPayReceipt(eq(100L), eq("TX1"), any(), eq("VND"), eq("verified"),
+                eq("not_required"), any(), any())).thenReturn(true);
+
+        assertThat(settlement.accept(notice(Outcome.SUCCEEDED, "120000"))).isEqualTo(NoticeResult.APPLIED);
+
+        verify(ledger).insertCollection(10, 100);
+        verify(ledger, never()).insertReceipt(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test

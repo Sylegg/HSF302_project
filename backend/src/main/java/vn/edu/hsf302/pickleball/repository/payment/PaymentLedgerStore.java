@@ -272,6 +272,24 @@ public class PaymentLedgerStore {
                 verification, reconciliation, evidence, utc(occurredAt));
     }
 
+    /**
+     * Promotes the unverified ZaloPay receipt created before order_url. Only that open hold matches, so a credited
+     * receipt is never rewritten.
+     */
+    public boolean finalizeOpenZaloPayReceipt(long transactionId, String externalReference, BigDecimal amount,
+                                              String currency, String verification, String reconciliation,
+                                              String evidence, Instant occurredAt) {
+        return sql.update("""
+                UPDATE dbo.financial_transaction
+                SET external_reference = ?, amount_observed = ?, currency = ?, verification_status = ?,
+                    reconciliation_status = ?, evidence_reference = ?, occurred_at = ?
+                WHERE financial_transaction_id = ? AND flow_kind = 'receipt' AND provider_scope = 'zalopay'
+                  AND verification_status = 'unverified' AND external_reference IS NULL
+                  AND reconciliation_status = 'not_required'
+                """, externalReference, amount, currency, verification, reconciliation, evidence, utc(occurredAt),
+                transactionId) > 0;
+    }
+
     public void insertCollection(long orderId, long receiptId) {
         sql.update("""
                 INSERT dbo.order_collection (order_id, financial_transaction_id, credited_at)

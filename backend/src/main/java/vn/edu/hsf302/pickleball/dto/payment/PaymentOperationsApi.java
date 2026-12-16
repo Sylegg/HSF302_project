@@ -12,7 +12,7 @@ public final class PaymentOperationsApi {
     public record PaymentStartView(String attemptId, String orderId, String attemptStatus, String redirectUrl) {}
 
     public record PaymentStatusView(String orderId, String orderStatus, String collectionStatus, String attemptStatus,
-                                    String bookingStatus, Instant holdExpiresAt) {}
+                                    String bookingStatus, Instant holdExpiresAt, String onlineProvider) {}
 
     public record VenueCollectionRequest(String requestReference, String channel, String observedAmount,
                                          String currency, String evidenceRef) {}

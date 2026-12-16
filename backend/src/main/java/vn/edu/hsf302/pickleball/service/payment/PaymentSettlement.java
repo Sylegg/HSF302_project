@@ -21,6 +21,7 @@ import vn.edu.hsf302.pickleball.service.loyalty.VoucherApplicationService;
 import vn.edu.hsf302.pickleball.service.order.OrderPaymentPort;
 import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.Outcome;
 import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.VerifiedPaymentNotice;
+import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayGateway;
 
 /**
  * Applies verified payment results to the ledger. Lock order (TRANSACTIONS_AND_LOCKING): courts, coach and Booking
@@ -78,7 +79,9 @@ public class PaymentSettlement {
         if (external != null && ledger.externalReferenceRecorded(notice.providerScope(), external)) {
             return NoticeResult.DUPLICATE;
         }
-        if ("succeeded".equals(attempt.status()) || ledger.receiptOfAttempt(attempt.attemptId()).isPresent()) {
+        var existing = ledger.receiptOfAttempt(attempt.attemptId()).orElse(null);
+        boolean openHold = openZaloPayHold(existing);
+        if ("succeeded".equals(attempt.status()) || (existing != null && !openHold)) {
             return NoticeResult.DUPLICATE;
         }
 
@@ -92,16 +95,18 @@ public class PaymentSettlement {
                 || ledger.holdState(order.bookingId(), locked.decision().nowUtc()).onlineHoldValid();
 
         if (amountMatches && payable && holdValid) {
-            long receiptId = ledger.insertReceipt(attempt.attemptId(), order.orderId(), notice.providerScope(), external,
-                    notice.observedAmount(), notice.currency(), "verified", "not_required", notice.evidenceRef(),
-                    notice.occurredAt());
+            Long receiptId = storeReceipt(openHold, existing, notice, attempt.attemptId(), order.orderId(), external,
+                    "verified", "not_required", notice.currency());
+            if (receiptId == null) return NoticeResult.DUPLICATE;
             ledger.resolveAttempt(attempt.attemptId(), "succeeded");
             credit(order, receiptId, null, "Thanh toán online (" + notice.providerScope() + ")", locked);
             return NoticeResult.APPLIED;
         }
-        ledger.insertReceipt(attempt.attemptId(), order.orderId(), notice.providerScope(), external,
-                notice.observedAmount(), notice.currency() == null ? order.currency() : notice.currency(),
-                "verified", "pending", notice.evidenceRef(), notice.occurredAt());
+        String currency = notice.currency() == null ? order.currency() : notice.currency();
+        if (storeReceipt(openHold, existing, notice, attempt.attemptId(), order.orderId(), external,
+                "verified", "pending", currency) == null) {
+            return NoticeResult.DUPLICATE;
+        }
         ledger.markAttemptReconciliation(attempt.attemptId());
         LOG.warn("Payment {} for order {} moved to reconciliation (amountMatches={}, payable={}, holdValid={})",
                 notice.attemptReference(), order.orderId(), amountMatches, payable, holdValid);
@@ -167,13 +172,14 @@ public class PaymentSettlement {
         Long orderId = transaction.contextOrderId();
         if (orderId == null && attempt != null) orderId = attempt.orderId();
         if (orderId == null) orderId = ledger.orderOfCollection(transaction.transactionId()).orElse(null);
-        boolean vnpay = "vnpay".equals(transaction.providerScope());
-        String channel = attempt != null ? attempt.channel() : vnpay ? "online" : null;
+        boolean onlineGateway = "vnpay".equals(transaction.providerScope())
+                || ZaloPayGateway.SCOPE.equals(transaction.providerScope());
+        String channel = attempt != null ? attempt.channel() : onlineGateway ? "online" : null;
         return new ReconciliationView(Long.toString(transaction.transactionId()),
                 orderId == null ? null : orderId.toString(),
                 transaction.amountObserved() == null ? null : transaction.amountObserved().toPlainString(),
                 transaction.currency(), transaction.reconciliationStatus(), channel,
-                vnpay && attempt != null && "online".equals(channel) && attempt.providerReference() != null,
+                onlineGateway && attempt != null && "online".equals(channel) && attempt.providerReference() != null,
                 transaction.recordedAt(), transaction.verificationStatus());
     }
 
@@ -196,5 +202,26 @@ public class PaymentSettlement {
                 notice.occurredAt());
         LOG.warn("Payment {} matches no attempt; kept for reconciliation", notice.attemptReference());
         return NoticeResult.RECONCILIATION_REQUIRED;
+    }
+
+    /** Receipt written before order_url, still waiting for ZaloPay to confirm the money. */
+    private static boolean openZaloPayHold(TransactionRow receipt) {
+        return receipt != null && ZaloPayGateway.SCOPE.equals(receipt.providerScope())
+                && receipt.externalReference() == null && "unverified".equals(receipt.verificationStatus())
+                && "not_required".equals(receipt.reconciliationStatus());
+    }
+
+    /** Returns null when a concurrent callback already closed the open hold. */
+    private Long storeReceipt(boolean openHold, TransactionRow existing, VerifiedPaymentNotice notice,
+                              long attemptId, long orderId, String external, String verification,
+                              String reconciliation, String currency) {
+        if (openHold) {
+            boolean updated = ledger.finalizeOpenZaloPayReceipt(existing.transactionId(), external,
+                    notice.observedAmount(), currency, verification, reconciliation, notice.evidenceRef(),
+                    notice.occurredAt());
+            return updated ? existing.transactionId() : null;
+        }
+        return ledger.insertReceipt(attemptId, orderId, notice.providerScope(), external, notice.observedAmount(),
+                currency, verification, reconciliation, notice.evidenceRef(), notice.occurredAt());
     }
 }
