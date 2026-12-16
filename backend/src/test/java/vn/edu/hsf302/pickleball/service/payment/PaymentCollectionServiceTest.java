@@ -73,6 +73,27 @@ class PaymentCollectionServiceTest {
     }
 
     @Test
+    void liveZaloPayAttemptIsNotOpenedAsVnPay() {
+        var amount = new BigDecimal("100000");
+        var order = new OrderRow(10, 1, null, 9L, "standalone", "awaiting_collection", amount, "VND");
+        var now = LocalDateTime.parse("2026-12-15T02:05:00");
+        var pending = new AttemptRow(33, 10, "online", amount, "old-tab", "261216_ZPabcd1234o10a33", "pending",
+                Instant.parse("2026-12-15T02:00:00Z"), null);
+        when(gateway.enabled()).thenReturn(true);
+        when(ledger.findOrder(10)).thenReturn(Optional.of(order));
+        when(ledger.lockOrder(10)).thenReturn(Optional.of(order));
+        when(ledger.nowUtc()).thenReturn(now);
+        when(ledger.findAttempt(10, "new-tab")).thenReturn(Optional.empty());
+        when(ledger.findLivePendingOnlineAttempt(10, now.minusMinutes(15))).thenReturn(Optional.of(pending));
+
+        assertThatThrownBy(() -> service.startOnline(new Actor(9, "customer", null), 10,
+                new PaymentAttemptRequest("new-tab", null), "127.0.0.1"))
+                .isInstanceOfSatisfying(ContractException.class,
+                        error -> assertThat(error.code()).isEqualTo("STATE_CONFLICT"));
+        verify(gateway, never()).start(any(), anyString());
+    }
+
+    @Test
     void venueCollectionInputIsValidated() {
         assertThat(PaymentCollectionService.venueChannel("cash")).isEqualTo(PaymentChannel.CASH);
         assertThat(PaymentCollectionService.venueChannel("bank_transfer")).isEqualTo(PaymentChannel.BANK_TRANSFER);

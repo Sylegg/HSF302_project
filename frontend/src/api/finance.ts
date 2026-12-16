@@ -53,7 +53,21 @@ export type PaymentStatusView = {
   attemptStatus?: string | null;
   bookingStatus?: string | null;
   holdExpiresAt?: string | null;
+  onlineProvider?: 'vnpay' | 'zalopay' | string | null;
 };
+
+export const PAYMENT_CHANNEL_LABELS: Record<string, string> = {
+  bank_transfer: 'Chuyển khoản',
+  online: 'Thanh toán trực tuyến',
+  vnpay: 'VNPay',
+  zalopay: 'ZaloPay',
+  cash: 'Tiền mặt',
+};
+
+export function paymentChannelLabel(channel?: string | null) {
+  if (!channel) return '';
+  return PAYMENT_CHANNEL_LABELS[channel] ?? channel;
+}
 
 export const refundSources: Record<string, string> = {
   customer: 'Khách hàng', booking: 'Hủy lịch', admin: 'Quản trị viên',
@@ -116,13 +130,18 @@ const PAY_KEY = 'courtline:vnpay-return';
 
 export type SandboxCard = 'NCB' | 'INTCARD';
 
+export type OnlineProvider = 'vnpay' | 'zalopay';
+
 export type PendingOnlinePayment = {
   orderId: string;
   requestReference: string;
   attemptId: string;
   redirectUrl: string;
   bankCode?: SandboxCard;
+  provider?: OnlineProvider;
 };
+
+export type ZaloPayConfig = { enabled: boolean };
 
 export function rememberOnlinePayment(value: PendingOnlinePayment) {
   sessionStorage.setItem(PAY_KEY, JSON.stringify(value));
@@ -197,9 +216,24 @@ export const branchOrderPath = (branchId: string, orderId: string) =>
 export const branchPaymentStatusPath = (branchId: string, orderId: string) =>
   `${branchOrderPath(branchId, orderId)}/payment-status`;
 
-export function startOnlinePayment(orderId: string, requestReference: string, bankCode: SandboxCard) {
+export function startOnlinePayment(orderId: string, requestReference: string, bankCode?: SandboxCard) {
   return api<PaymentStartView>(`/orders/${encodeURIComponent(orderId)}/payment-attempts`, 'POST',
-    { requestReference, bankCode });
+    bankCode ? { requestReference, bankCode } : { requestReference });
+}
+
+export function zaloPayConfig(signal?: AbortSignal) {
+  return api<ZaloPayConfig>('/payments/zalopay/config', 'GET', undefined, signal);
+}
+
+export function startZaloPayPayment(orderId: string, requestReference: string) {
+  return api<PaymentStartView>(`/orders/${encodeURIComponent(orderId)}/zalopay-payment-attempts`, 'POST',
+    { requestReference });
+}
+
+/** {@code app_trans_id} embeds the order id as {@code o{orderId}a} when it fits in 40 characters. */
+export function orderIdFromZaloPayTrans(appTransId?: string | null) {
+  const match = appTransId?.match(/o(\d+)a/);
+  return match?.[1] ?? '';
 }
 
 export function applyMyVoucher(orderId: string, voucherId: string) {

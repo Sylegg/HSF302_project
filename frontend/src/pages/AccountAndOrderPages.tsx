@@ -31,7 +31,7 @@ import type { Booking } from '../api/tv3';
 import { Notice, useList, useJson, useWrite } from './tv2/Shared';
 import { PayoutFields, PickupPlace, validPayout, payoutLabel } from './RefundPayout';
 import type { Payout, Pickup } from '../api/finance';
-import { syncBranchPayment, syncMyPayment, refundOutcomes, type RefundView } from '../api/finance';
+import { paymentChannelLabel, readOnlinePayment, syncBranchPayment, syncMyPayment, refundOutcomes, type RefundView } from '../api/finance';
 import type { AccountRecord, LiveOrder, OfferingRecord, OrderRecord } from '../api/tv1';
 import { useBranchScope } from '../context/BranchScope';
 import {
@@ -87,6 +87,18 @@ import {
   Modal,
   PageStateBoundary,
 } from '../components/ui/Overlays';
+
+function orderGatewayLabel(order: { id: string; collection?: { channel?: string | null } | null }) {
+  const channel = order.collection?.channel;
+  if (channel === 'vnpay' || channel === 'zalopay' || channel === 'cash' || channel === 'bank_transfer') {
+    return paymentChannelLabel(channel);
+  }
+  const remembered = readOnlinePayment();
+  if (remembered?.orderId === String(order.id) && remembered.provider) {
+    return paymentChannelLabel(remembered.provider);
+  }
+  return channel ? paymentChannelLabel(channel) : '';
+}
 
 /* =========================================================
    1. QUẢN TRỊ TÀI KHOẢN (Admin — /admin/accounts)
@@ -1313,6 +1325,9 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                       <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${paymentClass}`}>
                         {paymentLabel}
                       </span>
+                      {orderGatewayLabel(order) && (
+                        <p className="text-xs text-ink-secondary">{orderGatewayLabel(order)}</p>
+                      )}
                       <p className="text-sm font-bold text-ink num-tabular">Tổng tiền dịch vụ: {formatVND(serviceTotal)}</p>
                     </div>
                   </div>
@@ -1415,6 +1430,9 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                       </td>
                       <td className="py-3.5 px-4">
                         {ord.collectionUnverified ? 'Chờ xác minh khoản thu' : <StatusBadge status={ord.paymentStatus} />}
+                        {orderGatewayLabel(ord) && (
+                          <p className="mt-1 text-xs text-ink-secondary">{orderGatewayLabel(ord)}</p>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <div className="inline-flex items-center gap-1.5">
@@ -1880,11 +1898,6 @@ export const OrderDetailModal: React.FC<{
   };
 
   const collection = order?.collection;
-  const channelLabels: Record<string, string> = {
-    online: 'Trực tuyến',
-    cash: 'Tiền mặt',
-    bank_transfer: 'Chuyển khoản',
-  };
 
   return (
     <>
@@ -1956,6 +1969,9 @@ export const OrderDetailModal: React.FC<{
                   <span className="text-xs font-semibold text-state-warning">Chờ xác minh khoản thu</span>
                 ) : (
                   <StatusBadge status={order.paymentStatus} />
+                )}
+                {orderGatewayLabel(order) && (
+                  <span className="text-xs font-semibold text-ink-secondary">{orderGatewayLabel(order)}</span>
                 )}
               </div>
               {isStaffOrAdmin && order.type !== 'main' && order.paymentStatus === 'unpaid' && !order.collectionUnverified && (
@@ -2145,7 +2161,7 @@ export const OrderDetailModal: React.FC<{
                 <div>
                   <span className="text-ink-secondary block">Phương thức</span>
                   <strong className="text-ink">
-                    {collection.channel ? channelLabels[collection.channel] ?? collection.channel : 'Chưa ghi nhận'}
+                    {orderGatewayLabel(order) || 'Chưa ghi nhận'}
                   </strong>
                 </div>
                 <div>
@@ -2189,7 +2205,7 @@ export const OrderDetailModal: React.FC<{
             <section className="card-surface p-5 space-y-4">
               <h2 className="text-base font-semibold text-ink">Thông tin thu và hoàn tiền</h2>
               {collection ? <div className="space-y-2 text-sm">
-                <p>Đã thu <strong>{formatVND(order.paidAmount)}</strong> · {channelLabels[collection.channel ?? ''] || 'Chưa rõ phương thức'}</p>
+                <p>Đã thu <strong>{formatVND(order.paidAmount)}</strong> · {orderGatewayLabel(order) || 'Chưa rõ phương thức'}</p>
                 <p className="text-xs text-ink-secondary">
                   {new Date(`${collection.recordedAt}Z`).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
                   {role !== 'Customer' && <> · Giao dịch #{collection.financialTransactionId}</>}

@@ -19,6 +19,8 @@ import {
   moneyApi,
   myOrderPath,
   paymentStatusPath,
+  orderIdFromZaloPayTrans,
+  paymentChannelLabel,
   readOnlinePayment,
   recordCollection,
   recordRefundResult,
@@ -30,16 +32,18 @@ import {
   showMoney,
   showQty,
   startOnlinePayment,
+  startZaloPayPayment,
   syncMyPayment,
   voucherUnusableReason,
 } from '../api/finance';
 import type {
   LoyaltyView,
-  SandboxCard,
+  OnlineProvider,
   OrderView,
   PaymentStatusView,
   RefundView,
   VoucherOfferView,
+  ZaloPayConfig,
 } from '../api/finance';
 import { PayoutFields, validPayout, payoutLabel } from './RefundPayout';
 import type { Payout, Pickup } from '../api/finance';
@@ -95,7 +99,11 @@ function orderSearchText(order?: AdminOrder) {
 }
 
 const COLLECTION_LABELS: Record<string, string> = {
-  bank_transfer: 'Chuyển khoản', online: 'Thanh toán trực tuyến', cash: 'Tiền mặt',
+  bank_transfer: 'Chuyển khoản',
+  online: 'Thanh toán trực tuyến',
+  vnpay: 'VNPay',
+  zalopay: 'ZaloPay',
+  cash: 'Tiền mặt',
 };
 
 const ITEM_KIND: Record<string, string> = {
@@ -240,13 +248,20 @@ export function OnlinePaymentPage() {
   );
   const loyalty = useJson<LoyaltyView>(role === 'customer' ? '/loyalty' : null);
   const offers = useList<VoucherOfferView>(role === 'customer' ? '/loyalty/voucher-offers' : null);
+  const zaloConfig = useJson<ZaloPayConfig>(role === 'customer' ? '/payments/zalopay/config' : null);
   const pay = useWrite();
   const apply = useWrite();
   const [voucherId, setVoucherId] = useState('');
-  const [card, setCard] = useState<SandboxCard>(() => {
+  const [gateway, setGateway] = useState<OnlineProvider>(() => {
     const pending = readOnlinePayment();
-    return pending?.orderId === id && pending.bankCode === 'INTCARD' ? 'INTCARD' : 'NCB';
+    return pending?.orderId === id && pending.provider === 'zalopay' ? 'zalopay' : 'vnpay';
   });
+  const gatewayPicked = useRef(false);
+
+  useEffect(() => {
+    if (gatewayPicked.current) return;
+    if (status.data?.onlineProvider === 'zalopay') setGateway('zalopay');
+  }, [status.data?.onlineProvider]);
 
   if (session?.loading) return <div className={pageClass(false)}><SkeletonPageBlock /></div>;
   if (role !== 'customer') {
@@ -273,24 +288,77 @@ export function OnlinePaymentPage() {
   const blocked = voucherRows.filter((row) => row.reason);
   const selectedVoucher = applicable.some((row) => row.voucher.voucherId === voucherId) ? voucherId : '';
   const holdEnds = status.data?.holdExpiresAt ? Date.parse(status.data.holdExpiresAt) : undefined;
+  const zaloEnabled = zaloConfig.data?.enabled === true;
+  const payingZalo = gateway === 'zalopay';
+  const methodOptions = [
+    {
+      value: 'vnpay',
+      title: 'VNPay',
+      description: 'Thanh toán qua cổng VNPay. Loại thẻ chọn trên trang của VNPay.',
+      badge: 'Mặc định',
+    },
+    ...(!zaloConfig.loading || zaloConfig.data || zaloConfig.error ? [{
+      value: 'zalopay',
+      title: 'ZaloPay',
+      description: zaloEnabled
+        ? 'Thẻ quốc tế / ATM nội địa / Ví ZaloPay'
+        : zaloConfig.error
+          ? 'Không kiểm tra được cổng ZaloPay. Tạm thời chỉ thanh toán bằng VNPay.'
+          : 'Cổng ZaloPay chưa được bật.',
+      badge: zaloEnabled ? 'Sandbox' : 'Chưa bật',
+      disabled: !zaloEnabled,
+    }] : []),
+  ];
 
-  async function payNow() {
-    const same = saved?.orderId === id ? saved : null;
+  async function payWithZaloPay() {
+    const same = saved?.orderId === id && saved.provider === 'zalopay' ? saved : null;
     let requestReference = '';
     if (!pendingAttempt && same && !same.attemptId) {
       requestReference = same.requestReference;
     } else {
       requestReference = newRequestId();
-      rememberOnlinePayment({ orderId: id, requestReference, attemptId: '', redirectUrl: '', bankCode: card });
+      rememberOnlinePayment({ orderId: id, requestReference, attemptId: '', redirectUrl: '', provider: 'zalopay' });
     }
     await pay.write(async () => {
-      const started = await startOnlinePayment(id, requestReference, card);
+      const started = await startZaloPayPayment(id, requestReference);
+      const orderUrl = started.redirectUrl ?? '';
+      rememberOnlinePayment({
+        orderId: id,
+        requestReference,
+        attemptId: started.attemptId,
+        redirectUrl: orderUrl,
+        provider: 'zalopay',
+      });
+      if (!orderUrl) {
+        status.refresh();
+        addToast('ZaloPay chưa trả liên kết thanh toán. Trạng thái đơn đã được tải lại.', 'warning');
+        return;
+      }
+      window.location.href = orderUrl;
+    }, () => undefined);
+  }
+
+  async function payNow() {
+    if (gateway === 'zalopay') {
+      await payWithZaloPay();
+      return;
+    }
+    const same = saved?.orderId === id && saved.provider !== 'zalopay' ? saved : null;
+    let requestReference = '';
+    if (!pendingAttempt && same && !same.attemptId) {
+      requestReference = same.requestReference;
+    } else {
+      requestReference = newRequestId();
+      rememberOnlinePayment({ orderId: id, requestReference, attemptId: '', redirectUrl: '', provider: 'vnpay' });
+    }
+    await pay.write(async () => {
+      const started = await startOnlinePayment(id, requestReference);
       rememberOnlinePayment({
         orderId: id,
         requestReference,
         attemptId: started.attemptId,
         redirectUrl: started.redirectUrl ?? '',
-        bankCode: card,
+        provider: 'vnpay',
       });
       if (!started.redirectUrl) {
         status.refresh();
@@ -308,7 +376,7 @@ export function OnlinePaymentPage() {
           <ArrowLeft className="w-3.5 h-3.5" /> Quay lại đơn {orderCode(id)}
         </Link>
         <h1 className="text-2xl sm:text-[28px] font-bold text-ink mt-1">Thanh toán trực tuyến</h1>
-        <p className="text-sm text-ink-secondary">Đơn {orderCode(id)} · Dùng thẻ test VNPay sandbox. Số thẻ chỉ nhập trên trang của VNPay.</p>
+        <p className="text-sm text-ink-secondary">Đơn {orderCode(id)} · VNPay là lựa chọn mặc định. Số thẻ chỉ nhập trên trang của cổng thanh toán.</p>
       </div>
       <DataPanel {...order} error={order.data ? undefined : order.error}
         refresh={() => { order.refresh(); status.refresh(); loyalty.refresh(); offers.refresh(); }}>
@@ -388,17 +456,15 @@ export function OnlinePaymentPage() {
             <aside className="lg:col-span-5 card-surface p-6 space-y-4">
               <div className="flex items-center gap-2">
                 <CreditCard className="text-brand" />
-                <h2 className="text-base font-semibold">Thanh toán VNPay sandbox</h2>
+                <h2 className="text-base font-semibold">Phương thức thanh toán</h2>
               </div>
               {!collected && !cancelled && (
-                <>
-                  <RadioCardGroup name="Thẻ sandbox" value={card} columns={1}
-                    onChange={(value) => setCard(value === 'INTCARD' ? 'INTCARD' : 'NCB')}
-                    options={[
-                      { value: 'NCB', title: 'Thẻ ATM nội địa', description: 'Mở form thẻ NCB trên sandbox. Chỉ nhận thẻ test VNPay cấp.' },
-                      { value: 'INTCARD', title: 'Thẻ quốc tế', description: 'Visa, Mastercard hoặc JCB test. Thẻ thật bị sandbox từ chối.' },
-                    ]} />
-                </>
+                <RadioCardGroup name="Cổng thanh toán" value={gateway} columns={1}
+                  onChange={(value) => {
+                    gatewayPicked.current = true;
+                    setGateway(value === 'zalopay' ? 'zalopay' : 'vnpay');
+                  }}
+                  options={methodOptions} />
               )}
               {status.data && (
                 <dl className="text-sm space-y-2">
@@ -406,6 +472,10 @@ export function OnlinePaymentPage() {
                     <dd>{status.data.collectionStatus === 'collected' ? 'Đã ghi có' : 'Chưa ghi có'}</dd></div>
                   <div className="flex justify-between gap-3"><dt className="text-ink-secondary">Lần thanh toán</dt>
                     <dd>{status.data.attemptStatus ? ATTEMPT_STATUS[status.data.attemptStatus] ?? status.data.attemptStatus : 'Chưa tạo'}</dd></div>
+                  {status.data.onlineProvider && (
+                    <div className="flex justify-between gap-3"><dt className="text-ink-secondary">Cổng đang mở</dt>
+                      <dd>{paymentChannelLabel(status.data.onlineProvider)}</dd></div>
+                  )}
                   {status.data.bookingStatus && (
                     <div className="flex justify-between gap-3"><dt className="text-ink-secondary">Booking</dt>
                       <dd>{STATUS_LABEL[status.data.bookingStatus] ?? status.data.bookingStatus}</dd></div>
@@ -427,14 +497,19 @@ export function OnlinePaymentPage() {
                   {pendingAttempt && (
                     <InlineBanner tone="info" title="Đang chờ kết quả"
                       description={status.pollStopped
-                        ? 'Đã theo dõi hơn 2 phút. Bấm kiểm tra lại hoặc tiếp tục trên VNPay.'
-                        : 'Nếu đã đóng tab VNPay, bấm Tiếp tục thanh toán để mở lại. Trang tự kiểm tra kết quả mỗi 3 giây.'} />
+                        ? `Đã theo dõi hơn 2 phút. Bấm kiểm tra lại hoặc tiếp tục trên ${payingZalo ? 'ZaloPay' : 'VNPay'}.`
+                        : `Nếu đã đóng tab ${payingZalo ? 'ZaloPay' : 'VNPay'}, bấm Tiếp tục thanh toán để mở lại. Trang tự kiểm tra kết quả mỗi 3 giây.`} />
                   )}
-                  <Button fullWidth size="lg" loading={pay.pending} disabled={!status.data}
+                  <Button fullWidth size="lg" loading={pay.pending}
+                    disabled={!status.data || (payingZalo && !zaloEnabled)}
                     onClick={() => void payNow()}>
-                    {pendingAttempt
-                      ? 'Tiếp tục thanh toán trên VNPay'
-                      : card === 'NCB' ? 'Thanh toán bằng thẻ ATM sandbox' : 'Thanh toán bằng thẻ quốc tế sandbox'}
+                    {payingZalo
+                      ? (pendingAttempt && status.data?.onlineProvider === 'zalopay'
+                        ? 'Tiếp tục thanh toán trên ZaloPay'
+                        : 'Thanh toán bằng ZaloPay')
+                      : pendingAttempt
+                        ? 'Tiếp tục thanh toán trên VNPay'
+                        : 'Thanh toán bằng VNPay'}
                   </Button>
                   {status.pollStopped && (
                     <Button fullWidth variant="secondary" onClick={status.pollAgain}>Kiểm tra lại trạng thái</Button>
@@ -460,15 +535,23 @@ export function PaymentResultPage() {
   const session = useAccountSession();
   const code = params.get('vnp_ResponseCode') ?? '';
   const txn = params.get('vnp_TxnRef') ?? '';
+  const appTransId = params.get('apptransid') ?? params.get('appTransId') ?? '';
+  const isVnpayReturn = Boolean(params.get('vnp_SecureHash') || params.get('vnp_ResponseCode'));
+  const isZaloReturn = !isVnpayReturn && Boolean(appTransId || params.get('appid') || params.get('checksum'));
   const saved = readOnlinePayment();
+  const zaloOrderId = params.get('orderId')
+    || orderIdFromZaloPayTrans(appTransId)
+    || (saved?.provider === 'zalopay' ? saved.orderId : '');
+  const resultOrderId = isZaloReturn ? zaloOrderId : (saved?.orderId ?? '');
   const customer = session?.account?.role === 'customer';
   const status = usePolledJson<PaymentStatusView>(
-    customer && saved?.orderId ? paymentStatusPath(saved.orderId) : null,
+    customer && resultOrderId ? paymentStatusPath(resultOrderId) : null,
     (row) => row?.attemptStatus === 'pending' && row.collectionStatus !== 'collected',
   );
   const collected = status.data?.collectionStatus === 'collected';
   const reconciled = status.data?.attemptStatus === 'reconciliation';
   const [recording, setRecording] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [recordNote, setRecordNote] = useState('');
   const [recorded, setRecorded] = useState(false);
   const sent = useRef(false);
@@ -509,7 +592,65 @@ export function PaymentResultPage() {
     return () => { ignore = true; };
   }, [session?.loading]);
 
+  useEffect(() => {
+    if (session?.loading || !isZaloReturn || !customer || !zaloOrderId) return;
+    let ignore = false;
+    const timers: number[] = [];
+    setRecording(true);
+    const pull = async (attempt: number) => {
+      try {
+        const row = await syncMyPayment(zaloOrderId);
+        if (ignore) return;
+        refreshStatus.current();
+        const settled = row.collectionStatus === 'collected'
+          || row.attemptStatus === 'failed'
+          || row.attemptStatus === 'succeeded'
+          || row.orderStatus === 'cancelled';
+        if (!settled && attempt < 3) {
+          timers.push(window.setTimeout(() => { void pull(attempt + 1); }, 3000));
+          return;
+        }
+      } catch {
+        if (ignore) return;
+        if (attempt < 3) {
+          timers.push(window.setTimeout(() => { void pull(attempt + 1); }, 3000));
+          return;
+        }
+        setRecordNote('Chưa đồng bộ được trạng thái thanh toán từ ZaloPay.');
+      }
+      if (!ignore) setRecording(false);
+    };
+    void pull(1);
+    return () => {
+      ignore = true;
+      timers.forEach((timer) => window.clearTimeout(timer));
+    };
+  }, [session?.loading, isZaloReturn, customer, zaloOrderId]);
+
+  async function recheckZalo() {
+    if (!zaloOrderId || checking) return;
+    setChecking(true);
+    setRecordNote('');
+    try {
+      await syncMyPayment(zaloOrderId);
+      status.refresh();
+    } catch (error) {
+      setRecordNote(apiMessage(error));
+    } finally {
+      setChecking(false);
+    }
+  }
+
   if (session?.loading) return <div className={pageClass(false)}><SkeletonPageBlock /></div>;
+
+  const zaloPaid = collected || status.data?.attemptStatus === 'succeeded';
+  const zaloCancelled = status.data?.orderStatus === 'cancelled';
+  const zaloFailed = zaloCancelled || status.data?.attemptStatus === 'failed';
+  const zaloTitle = zaloPaid
+    ? 'Thanh toán thành công'
+    : zaloFailed
+      ? (zaloCancelled ? 'Đã hủy' : 'Thanh toán thất bại')
+      : 'Đang chờ xác nhận';
 
   const gatewayNote = recording
     ? 'Đang ghi nhận thanh toán vào đơn…'
@@ -524,13 +665,6 @@ export function PaymentResultPage() {
   return (
     <div className={pageClass(false)}>
       <h1 className="text-2xl font-bold">Kết quả thanh toán</h1>
-      {code && (
-        <InlineBanner
-          tone={collected ? 'success' : recordNote ? 'warning' : code === '00' ? 'info' : 'warning'}
-          title={`Mã cổng ${code}`}
-          description={gatewayNote} />
-      )}
-      {txn && <p className="text-sm text-ink-secondary num-tabular">Mã giao dịch cổng: {txn}</p>}
       {!session?.account && (
         <InlineBanner tone="warning" title="Cần đăng nhập để xem đơn"
           description="Phiên trình duyệt không còn. Đăng nhập lại bằng đúng tài khoản đã thanh toán, rồi mở đơn để kiểm tra." />
@@ -539,42 +673,106 @@ export function PaymentResultPage() {
         <InlineBanner tone="info" title="Tài khoản này không phải khách hàng"
           description="Kết quả ghi có nằm trên đơn của khách đã thanh toán." />
       )}
-      {customer && !saved && (
-        <EmptyStateBox title="Không còn phiên thanh toán trên trình duyệt này"
-          description={recorded
-            ? 'Kết quả đã gửi về hệ thống. Mở danh sách đơn để xem đơn đã ghi có.'
-            : 'Mở danh sách đơn để xem đơn đã được ghi có hay vẫn đang chờ.'}
-          actionLabel="Đơn hàng của tôi" onAction={() => { window.location.assign('/orders'); }} />
-      )}
-      {saved && session?.account?.role === 'customer' && (
-        <DataPanel {...status}>
-          {status.data && (
-            <section className="card-surface p-6 space-y-4">
-              {collected ? <CheckCircle2 className="text-state-success" /> : status.data.attemptStatus === 'failed'
-                ? <XCircle className="text-state-danger" /> : <RefreshCw className="text-brand" />}
-              <h2 className="text-xl font-semibold">
-                {collected ? 'Đã ghi có cho đơn' : ATTEMPT_STATUS[status.data.attemptStatus ?? ''] ?? 'Đang cập nhật'}
-              </h2>
-              <p className="text-sm text-ink-secondary">Đơn {orderCode(saved.orderId)}
-                {status.data.bookingStatus ? ` · Booking ${STATUS_LABEL[status.data.bookingStatus] ?? status.data.bookingStatus}` : ''}
-              </p>
-              {status.data.attemptStatus === 'pending' && (
-                <p className="text-sm text-ink-secondary">
-                  {status.pollStopped ? 'Đã theo dõi hơn 2 phút.' : 'Đang hỏi lại máy chủ mỗi 3 giây.'}
-                </p>
-              )}
-              <div className="flex flex-wrap gap-2">
-                <Link to={`/orders/${saved.orderId}`} className="inline-flex"><Button>Xem đơn</Button></Link>
-                {status.data.attemptStatus === 'pending' && (
-                  <Link to={`/orders/${saved.orderId}/payment`} className="inline-flex">
-                    <Button variant="secondary">Quay lại thanh toán</Button>
-                  </Link>
-                )}
-                {status.pollStopped && <Button variant="secondary" onClick={status.pollAgain}>Kiểm tra lại</Button>}
-              </div>
-            </section>
+      {isZaloReturn ? (
+        <>
+          {appTransId && <p className="text-sm text-ink-secondary num-tabular">Mã giao dịch ZaloPay: {appTransId}</p>}
+          {recordNote && <InlineBanner tone="warning" title="Chưa đồng bộ được" description={recordNote} />}
+          {customer && !zaloOrderId && (
+            <EmptyStateBox title="Không đọc được đơn từ đường dẫn ZaloPay"
+              description="Mở danh sách đơn để kiểm tra đơn vừa thanh toán."
+              actionLabel="Đơn hàng của tôi" onAction={() => { window.location.assign('/orders'); }} />
           )}
-        </DataPanel>
+          {customer && zaloOrderId && (
+            <DataPanel {...status}>
+              <section className="card-surface p-6 space-y-4">
+                {zaloPaid ? <CheckCircle2 className="text-state-success" /> : zaloFailed
+                  ? <XCircle className="text-state-danger" /> : <RefreshCw className="text-brand" />}
+                <h2 className="text-xl font-semibold">{status.data || !recording ? zaloTitle : 'Đang chờ xác nhận'}</h2>
+                <p className="text-sm text-ink-secondary">Đơn {orderCode(zaloOrderId)} · ZaloPay
+                  {status.data?.bookingStatus ? ` · Booking ${STATUS_LABEL[status.data.bookingStatus] ?? status.data.bookingStatus}` : ''}
+                </p>
+                {!zaloPaid && !zaloFailed && (
+                  <p className="text-sm text-ink-secondary">
+                    {recording ? 'Đang hỏi lại trạng thái thực tế của đơn, cách nhau vài giây.' : 'Khoản thu chưa được ghi có.'}
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  {zaloPaid && (
+                    <>
+                      <Link to={`/orders/${zaloOrderId}`} className="inline-flex"><Button>Xem chi tiết đơn</Button></Link>
+                      {status.data?.bookingStatus && (
+                        <Link to="/bookings" className="inline-flex"><Button variant="secondary">Lịch đặt sân</Button></Link>
+                      )}
+                    </>
+                  )}
+                  {!zaloPaid && !zaloFailed && (
+                    <Button variant="secondary" loading={checking || recording} onClick={() => void recheckZalo()}>
+                      Kiểm tra lại trạng thái
+                    </Button>
+                  )}
+                  {zaloFailed && (
+                    <Link to={`/orders/${zaloOrderId}/payment`} className="inline-flex">
+                      <Button>Thử thanh toán lại</Button>
+                    </Link>
+                  )}
+                  {!zaloPaid && (
+                    <Link to={`/orders/${zaloOrderId}`} className="inline-flex">
+                      <Button variant="secondary">Xem chi tiết đơn</Button>
+                    </Link>
+                  )}
+                </div>
+              </section>
+            </DataPanel>
+          )}
+        </>
+      ) : (
+        <>
+          {code && (
+            <InlineBanner
+              tone={collected ? 'success' : recordNote ? 'warning' : code === '00' ? 'info' : 'warning'}
+              title={`Mã cổng ${code}`}
+              description={gatewayNote} />
+          )}
+          {txn && <p className="text-sm text-ink-secondary num-tabular">Mã giao dịch cổng: {txn}</p>}
+          {customer && !saved && (
+            <EmptyStateBox title="Không còn phiên thanh toán trên trình duyệt này"
+              description={recorded
+                ? 'Kết quả đã gửi về hệ thống. Mở danh sách đơn để xem đơn đã ghi có.'
+                : 'Mở danh sách đơn để xem đơn đã được ghi có hay vẫn đang chờ.'}
+              actionLabel="Đơn hàng của tôi" onAction={() => { window.location.assign('/orders'); }} />
+          )}
+          {saved && session?.account?.role === 'customer' && (
+            <DataPanel {...status}>
+              {status.data && (
+                <section className="card-surface p-6 space-y-4">
+                  {collected ? <CheckCircle2 className="text-state-success" /> : status.data.attemptStatus === 'failed'
+                    ? <XCircle className="text-state-danger" /> : <RefreshCw className="text-brand" />}
+                  <h2 className="text-xl font-semibold">
+                    {collected ? 'Đã ghi có cho đơn' : ATTEMPT_STATUS[status.data.attemptStatus ?? ''] ?? 'Đang cập nhật'}
+                  </h2>
+                  <p className="text-sm text-ink-secondary">Đơn {orderCode(saved.orderId)}
+                    {status.data.bookingStatus ? ` · Booking ${STATUS_LABEL[status.data.bookingStatus] ?? status.data.bookingStatus}` : ''}
+                    {status.data.onlineProvider ? ` · ${paymentChannelLabel(status.data.onlineProvider)}` : ''}
+                  </p>
+                  {status.data.attemptStatus === 'pending' && (
+                    <p className="text-sm text-ink-secondary">
+                      {status.pollStopped ? 'Đã theo dõi hơn 2 phút.' : 'Đang hỏi lại máy chủ mỗi 3 giây.'}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <Link to={`/orders/${saved.orderId}`} className="inline-flex"><Button>Xem đơn</Button></Link>
+                    {status.data.attemptStatus === 'pending' && (
+                      <Link to={`/orders/${saved.orderId}/payment`} className="inline-flex">
+                        <Button variant="secondary">Quay lại thanh toán</Button>
+                      </Link>
+                    )}
+                    {status.pollStopped && <Button variant="secondary" onClick={status.pollAgain}>Kiểm tra lại</Button>}
+                  </div>
+                </section>
+              )}
+            </DataPanel>
+          )}
+        </>
       )}
     </div>
   );
