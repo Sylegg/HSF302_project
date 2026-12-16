@@ -212,7 +212,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setQuickSearch('');
   };
 
-  if (role === 'Coach') return <div className="min-h-screen bg-slate-50"><header className="bg-white border-b px-6 py-4 flex justify-between"><a href="/coach" className="font-bold text-brand">CourtLine · Huấn luyện viên</a><button onClick={async () => { await identity?.logout(); navigate('/login'); }}>Đăng xuất</button></header>{children}</div>;
+  if (role === 'Coach') return <div className="min-h-screen bg-slate-50"><header className="bg-white border-b px-4 py-2 sm:px-6 flex flex-wrap items-center justify-between gap-x-3"><a href="/coach" className="font-bold text-brand">CourtLine · Huấn luyện viên</a><button className="min-h-11 px-2" onClick={async () => { await identity?.logout(); navigate('/login'); }}>Đăng xuất</button></header>{children}</div>;
   return (
     <div className="min-h-screen flex flex-col bg-canvas text-ink">
       {/* Skip to Main Content Link for Keyboard Accessibility */}
