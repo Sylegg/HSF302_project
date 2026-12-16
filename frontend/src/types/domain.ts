@@ -92,6 +92,7 @@ export interface ServiceCatalogItem {
   id: string;
   name: string;
   category: 'rent' | 'sale';
+  imageUrl?: string;
   unit: string;
   defaultPrice: number;
   description: string;
@@ -184,6 +185,7 @@ export interface OrderLineItem {
   unitPrice: number;
   subtotal: number;
   fulfillmentStatus: ServiceFulfillmentStatus;
+  imageUrl?: string;
 }
 
 export interface OrderFinancialEvent {

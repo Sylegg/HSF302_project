@@ -78,5 +78,6 @@ public final class VenueApi {
     public record StartOption(String startTime, String endTime, int availableCourtCount, String status, String pricePerCourt) {}
     public record ServiceView(String serviceId, String name, String kind, String unitLabel) {}
     public record OfferingView(String offeringId, String branchId, String serviceId, String unitPrice,
-                               String availabilityStatus, String serviceName, String serviceKind, String unitLabel) {}
+                               String availabilityStatus, String serviceName, String serviceKind, String unitLabel,
+                               String imageUrl) {}
 }

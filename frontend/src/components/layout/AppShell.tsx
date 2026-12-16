@@ -189,7 +189,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { to: '/admin/branches', label: 'Chi nhánh và giờ hoạt động', icon: Building2, roles: ['Admin'] },
         { to: '/admin/courts', label: 'Quản lý sân', icon: Layers, roles: ['Admin'] },
         { to: '/admin/prices', label: 'Bảng giá', icon: SlidersHorizontal, roles: ['Admin'] },
-        { to: '/admin/services', label: 'Danh mục dịch vụ', icon: Sparkles, roles: ['Admin'] },
+        { to: '/admin/services', label: 'Dịch vụ chi nhánh', icon: Sparkles, roles: ['Staff', 'Admin'] },
         { to: role === 'Admin' ? '/admin/coaches' : '/ops/coaches', label: 'Huấn luyện viên', icon: UserCheck, roles: ['Staff', 'Admin'] },
         { to: '/admin/accounts', label: 'Tài khoản và phân quyền', icon: Users, roles: ['Admin'] },
       ],

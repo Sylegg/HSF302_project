@@ -586,10 +586,10 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
     private OrderView toView(Order order, List<OrderItem> items, OrderInfo info) {
         var offeringIds = items.stream().map(OrderItem::getBranchServiceOfferingId)
                 .filter(Objects::nonNull).distinct().toList();
-        var serviceNames = new HashMap<Long, String>();
+        var serviceDetails = new HashMap<Long, OrderItemRepository.ServiceNameRow>();
         if (!offeringIds.isEmpty()) {
             orderItemRepository.findServiceNames(offeringIds)
-                    .forEach(row -> serviceNames.put(row.getOfferingId(), row.getServiceName()));
+                    .forEach(row -> serviceDetails.put(row.getOfferingId(), row));
         }
         return new OrderView(
                 order.getId(),
@@ -608,17 +608,17 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
                 order.getCurrency(),
                 order.getServiceCompletedAt(),
                 order.getCreatedAt(),
-                items.stream().map(item -> toItemView(item, serviceNames.get(item.getBranchServiceOfferingId()))).toList(),
+                items.stream().map(item -> toItemView(item, serviceDetails.get(item.getBranchServiceOfferingId()))).toList(),
                 orderReceipts.findVerifiedCollection(order.getId()).orElse(null)
         );
     }
 
-    private OrderItemView toItemView(OrderItem item, String serviceName) {
+    private OrderItemView toItemView(OrderItem item, OrderItemRepository.ServiceNameRow service) {
         return new OrderItemView(
                 item.getId(),
                 item.getItemKind(),
                 item.getBranchServiceOfferingId(),
-                serviceName,
+                service == null ? null : service.getServiceName(),
                 item.getCoachReservationId(),
                 item.getQuantity(),
                 item.getUnitPrice(),
@@ -628,7 +628,8 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
                 item.getConfirmedByAccountId(),
                 item.getServedAt(),
                 item.getReturnedQuantity(),
-                item.getReturnedAt()
+                item.getReturnedAt(),
+                service == null ? null : service.getImageUrl()
         );
     }
 }

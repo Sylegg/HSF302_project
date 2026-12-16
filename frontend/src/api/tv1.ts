@@ -31,6 +31,7 @@ export type OfferingRecord = {
   serviceName: string;
   serviceKind: 'rental' | 'sale';
   unitLabel: string;
+  imageUrl?: string | null;
 };
 
 export type OrderItemRecord = {
@@ -43,6 +44,7 @@ export type OrderItemRecord = {
   lineAmount: number | string;
   fulfillmentStatus: string;
   returnedQuantity?: number | string | null;
+  imageUrl?: string | null;
 };
 
 export type OrderRecord = {
@@ -127,6 +129,7 @@ export function toService(offering: OfferingRecord): ServiceCatalogItem {
     category: offering.serviceKind === 'rental' ? 'rent' : 'sale',
     unit: offering.unitLabel,
     defaultPrice: Number(offering.unitPrice),
+    imageUrl: offering.imageUrl ?? undefined,
     description: '',
     branchConfigs: {
       [offering.branchId]: {
@@ -178,6 +181,7 @@ export function toOrder(order: OrderRecord, offerings: OfferingRecord[] = []): L
       unitPrice: nonNegativeAmount(item.unitPrice, 'đơn giá'),
       subtotal: nonNegativeAmount(item.lineAmount, 'thành tiền'),
       fulfillmentStatus,
+      imageUrl: item.imageUrl ?? undefined,
     };
   });
   const orderStatus = order.orderStatus.toLowerCase();
