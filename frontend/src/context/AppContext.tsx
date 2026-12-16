@@ -152,7 +152,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!accountSession || accountSession.loading) return;
     const acct = accountSession.account;
     if (acct) {
-      setRoleState(acct.role === 'admin' ? 'Admin' : acct.role === 'staff' ? 'Staff' : 'Customer');
+      setRoleState(acct.role === 'admin' ? 'Admin' : acct.role === 'staff' ? 'Staff' : acct.role === 'coach' ? 'Coach' : 'Customer');
     } else if (!new URLSearchParams(window.location.search).get('role')) {
       setRoleState('Guest');
     }
@@ -248,7 +248,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const account = accountSession?.account;
     if (account) {
       const backendRole: Exclude<UserRole, 'Guest'> = account.role === 'admin' ? 'Admin'
-        : account.role === 'staff' ? 'Staff' : 'Customer';
+        : account.role === 'staff' ? 'Staff' : account.role === 'coach' ? 'Coach' : 'Customer';
       const name = account.displayName?.trim() || account.email?.trim() || account.phone?.trim() || '';
       return {
         id: account.accountId,
@@ -265,7 +265,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         source: 'backend' as const,
       };
     }
-    if (role === 'Guest') return null;
+    if (role === 'Guest' || role === 'Coach') return null;
     const mockUser = role === 'Customer'
       ? accounts.find((a) => a.id === 'u-cust-1')
       : role === 'Staff'

@@ -7,6 +7,7 @@ export type BookingStatus = 'requested' | 'held' | 'confirmed' | 'checked_in' | 
   | 'cancelled' | 'no_show' | 'expired';
 export type CollectionMode = 'online' | 'at_venue';
 export type Slot = { date: string; startTime: string; endTime: string };
+export type BookingSelection = Slot & { branchId: Id; courtTypeId: Id; courtCount: number };
 export type CourtRef = { courtId: Id; courtCode: string; allocationStatus: string };
 export type PriceBlock = { startsAt: string; localTime: string; courtQuantity: number; unitPrice: Money; amount: Money };
 export type HistoryEntry = { eventKind: string; happenedAt: string; actorAccountId?: Id | null;
@@ -20,16 +21,19 @@ export type Booking = {
   collectionMode: CollectionMode; total?: Money | null; currency: string; orderId?: Id | null;
   orderStatus?: string | null; paid: boolean; courtCodes: string[]; courts?: CourtRef[] | null;
   holdExpiresAt?: string | null; customerAccountId?: Id | null; walkInName?: string | null;
+  customerName?: string | null; customerPhone?: string | null;
   walkInPhone?: string | null; occurrenceId?: Id | null; seriesId?: Id | null; confirmedAt?: string | null;
   checkedInAt?: string | null; checkedOutAt?: string | null; fullRefundEligible: boolean;
   priceBlocks?: PriceBlock[] | null; history?: HistoryEntry[] | null;
+  priceSummary?: { courtFee: Money; coachFee: Money; rentals: Money; sales: Money;
+    voucherDiscount: Money; total: Money } | null;
 };
 
 export type WeeklySlot = { isoWeekday: number; startTime: string; endTime: string };
 export type RecurringRequest = { branchId: Id; courtTypeId: Id; courtCount: number; periodStart: string;
   periodEnd: string; weeklySlots: WeeklySlot[]; bookingRequestId: string };
-export type PreviewOccurrence = { originalSlot: Slot; proposedSlot: Slot; available: boolean; quote?: Money | null;
-  conflictCode?: string | null; conflictMessage?: string | null };
+export type PreviewOccurrence = { originalSlot: Slot; proposedSlot?: Slot | null; available: boolean; quote?: Money | null;
+  conflictCode?: string | null; conflictMessage?: string | null; proposedQuote?: Money | null };
 export type SeriesPreview = { occurrences: PreviewOccurrence[]; availableCount: number; conflictCount: number;
   availableTotal: Money; currency: string };
 export type OccurrenceChoice = { originalDate: string; originalStartTime: string; originalEndTime: string;
@@ -67,8 +71,10 @@ export const bookingApi = {
 
 const ops = (branch: Id, id: Id, action: string) => `/ops/branches/${enc(branch)}/bookings/${enc(id)}/${action}`;
 export const staffApi = {
+  collect: (branch: Id, id: Id, channel: string, observedAmount: string, evidenceRef: string) =>
+    api<Booking>(ops(branch, id, 'collect'), 'POST', {channel, observedAmount, evidenceRef}),
   walkIn: (branch: Id, body: Record<string, unknown>) => api<Booking>(`/ops/branches/${enc(branch)}/walk-ins`, 'POST', body),
-  action: (branch: Id, id: Id, action: 'collect' | 'check-in' | 'check-out' | 'no-show') =>
+  action: (branch: Id, id: Id, action: 'collect' | 'check-in' | 'start-use' | 'check-out' | 'no-show') =>
     api<Booking>(ops(branch, id, action), 'POST'),
   replaceCourt: (branch: Id, id: Id, currentCourtId: Id, replacementCourtId: Id) =>
     api<Booking>(ops(branch, id, 'replace-court'), 'POST', { currentCourtId, replacementCourtId }),
@@ -83,7 +89,7 @@ export function newRequestId() {
 }
 
 export const STATUS_LABEL: Record<string, string> = {
-  requested: 'Đã gửi yêu cầu', held: 'Đang giữ sân', confirmed: 'Đã xác nhận', checked_in: 'Đang trên sân',
+  requested: 'Đã gửi yêu cầu', held: 'Đang giữ sân', confirmed: 'Đã xác nhận', checked_in: 'Đã check-in',
   completed: 'Đã hoàn thành', cancelled: 'Đã hủy', no_show: 'Vắng mặt', expired: 'Hết hạn giữ',
 };
 /** StatusBadge uses hyphenated keys for a couple of booking statuses. */

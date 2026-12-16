@@ -42,6 +42,7 @@ export default function DemoLoginPage() {
     setError('');
     try {
       const account = await login(identifier, password);
+      if(account.role==='coach'){navigate('/coach',{replace:true});return;}
       const target = account.role === 'customer' && typeof registrationTournamentId === 'string'
         ? `/tournaments/${encodeURIComponent(registrationTournamentId)}`
         : (fromTournament ? tournamentDestinations : destinations)[account.role];
@@ -56,14 +57,14 @@ export default function DemoLoginPage() {
   return (
     <main className="min-h-screen bg-canvas flex items-center justify-center px-4 py-10">
       <form onSubmit={signIn} className="card-surface w-full max-w-md p-6 space-y-5">
-        <h1 className="text-2xl font-bold text-ink">Đăng nhập demo TV2</h1>
-        <p className="text-sm text-ink-secondary">Dùng tài khoản mẫu và mật khẩu của môi trường dev để kiểm thử TV2.</p>
-        <SelectInput label="Tài khoản demo" options={accounts}
+        <h1 className="text-2xl font-bold text-ink">Đăng nhập</h1>
+        <p className="text-sm text-ink-secondary">Chọn tài khoản và nhập mật khẩu để tiếp tục.</p>
+        <SelectInput label="Tài khoản" options={accounts}
           value={identifier} onChange={event => setIdentifier(event.target.value)} />
-        <TextInput label="Mật khẩu demo" type="password" autoComplete="current-password" required
+        <TextInput label="Mật khẩu" type="password" autoComplete="current-password" required
           value={password} onChange={event => setPassword(event.target.value)} />
-        {error && <InlineBanner tone="danger" title="Không thể đăng nhập demo" description={error} />}
-        <Button variant="primary" type="submit" loading={loading || pending}>Đăng nhập demo</Button>
+        {error && <InlineBanner tone="danger" title="Không thể đăng nhập" description={error} />}
+        <Button variant="primary" type="submit" loading={loading || pending}>Đăng nhập</Button>
         <Link to="/login" className="block text-sm font-semibold text-brand">Đăng nhập chung</Link>
       </form>
     </main>

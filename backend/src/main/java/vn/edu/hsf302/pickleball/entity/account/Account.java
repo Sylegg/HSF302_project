@@ -7,9 +7,11 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.LocalDateTime;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.Nationalized;
 
 @Entity
+@DynamicUpdate
 @Table(schema = "dbo", name = "account")
 public class Account {
     @Id
@@ -43,6 +45,16 @@ public class Account {
 
     @Column(name = "email_verified_at")
     private LocalDateTime emailVerifiedAt;
+
+    @Column(name = "coach_id")
+    private Long coachId;
+    public Long getCoachId() { return coachId; }
+    public static Account pendingCoach(String name, String phone, String email, String hash, long id) {
+        Account account = pendingCustomer(name, phone, email, hash);
+        account.role = "coach";
+        account.coachId = id;
+        return account;
+    }
 
     protected Account() {}
 
@@ -78,6 +90,13 @@ public class Account {
     public String getStatus() { return status; }
     public LocalDateTime getEmailVerifiedAt() { return emailVerifiedAt; }
     public boolean isActive() { return "active".equals(status); }
+
+    public void assignBranch(Long branchId) {
+        if (!"staff".equals(role)) {
+            throw new IllegalStateException("Only staff accounts can be assigned a branch.");
+        }
+        staffBranchId = branchId;
+    }
 
     public void markVerified(LocalDateTime now) {
         this.emailVerifiedAt = now;

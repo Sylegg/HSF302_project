@@ -35,7 +35,7 @@ function rememberDemoIdentity(identity: DemoIdentity | null) {
 
 const sessionPaths = new Set([
   '/availability', '/admin/branches', '/admin/courts', '/admin/court-types',
-  '/admin/prices', '/admin/services', '/ops/maintenance', '/ops/service-offerings',
+  '/admin/prices', '/admin/services', '/ops/maintenance', '/ops/schedule',
   '/admin/accounts', '/admin/tournaments', '/ops/tournaments', '/tournaments',
   '/admin/reports', '/ops/reports', '/ops/dashboard', '/admin/coaches', '/ops/coaches',
   '/demo/admin/tournaments', '/demo/ops/tournaments',
@@ -44,7 +44,7 @@ const sessionPaths = new Set([
 
 export function FoundationSession({ children }: {children: ReactNode}) {
   const pathname = useLocation().pathname.toLowerCase().replace(/\/+$/, '') || '/';
-  const active = sessionPaths.has(pathname)
+  const active = /^\/coach(?:\/|$)/.test(pathname) || sessionPaths.has(pathname)
     || /^\/(?:ops\/)?orders(?:\/|$)/.test(pathname)
     || /^\/(?:bookings|recurring)(?:\/|$)/.test(pathname)
     || /^\/tournaments\/[^/]+$/.test(pathname)

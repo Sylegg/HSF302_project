@@ -26,12 +26,14 @@ import vn.edu.hsf302.pickleball.config.AccountPrincipal;
 @RestController
 @RequestMapping("/api/v1/auth")
 class AuthController {
+    private final vn.edu.hsf302.pickleball.repository.account.AccountRepository accounts;
     private final AuthenticationManager authenticationManager;
     private final SessionAuthenticationStrategy sessionStrategy;
     private final SecurityContextRepository contexts;
 
     AuthController(AuthenticationManager authenticationManager, SessionAuthenticationStrategy sessionStrategy,
-                   SecurityContextRepository contexts) {
+                   SecurityContextRepository contexts, vn.edu.hsf302.pickleball.repository.account.AccountRepository accounts) {
+        this.accounts = accounts;
         this.authenticationManager = authenticationManager;
         this.sessionStrategy = sessionStrategy;
         this.contexts = contexts;
@@ -61,13 +63,26 @@ class AuthController {
         var principal = (AccountPrincipal) authentication.getPrincipal();
         var branchId = principal.staffBranchId();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new AuthenticatedAccount(Long.toString(principal.accountId()), principal.displayName(),
+                .body(new AuthenticatedAccount(Long.toString(principal.accountId()),
+                        principal.coachId() == null ? principal.displayName() : accounts.findById(principal.accountId()).map(a -> a.getDisplayName()).orElse(principal.displayName()),
                         principal.email(), principal.phone(), principal.actor().role(),
                         branchId == null ? null : branchId.toString(),
                         branchId == null ? null : branchId.toString()));
     }
 
-    record LoginRequest(@NotBlank @Size(max = 254) String identifier, @NotBlank @Size(max = 255) String password) {}
+    record LoginRequest(
+            @NotBlank(message = "Nhập số điện thoại hoặc email.")
+            @Size(max = 254, message = "Định danh đăng nhập quá dài.") String identifier,
+            @NotBlank(message = "Mật khẩu không được để trống.")
+            @Size(max = 255, message = "Mật khẩu đăng nhập quá dài.") String password
+    ) {
+        LoginRequest {
+            if (identifier != null) {
+                identifier = identifier.trim();
+                if (identifier.contains("@")) identifier = identifier.toLowerCase(java.util.Locale.ROOT);
+            }
+        }
+    }
     record CsrfView(String headerName, String token) {}
     record AuthenticatedAccount(String accountId, String displayName, String email, String phone, String role,
                                 @JsonInclude(JsonInclude.Include.NON_NULL)

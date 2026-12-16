@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.edu.hsf302.pickleball.dto.PageQuery;
 import vn.edu.hsf302.pickleball.dto.PageView;
 import vn.edu.hsf302.pickleball.dto.VenueApi.*;
+import vn.edu.hsf302.pickleball.dto.Actor;
 import vn.edu.hsf302.pickleball.exception.ContractException;
 import vn.edu.hsf302.pickleball.repository.venue.VenueStore;
 
@@ -37,7 +38,9 @@ class VenueCatalogServiceImpl implements VenueCatalogService {
 
     @Override
     public Optional<Offering> findAvailableOffering(long branchId, long offeringId) {
-        store.branch(branchId, false);
+        if (!"active".equals(store.branch(branchId, false))) {
+            return Optional.empty();
+        }
         return store.sql().query("SELECT " + OFFERING + " FROM " + AVAILABLE + " AND o.branch_service_offering_id=?",
                 VenueCatalogServiceImpl::offering, branchId, offeringId).stream().findFirst();
     }
@@ -67,13 +70,25 @@ class VenueCatalogServiceImpl implements VenueCatalogService {
     @Override
     public PageView<OfferingView> offerings(long branchId, PageQuery page) {
         store.branch(branchId, false);
+        return readOfferings(branchId, page);
+    }
+
+    @Override
+    public PageView<OfferingView> operatingOfferings(long branchId, PageQuery page) {
+        if (!"active".equals(store.branch(branchId, false))) {
+            throw ContractException.stateConflict("Chi nhánh được chọn hiện không hoạt động.");
+        }
+        return readOfferings(branchId, page);
+    }
+
+    private PageView<OfferingView> readOfferings(long branchId, PageQuery page) {
         return store.page(page, "o.branch_service_offering_id,o.branch_id,o.service_id,o.unit_price,"
-                        + "o.availability_status,s.name,s.service_kind,s.unit_label",
+                        + "o.availability_status,s.name,s.service_kind,s.unit_label,o.image_url",
                 "dbo.branch_service_offering o JOIN dbo.service s ON s.service_id=o.service_id WHERE o.branch_id=?",
                 "o.branch_service_offering_id",
                 (r,i) -> new OfferingView(r.getString(1), r.getString(2), r.getString(3),
                         r.getBigDecimal(4).toPlainString(), r.getString(5), r.getString(6),
-                        r.getString(7), r.getString(8)), branchId);
+                        r.getString(7), r.getString(8), r.getString(9)), branchId);
     }
 
     @Override
@@ -96,7 +111,34 @@ class VenueCatalogServiceImpl implements VenueCatalogService {
                 "SELECT name,service_kind,unit_label FROM dbo.service WHERE service_id=?", serviceId);
         return new OfferingView(Long.toString(offeringId), Long.toString(branchId), Long.toString(serviceId),
                 amount.toPlainString(), status, (String) metadata.get("name"),
-                (String) metadata.get("service_kind"), (String) metadata.get("unit_label"));
+                (String) metadata.get("service_kind"), (String) metadata.get("unit_label"),
+                store.sql().queryForObject("""
+                        SELECT image_url FROM dbo.branch_service_offering
+                        WHERE branch_id=? AND branch_service_offering_id=?
+                        """, String.class, branchId, offeringId));
+    }
+
+    @Override
+    public String updateOfferingImage(Actor actor, long branchId, long offeringId, String imageUrl) {
+        requireOperator(actor, branchId);
+        store.branch(branchId, true);
+        var existing = store.sql().query("""
+                SELECT image_url FROM dbo.branch_service_offering
+                WHERE branch_id=? AND branch_service_offering_id=?
+                """, (row, index) -> row.getString(1), branchId, offeringId);
+        if (existing.isEmpty()) throw ContractException.notFound();
+        store.sql().update("""
+                UPDATE dbo.branch_service_offering SET image_url=?
+                WHERE branch_id=? AND branch_service_offering_id=?
+                """, imageUrl, branchId, offeringId);
+        return existing.getFirst();
+    }
+
+    private static void requireOperator(Actor actor, long branchId) {
+        if (actor == null || !("admin".equals(actor.role())
+                || ("staff".equals(actor.role()) && java.util.Objects.equals(actor.staffBranchId(), branchId)))) {
+            throw ContractException.forbidden("Chỉ Admin hoặc nhân viên đúng chi nhánh mới được cập nhật ảnh dịch vụ.");
+        }
     }
 
     private static Offering offering(ResultSet r, int i) throws SQLException {

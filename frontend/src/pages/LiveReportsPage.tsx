@@ -1,16 +1,18 @@
-import { useEffect, useState } from 'react';
+import { bookingCode } from '../utils/format';
+import { useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { api, apiMessage, opsBranch, type BranchOption, type Page } from '../api/tv2';
+import { opsBranch } from '../api/tv2';
 import { useOptionalFoundationSession } from '../context/foundationSessionContext';
-import { InlineBanner, SelectInput, TextInput } from '../components/ui/Primitives';
+import { useBranchScope } from '../context/BranchScope';
+import { SelectInput, TextInput } from '../components/ui/Primitives';
 import { STATUS_LABEL } from '../api/tv3';
+import { Notice, useJson } from './tv2/Shared';
 
-type Slot = { branchId: number; courtId: number; bookingId: number | null; start: string; end: string; allocationStatus: string };
+type Slot = { branchId: number; courtId: number; courtCode: string; bookingId: number | null; start: string; end: string; allocationStatus: string };
 type Counts = Record<string, number>;
-type Period = { branchId: number; periodStart: string; currency: string | null; creditedAmount: number;
+export type Period = { branchId: number; periodStart: string; currency: string | null; creditedAmount: number;
   completedRefundAmount: number; netCash: number; bookingCountsByStatus: Counts };
-type Report = { periods: Period[]; courtSchedule: Slot[] };
-type Dashboard = { bookingCountsByStatus: Counts; todaySchedule: Slot[]; netCashByCurrency: Record<string, number> };
+export type Report = { periods: Period[]; courtSchedule: Slot[] };
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
 const slotFormat = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short' });
 const allocationLabel: Record<string, string> = {
@@ -20,11 +22,13 @@ const allocationLabel: Record<string, string> = {
 
 /** Hiển thị trạng thái Booking và số lượt của từng trạng thái. */
 function BookingCounts({ counts }: { counts: Counts }) {
+  if (!Object.keys(counts).length) return <p>Chưa có lịch đặt sân trong kỳ.</p>;
   return <>{Object.entries(counts).map(([status, count]) => <div key={status}>{STATUS_LABEL[status] ?? status} · {count}</div>)}</>;
 }
 
 /** Trình bày các lượt phân bổ sân theo giờ địa phương. */
 function CourtSchedule({ slots }: { slots: Slot[] }) {
+  const { nameOf } = useBranchScope();
   return <section className="card-surface space-y-3 p-4 sm:p-5">
     <h2 className="text-lg font-semibold">Lịch sân</h2>
     {!slots.length ? <p className="text-sm text-ink-secondary">Không có lượt phân bổ trong kỳ.</p>
@@ -32,7 +36,7 @@ function CourtSchedule({ slots }: { slots: Slot[] }) {
       <table className="w-full whitespace-nowrap text-left text-sm num-tabular [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2.5">
       <thead className="bg-surface-muted"><tr><th className="sticky left-0 bg-surface-muted">Sân</th><th>Chi nhánh</th><th>Booking</th><th>Bắt đầu</th><th>Kết thúc</th><th>Trạng thái</th></tr></thead>
       <tbody>{slots.map((slot, index) => <tr key={index} className="border-t">
-        <td className="sticky left-0 bg-white font-semibold">#{slot.courtId}</td><td>#{slot.branchId}</td><td>{slot.bookingId ?? '—'}</td>
+        <td className="sticky left-0 bg-white font-semibold">{slot.courtCode || 'Chưa có mã sân'}</td><td>{nameOf(String(slot.branchId))}</td><td>{slot.bookingId == null ? '—' : bookingCode(slot.bookingId)}</td>
         <td>{slotFormat.format(new Date(slot.start + 'Z'))}</td>
         <td>{slotFormat.format(new Date(slot.end + 'Z'))}</td><td>{allocationLabel[slot.allocationStatus] ?? slot.allocationStatus}</td>
       </tr>)}</tbody>
@@ -41,62 +45,47 @@ function CourtSchedule({ slots }: { slots: Slot[] }) {
 }
 
 /** Đọc và hiển thị thống kê thật theo phạm vi của phiên đăng nhập. */
-function LiveReports({ dashboard }: { dashboard: boolean }) {
+export function ReportsPage() {
   const account = useOptionalFoundationSession()?.account;
-  const adminRoute = useLocation().pathname.startsWith('/admin/');
+  const { pathname, search } = useLocation();
+  const adminRoute = pathname.startsWith('/admin/');
   const today = dateFormat.format(new Date());
-  const [fromDate, setFromDate] = useState(today);
+  const [fromDate, setFromDate] = useState(() => new URLSearchParams(search).get('fromDate') || today);
   const [toDate, setToDate] = useState(today);
   const [granularity, setGranularity] = useState('day');
-  const [branches, setBranches] = useState<BranchOption[]>([]);
-  const [selection, setSelection] = useState('');
-  const [result, setResult] = useState<Report | Dashboard | null>(null);
-  const [error, setError] = useState('');
-  const [branchError, setBranchError] = useState('');
+  const { catalog, branchId, chooseBranch, nameOf } = useBranchScope();
+  const [allBranches, setAllBranches] = useState(false);
   const isAdmin = account?.role === 'admin';
-  const branch = isAdmin ? selection || (adminRoute ? '' : String(branches[0]?.branchId ?? '')) :
-    String(account?.staffBranchId ?? '');
-
-  useEffect(() => {
-    if (!isAdmin) return;
-    const request = new AbortController();
-    api<Page<BranchOption>>('/admin/branches?size=100', 'GET', undefined, request.signal)
-      .then((page) => setBranches(page.items))
-      .catch((failure: unknown) => { if (!request.signal.aborted) setBranchError(apiMessage(failure)); });
-    return () => request.abort();
-  }, [isAdmin]);
-
-  useEffect(() => {
-    setResult(null);
-    setError('');
-    if (!account || (!adminRoute && !branch)) return;
-    const request = new AbortController();
-    const query = new URLSearchParams({ fromDate, toDate, granularity });
-    if (adminRoute && branch) query.set('branchId', branch);
-    const path = dashboard ? opsBranch(branch) + '/dashboard' :
-      (adminRoute ? '/admin/reports' : opsBranch(branch) + '/reports') + '?' + query;
-    api<Report | Dashboard>(path, 'GET', undefined, request.signal)
-      .then(setResult)
-      .catch((failure: unknown) => { if (!request.signal.aborted) setError(apiMessage(failure)); });
-    return () => request.abort();
-  }, [account, adminRoute, branch, dashboard, fromDate, toDate, granularity]);
+  const viewAll = isAdmin && adminRoute && allBranches;
+  const branch = viewAll ? '' : branchId;
+  const query = new URLSearchParams({ fromDate, toDate, granularity });
+  if (adminRoute && branch) query.set('branchId', branch);
+  let path: string | null = null;
+  if (account && (branch || viewAll)) {
+    path = (adminRoute ? '/admin/reports' : opsBranch(branch) + '/reports') + '?' + query;
+  }
+  const report = useJson<Report>(path);
+  const result = report.data;
 
   return <div className="min-w-0 space-y-6">
-    <h1 className="text-2xl font-semibold">{dashboard ? 'Dashboard chi nhánh' : 'Báo cáo vận hành và thực thu'}</h1>
-    {(!dashboard || isAdmin) && <div className="card-surface grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
-      {isAdmin && <SelectInput label="Chi nhánh" value={branch} onChange={event => setSelection(event.target.value)}
-        options={[...(adminRoute ? [{ value: '', label: 'Toàn hệ thống' }] : []),
-          ...branches.map(item => ({ value: item.branchId, label: item.name }))]} />}
-      {!dashboard && <>
+    <h1 className="text-2xl font-semibold">Báo cáo doanh thu</h1>
+    <div className="card-surface grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-4">
+      {isAdmin && <SelectInput label="Chi nhánh" value={viewAll ? 'all' : branch} onChange={event => {
+        const id = event.target.value;
+        setAllBranches(id === 'all');
+        if (id !== 'all') chooseBranch(id);
+      }} options={[...(!branch && !viewAll ? [{ value: '', label: 'Chọn chi nhánh' }] : []),
+        ...(adminRoute ? [{ value: 'all', label: 'Toàn hệ thống' }] : []),
+        ...(catalog.data ?? []).map(item => ({ value: item.branchId, label: item.name }))]} />}
         <TextInput label="Từ ngày" type="date" value={fromDate} onChange={event => setFromDate(event.target.value)} />
         <TextInput label="Đến ngày" type="date" value={toDate} onChange={event => setToDate(event.target.value)} />
         <SelectInput label="Tổng hợp" value={granularity} onChange={event => setGranularity(event.target.value)}
           options={[{ value: 'day', label: 'Theo ngày' }, { value: 'month', label: 'Theo tháng' }]} />
-      </>}
-    </div>}
-    {(error || branchError) && <div role="alert"><InlineBanner tone="danger" title={error || branchError} /></div>}
-    {!result && !error && (adminRoute || branch) && <p role="status">Đang tải báo cáo…</p>}
-    {result && 'periods' in result && <>
+    </div>
+    <Notice error={catalog.error} retry={catalog.refresh} />
+    <Notice error={report.error} retry={report.refresh} />
+    {(catalog.loading || report.loading) && <p role="status">Đang tải báo cáo…</p>}
+    {result && <>
       <section className="card-surface space-y-3 p-4 sm:p-5">
         <h2 className="text-lg font-semibold">Thu, hoàn và Booking theo kỳ</h2>
         {!result.periods.length ? <p className="text-sm text-ink-secondary">Không có dữ liệu trong kỳ.</p>
@@ -104,7 +93,7 @@ function LiveReports({ dashboard }: { dashboard: boolean }) {
           <table className="w-full whitespace-nowrap text-left text-sm num-tabular [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2.5">
           <thead className="bg-surface-muted"><tr><th>Kỳ</th><th>Chi nhánh</th><th>Đơn vị tiền</th><th className="text-right">Đã thu</th><th className="text-right">Đã hoàn</th><th className="text-right">Thực thu</th><th>Booking</th></tr></thead>
           <tbody>{result.periods.map((period) => <tr key={`${period.branchId}:${period.periodStart}:${period.currency}`} className="border-t">
-            <td>{period.periodStart}</td><td>{period.branchId}</td><td>{period.currency ?? '—'}</td>
+            <td>{period.periodStart}</td><td>{nameOf(String(period.branchId))}</td><td>{period.currency ?? '—'}</td>
             <td className="text-right">{period.creditedAmount.toLocaleString('vi-VN')}</td>
             <td className="text-right">{period.completedRefundAmount.toLocaleString('vi-VN')}</td>
             <td className="text-right font-semibold text-brand">{period.netCash.toLocaleString('vi-VN')}</td><td><BookingCounts counts={period.bookingCountsByStatus} /></td>
@@ -113,21 +102,5 @@ function LiveReports({ dashboard }: { dashboard: boolean }) {
       </section>
       <CourtSchedule slots={result.courtSchedule} />
     </>}
-    {result && 'todaySchedule' in result && <>
-      <div className="grid gap-4 sm:grid-cols-2 num-tabular">
-      <section className="card-surface space-y-2 p-5"><h2 className="text-lg font-semibold">Booking hôm nay</h2><BookingCounts counts={result.bookingCountsByStatus} /></section>
-      <section className="card-surface space-y-2 p-5"><h2 className="text-lg font-semibold">Thực thu hôm nay</h2>
-        {Object.entries(result.netCashByCurrency).map(([currency, amount]) =>
-          <p key={currency} className="text-2xl font-semibold text-brand">{amount.toLocaleString('vi-VN')} {currency}</p>)}
-      </section>
-      </div>
-      <CourtSchedule slots={result.todaySchedule} />
-    </>}
   </div>;
 }
-
-/** Mở báo cáo theo kỳ. */
-export function ReportsPage() { return <LiveReports dashboard={false} />; }
-
-/** Mở dashboard vận hành của chi nhánh. */
-export function OpsDashboardPage() { return <LiveReports dashboard />; }

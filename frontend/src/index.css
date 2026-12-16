@@ -123,7 +123,7 @@
   .card-surface {
     background-color: var(--color-surface);
     border: 1px solid var(--color-border);
-    border-radius: 16px;
+    border-radius: 6px;
     box-shadow: 0 1px 2px rgba(15, 31, 26, 0.06);
   }
 
@@ -136,6 +136,35 @@
   .interactive-lift:hover {
     transform: translateY(-1px);
     border-color: var(--color-border-strong);
+  }
+}
+
+@layer utilities {
+  .rounded-card {
+    border-radius: 6px;
+  }
+
+  .rounded-control {
+    border-radius: 4px;
+  }
+
+  .animate-marquee {
+    display: flex;
+    width: max-content;
+    animation: courtline-marquee 28s linear infinite;
+  }
+
+  .animate-marquee:hover {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes courtline-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
   }
 }
 
@@ -163,4 +192,27 @@
   body {
     background: #FFFFFF !important;
   }
+}
+
+@media (max-width: 767px) {
+  table.admin-money-table {
+    display: block;
+    min-width: 0;
+  }
+  .admin-money-table thead { display: none; }
+  .admin-money-table tbody { display: block; }
+  .admin-money-table tbody tr {
+    display: grid;
+    padding: 1rem;
+    gap: .5rem;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  table.admin-money-table tbody td {
+    display: block;
+    grid-column: 1 / -1;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+  table.admin-money-table tbody td:first-child { grid-column: 1; }
+  table.admin-money-table tbody td:last-child { grid-column: 2; grid-row: 1; }
 }

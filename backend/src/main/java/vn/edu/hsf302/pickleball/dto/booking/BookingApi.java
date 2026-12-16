@@ -16,7 +16,16 @@ public final class BookingApi {
 
     public record BookingRequest(String branchId, String courtTypeId, LocalDate date, String startTime,
                                  String endTime, Integer courtCount, String collectionMode, String bookingRequestId,
-                                 CoachSlotRequest coachSlot) {}
+                                 CoachSlotRequest coachSlot, String voucherId, java.math.BigDecimal expectedTotal) {
+        public BookingRequest(String branchId, String courtTypeId, LocalDate date, String startTime,
+                              String endTime, Integer courtCount, String collectionMode, String bookingRequestId,
+                              CoachSlotRequest coachSlot) {
+            this(branchId, courtTypeId, date, startTime, endTime, courtCount, collectionMode,
+                    bookingRequestId, coachSlot, null, null);
+        }
+    }
+
+    public record CollectionRequest(String channel, String evidenceRef, java.math.BigDecimal observedAmount) {}
 
     public record CoachSlotRequest(String coachId, LocalTime startTime, LocalTime endTime) {}
 
@@ -59,13 +68,16 @@ public final class BookingApi {
                               String status, String sourceKind, String collectionMode, String total, String currency,
                               String orderId, String orderStatus, boolean paid, List<String> courtCodes,
                               List<CourtRef> courts, Instant holdExpiresAt, String customerAccountId,
-                              String walkInName, String walkInPhone, String occurrenceId, String seriesId,
+                              String customerName, String customerPhone, String walkInName, String walkInPhone, String occurrenceId, String seriesId,
                               Instant confirmedAt, Instant checkedInAt, Instant checkedOutAt,
                               boolean fullRefundEligible, List<PriceBlockView> priceBlocks,
-                              List<HistoryView> history) {}
+                              List<HistoryView> history, PriceSummary priceSummary) {}
+
+    public record PriceSummary(String courtFee, String coachFee, String rentals, String sales,
+                               String voucherDiscount, String total) {}
 
     public record PreviewOccurrence(Slot originalSlot, Slot proposedSlot, boolean available, String quote,
-                                    String conflictCode, String conflictMessage) {}
+                                    String conflictCode, String conflictMessage, String proposedQuote) {}
 
     public record SeriesPreview(List<PreviewOccurrence> occurrences, int availableCount, int conflictCount,
                                 String availableTotal, String currency) {}

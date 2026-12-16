@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { CalendarCheck, ChevronDown, LayoutDashboard, LogOut, Ticket, UserCircle2 } from 'lucide-react';
+import { CalendarCheck, ChevronDown, LayoutDashboard, LogOut, Receipt, Ticket, UserCircle2 } from 'lucide-react';
 import { apiMessage } from '../../api/tv2';
 import { useApp } from '../../context/AppContext';
 import { useAccountSession } from '../../context/foundationSessionContext';
 import { formatNumber } from '../../utils/format';
+import { useJson } from '../../pages/tv2/Shared';
 
-const ROLE_LABEL = { Admin: 'Quản trị viên', Staff: 'Nhân viên', Customer: 'Khách hàng' } as const;
+const ROLE_LABEL = { Coach: 'Huấn luyện viên', Admin: 'Quản trị viên', Staff: 'Nhân viên', Customer: 'Khách hàng' } as const;
 
 export const initialsOf = (name: string) =>
   name
@@ -43,6 +44,8 @@ export function useSignOut() {
 export const ProfileMenu: React.FC = () => {
   const { role, currentUser, branches, staffAssignedBranchId } = useApp();
   const { signOut, pending } = useSignOut();
+  const liveCustomer = useAccountSession()?.account?.role === 'customer';
+  const loyalty = useJson<{ pointsBalance: number }>(liveCustomer ? '/loyalty' : null);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -65,6 +68,9 @@ export const ProfileMenu: React.FC = () => {
   const isOps = role === 'Admin' || role === 'Staff';
   const branchName = branches.find((b) => b.id === staffAssignedBranchId)?.name;
   const initials = initialsOf(currentUser.name);
+  const pointsText = loyalty.data
+    ? formatNumber(loyalty.data.pointsBalance)
+    : liveCustomer ? null : formatNumber(currentUser.loyaltyPoints);
 
   const itemClass =
     'flex items-center gap-2.5 w-full px-3 py-2 rounded-control text-sm text-ink hover:bg-surface-muted transition-colors duration-150 text-left';
@@ -97,21 +103,33 @@ export const ProfileMenu: React.FC = () => {
             <span className="w-12 h-12 rounded-full bg-lime-ball text-ink text-base font-bold flex items-center justify-center shrink-0">
               {initials}
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <p className="text-sm font-bold truncate">{currentUser.name}</p>
               <p className="text-xs text-white/75 truncate">{currentUser.email}</p>
-              <span className="inline-block mt-1.5 px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold">
-                {ROLE_LABEL[role]}
-                {role === 'Staff' && branchName ? ` · ${branchName}` : ''}
-              </span>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className="inline-block px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold">
+                  {ROLE_LABEL[role]}
+                  {role === 'Staff' && branchName ? ` · ${branchName}` : ''}
+                </span>
+                {!isOps && (
+                  <Link
+                    to="/loyalty"
+                    onClick={() => setOpen(false)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold transition-colors duration-150 num-tabular"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-lime-ball shrink-0" aria-hidden="true" />
+                    <span>{pointsText ? `${pointsText} điểm` : 'Điểm thưởng'}</span>
+                  </Link>
+                )}
+              </div>
             </div>
           </div>
 
           <div className="p-1.5" onClick={() => setOpen(false)}>
-            <Link to="/profile" role="menuitem" className={itemClass}>
+            <Link to={role==='Coach'?'/coach/profile':'/profile'} role="menuitem" className={itemClass}>
               <UserCircle2 className="w-4 h-4 text-ink-secondary" aria-hidden="true" /> Hồ sơ cá nhân
             </Link>
-            {isOps ? (
+            {role==='Coach' ? <Link to="/coach" role="menuitem" className={itemClass}>Lịch huấn luyện</Link> : isOps ? (
               <Link to="/ops/dashboard" role="menuitem" className={itemClass}>
                 <LayoutDashboard className="w-4 h-4 text-ink-secondary" aria-hidden="true" /> Bảng điều khiển
               </Link>
@@ -120,10 +138,15 @@ export const ProfileMenu: React.FC = () => {
                 <Link to="/bookings" role="menuitem" className={itemClass}>
                   <CalendarCheck className="w-4 h-4 text-ink-secondary" aria-hidden="true" /> Lịch đặt của tôi
                 </Link>
+                <Link to="/orders" role="menuitem" className={itemClass}>
+                  <Receipt className="w-4 h-4 text-ink-secondary" aria-hidden="true" /> Order & Biên lai
+                </Link>
                 <Link to="/loyalty" role="menuitem" className={itemClass}>
                   <Ticket className="w-4 h-4 text-ink-secondary" aria-hidden="true" />
                   <span className="flex-1">Điểm thưởng & Voucher</span>
-                  <span className="text-xs font-semibold text-brand num-tabular">{formatNumber(currentUser.loyaltyPoints)}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-brand-soft text-brand text-xs font-semibold num-tabular">
+                    {pointsText ?? '—'} điểm
+                  </span>
                 </Link>
               </>
             )}

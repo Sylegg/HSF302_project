@@ -1,11 +1,14 @@
+import { CoachPortalPage } from './pages/CoachPortalPage';
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
+import { BranchScope } from './context/BranchScope';
 import { FoundationSession } from './context/FoundationSession';
 import { tv2DemoLoginPath, useAccountSession } from './context/foundationSessionContext';
 import { AppShell } from './components/layout/AppShell';
 import { ErrorStateScreen, SkeletonPageBlock } from './components/ui/Overlays';
 import type { UserRole } from './types/domain';
+import { isBookingEntry } from './utils/bookingSelection';
 
 const StyleGuidePage = lazy(() =>
     import('./pages/StyleGuidePage').then((m) => ({ default: m.StyleGuidePage }))
@@ -13,11 +16,11 @@ const StyleGuidePage = lazy(() =>
 const HomePage = lazy(() =>
     import('./pages/PublicPages').then((m) => ({ default: m.HomePage }))
 );
-const AvailabilityPage = lazy(() =>
-    import('./pages/tv2/Operations').then((m) => ({ default: m.AvailabilityPage }))
-);
 const DemoAvailabilityPage = lazy(() =>
     import('./pages/PublicPages').then((m) => ({ default: m.AvailabilityPage }))
+);
+const AvailabilityPage = lazy(() =>
+    import('./pages/tv2/Operations').then((m) => ({ default: m.AvailabilityPage }))
 );
 const RulesPage = lazy(() =>
     import('./pages/PublicPages').then((m) => ({ default: m.RulesPage }))
@@ -46,23 +49,14 @@ const AdminAccountsPage = lazy(() =>
 const OrderListPage = lazy(() =>
     import('./pages/AccountAndOrderPages').then((m) => ({ default: m.OrderListPage }))
 );
-const OrderDetailPage = lazy(() =>
-    import('./pages/AccountAndOrderPages').then((m) => ({ default: m.OrderDetailPage }))
-);
 const NewBookingWizardPage = lazy(() =>
   import('./pages/tv3/Bookings').then((m) => ({ default: m.NewBookingPage }))
 );
 const CustomerBookingsPage = lazy(() =>
   import('./pages/tv3/Bookings').then((m) => ({ default: m.CustomerBookingsPage }))
 );
-const BookingDetailPage = lazy(() =>
-  import('./pages/tv3/Bookings').then((m) => ({ default: m.BookingDetailPage }))
-);
 const RecurringBookingNewPage = lazy(() =>
   import('./pages/tv3/Recurring').then((m) => ({ default: m.RecurringBookingNewPage }))
-);
-const RecurringSeriesDetailPage = lazy(() =>
-  import('./pages/tv3/Recurring').then((m) => ({ default: m.RecurringSeriesDetailPage }))
 );
 const OpsBookingsPage = lazy(() =>
   import('./pages/tv3/OpsBookings').then((m) => ({ default: m.OpsBookingsPage }))
@@ -80,22 +74,19 @@ const AdminServicesPage = lazy(() =>
     import('./pages/tv2/Admin').then((m) => ({ default: m.AdminServicesPage }))
 );
 const OpsSchedulePage = lazy(() =>
-    import('./pages/AdminConfigAndSchedulePages').then((m) => ({ default: m.OpsSchedulePage }))
+    import('./pages/tv2/Schedule').then((m) => ({ default: m.OpsSchedulePage }))
 );
 const OpsMaintenancePage = lazy(() =>
     import('./pages/tv2/Operations').then((m) => ({ default: m.OpsMaintenancePage }))
 );
-const OpsOfferingsPage = lazy(() =>
-    import('./pages/tv2/Operations').then((m) => ({ default: m.OpsOfferingsPage }))
-);
 const OnlinePaymentPage = lazy(() =>
     import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.OnlinePaymentPage }))
 );
+const PaymentResultPage = lazy(() =>
+    import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.PaymentResultPage }))
+);
 const OnsiteCollectionPage = lazy(() =>
     import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.OnsiteCollectionPage }))
-);
-const AdminReconciliationPage = lazy(() =>
-    import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.AdminReconciliationPage }))
 );
 const AdminRefundsPage = lazy(() =>
     import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.AdminRefundsPage }))
@@ -109,17 +100,11 @@ const AdminVoucherOffersPage = lazy(() =>
 const PublishedTournamentListPage = lazy(() =>
     import('./pages/TournamentLifecyclePages').then((m) => ({ default: m.PublishedTournamentListPage }))
 );
-const PublishedTournamentDetailPage = lazy(() =>
-    import('./pages/TournamentLifecyclePages').then((m) => ({ default: m.PublishedTournamentDetailPage }))
-);
 const ManageTournamentLifecyclePage = lazy(() =>
     import('./pages/TournamentLifecyclePages').then((m) => ({ default: m.ManageTournamentLifecyclePage }))
 );
 const TournamentsListPage = lazy(() =>
     import('./pages/TournamentCoachReportPages').then((m) => ({ default: m.TournamentsListPage }))
-);
-const TournamentDetailPage = lazy(() =>
-    import('./pages/TournamentCoachReportPages').then((m) => ({ default: m.TournamentDetailPage }))
 );
 const ManageTournamentsPage = lazy(() =>
     import('./pages/TournamentCoachReportPages').then((m) => ({ default: m.ManageTournamentsPage }))
@@ -128,18 +113,28 @@ const AdminCoachesPage = lazy(() =>
     import('./pages/LiveCoachesPage').then((m) => ({ default: m.LiveCoachesPage }))
 );
 const OpsDashboardPage = lazy(() =>
-    import('./pages/LiveReportsPage').then((m) => ({ default: m.OpsDashboardPage }))
+    import('./pages/OpsDashboardPage').then((m) => ({ default: m.OpsDashboardPage }))
 );
 const ReportsPage = lazy(() =>
     import('./pages/LiveReportsPage').then((m) => ({ default: m.ReportsPage }))
 );
 
+function BranchPage({ children }: { children: React.ReactElement }) {
+  const session = useAccountSession();
+  const { pathname, search } = useLocation();
+  if (session?.account?.role === 'admin') {
+    return <Navigate replace to={pathname.replace('/ops/', '/admin/') + search} />;
+  }
+  return children;
+}
+
 const RequireRole: React.FC<{ allow: UserRole[]; children: React.ReactElement }> = ({ allow, children }) => {
+  const { pathname, search } = useLocation();
   const accountSession = useAccountSession();
   const account = accountSession?.account;
   const role: UserRole = account?.role === 'admin' ? 'Admin'
     : account?.role === 'staff' ? 'Staff'
-    : account?.role === 'customer' ? 'Customer' : 'Guest';
+    : account?.role === 'coach' ? 'Coach' : account?.role === 'customer' ? 'Customer' : 'Guest';
 
   if (accountSession?.loading) {
     return (
@@ -149,14 +144,15 @@ const RequireRole: React.FC<{ allow: UserRole[]; children: React.ReactElement }>
     );
   }
   if (role === 'Guest') {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" replace
+      state={isBookingEntry(pathname) ? { bookingReturnTo: pathname + search } : undefined} />;
   }
   if (!allow.includes(role)) {
     return (
         <ErrorStateScreen
             code="403"
             onRetryOrBack={() =>
-                window.location.assign(role === 'Admin' || role === 'Staff' ? '/ops/dashboard' : '/')
+                window.location.assign(role === 'Coach' ? '/coach' : role === 'Admin' || role === 'Staff' ? '/ops/dashboard' : '/')
             }
         />
     );
@@ -169,6 +165,7 @@ export const App: React.FC = () => {
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <FoundationSession>
           <AppProvider>
+            <BranchScope>
             <AppShell>
               <Suspense
                   fallback={
@@ -178,6 +175,7 @@ export const App: React.FC = () => {
                   }
               >
                 <Routes>
+                  <Route path="/coach/*" element={<RequireRole allow={['Coach']}><CoachPortalPage /></RequireRole>} />
                   {/* Prompt 0: Design System & Style Guide */}
                   <Route path="/style-guide" element={<StyleGuidePage />} />
 
@@ -203,40 +201,34 @@ export const App: React.FC = () => {
                   <Route
                       path="/orders"
                       element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><OrderListPage opsMode={false} /></RequireRole>}
-                  />
+                  >
+                    <Route path=":id" element={null} />
+                  </Route>
                   <Route
                       path="/ops/orders"
                       element={<RequireRole allow={['Staff', 'Admin']}><OrderListPage opsMode /></RequireRole>}
-                  />
-                  <Route
-                      path="/orders/:id"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><OrderDetailPage /></RequireRole>}
-                  />
-                  <Route
-                      path="/ops/orders/:id"
-                      element={<RequireRole allow={['Staff', 'Admin']}><OrderDetailPage /></RequireRole>}
-                  />
+                  >
+                    <Route path=":id" element={null} />
+                  </Route>
 
-                  {/* TV3 Bookings & Recurring */}
+                  {/* TV3 Bookings & Recurring (Chi tiết mở dạng Popup trên danh sách) */}
                   <Route
                       path="/bookings/new"
                       element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><NewBookingWizardPage /></RequireRole>}
                   />
                   <Route
                       path="/bookings"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><CustomerBookingsPage /></RequireRole>}
-                  />
-                  <Route
-                      path="/bookings/:id"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><BookingDetailPage /></RequireRole>}
-                  />
+                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><CustomerBookingsPage mode="bookings" /></RequireRole>}
+                  >
+                    <Route path=":id" element={null} />
+                  </Route>
                   <Route
                       path="/recurring/new"
                       element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><RecurringBookingNewPage /></RequireRole>}
                   />
                   <Route
                       path="/recurring/:id"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><RecurringSeriesDetailPage /></RequireRole>}
+                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><CustomerBookingsPage mode="recurring" /></RequireRole>}
                   />
                   <Route
                       path="/ops/bookings"
@@ -259,7 +251,7 @@ export const App: React.FC = () => {
                   />
                   <Route
                       path="/admin/services"
-                      element={<RequireRole allow={['Admin']}><AdminServicesPage /></RequireRole>}
+                      element={<RequireRole allow={['Staff', 'Admin']}><AdminServicesPage /></RequireRole>}
                   />
                   <Route
                       path="/ops/schedule"
@@ -269,23 +261,17 @@ export const App: React.FC = () => {
                       path="/ops/maintenance"
                       element={<RequireRole allow={['Staff', 'Admin']}><OpsMaintenancePage /></RequireRole>}
                   />
-                  <Route
-                      path="/ops/service-offerings"
-                      element={<RequireRole allow={['Staff', 'Admin']}><OpsOfferingsPage /></RequireRole>}
-                  />
+                  <Route path="/ops/service-offerings" element={<Navigate to="/ops/orders" replace />} />
 
-                  {/* TV4 Payments, Collections, Reconciliation, Refunds, Loyalty & Vouchers */}
+                  {/* TV4 Payments, Collections, Refunds, Loyalty & Vouchers */}
+                  <Route path="/payment/result" element={<PaymentResultPage />} />
                   <Route
                       path="/orders/:id/payment"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><OnlinePaymentPage /></RequireRole>}
+                      element={<RequireRole allow={['Customer']}><OnlinePaymentPage /></RequireRole>}
                   />
                   <Route
                       path="/ops/orders/:id/collections"
                       element={<RequireRole allow={['Staff', 'Admin']}><OnsiteCollectionPage /></RequireRole>}
-                  />
-                  <Route
-                      path="/admin/reconciliation"
-                      element={<RequireRole allow={['Admin']}><AdminReconciliationPage /></RequireRole>}
                   />
                   <Route
                       path="/admin/refunds"
@@ -293,7 +279,7 @@ export const App: React.FC = () => {
                   />
                   <Route
                       path="/loyalty"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><CustomerLoyaltyPage /></RequireRole>}
+                      element={<RequireRole allow={['Customer']}><CustomerLoyaltyPage /></RequireRole>}
                   />
                   <Route
                       path="/admin/voucher-offers"
@@ -301,20 +287,22 @@ export const App: React.FC = () => {
                   />
 
                   {/* TV5 Tournaments, Coaches, Dashboard & Reports */}
-                  <Route path="/tournaments" element={<PublishedTournamentListPage />} />
-                  <Route path="/tournaments/:id" element={<PublishedTournamentDetailPage />} />
+                  <Route path="/tournaments" element={<PublishedTournamentListPage />}>
+                    <Route path=":id" element={null} />
+                  </Route>
                   <Route
                       path="/admin/tournaments"
                       element={<RequireRole allow={['Admin']}><ManageTournamentLifecyclePage adminMode /></RequireRole>}
                   />
                   <Route
                       path="/ops/tournaments"
-                      element={<RequireRole allow={['Staff', 'Admin']}><ManageTournamentLifecyclePage /></RequireRole>}
+                      element={<RequireRole allow={['Staff', 'Admin']}><BranchPage><ManageTournamentLifecyclePage /></BranchPage></RequireRole>}
                   />
                   {import.meta.env.DEV && (
                       <>
-                        <Route path="/demo/tournaments" element={<TournamentsListPage />} />
-                        <Route path="/demo/tournaments/:id" element={<TournamentDetailPage />} />
+                        <Route path="/demo/tournaments" element={<TournamentsListPage />}>
+                          <Route path=":id" element={null} />
+                        </Route>
                         <Route path="/demo/admin/tournaments" element={<ManageTournamentsPage adminMode />} />
                         <Route path="/demo/ops/tournaments" element={<ManageTournamentsPage />} />
                       </>
@@ -337,7 +325,7 @@ export const App: React.FC = () => {
                   />
                   <Route
                       path="/ops/reports"
-                      element={<RequireRole allow={['Staff', 'Admin']}><ReportsPage /></RequireRole>}
+                      element={<RequireRole allow={['Staff', 'Admin']}><BranchPage><ReportsPage /></BranchPage></RequireRole>}
                   />
 
                   {/* 404 Catch-all */}
@@ -348,6 +336,7 @@ export const App: React.FC = () => {
                 </Routes>
               </Suspense>
             </AppShell>
+            </BranchScope>
           </AppProvider>
         </FoundationSession>
       </BrowserRouter>

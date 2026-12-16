@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
@@ -19,6 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateStandaloneOrderRequest;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateCustomerAdditionalOrderRequest;
+import vn.edu.hsf302.pickleball.dto.order.OrderApi.OrderCollectionView;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.OrderView;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.RecordRentalReturnRequest;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.ServiceLineRequest;
@@ -26,7 +28,9 @@ import vn.edu.hsf302.pickleball.entity.order.Order;
 import vn.edu.hsf302.pickleball.entity.order.OrderItem;
 import vn.edu.hsf302.pickleball.exception.ContractException;
 import vn.edu.hsf302.pickleball.repository.order.OrderItemRepository;
+import vn.edu.hsf302.pickleball.repository.order.OrderReceiptRepository;
 import vn.edu.hsf302.pickleball.repository.order.OrderRepository;
+import vn.edu.hsf302.pickleball.repository.payment.PaymentAttemptRepository;
 import vn.edu.hsf302.pickleball.repository.venue.BranchRepository;
 import vn.edu.hsf302.pickleball.service.ServiceCatalog;
 import vn.edu.hsf302.pickleball.service.order.OrderBookingPort.PrincipalOrderCommand;
@@ -38,6 +42,8 @@ class OrderServiceTest {
     private OrderItemRepository orderItemRepository;
     private BranchRepository branchRepository;
     private ServiceCatalog serviceCatalog;
+    private OrderReceiptRepository receipts;
+    private PaymentAttemptRepository attempts;
     private OrderServiceImpl service;
 
     @BeforeEach
@@ -46,7 +52,10 @@ class OrderServiceTest {
         orderItemRepository = mock(OrderItemRepository.class);
         branchRepository = mock(BranchRepository.class);
         serviceCatalog = mock(ServiceCatalog.class);
-        service = new OrderServiceImpl(orderRepository, orderItemRepository, branchRepository, serviceCatalog);
+        receipts = mock(OrderReceiptRepository.class);
+        attempts = mock(PaymentAttemptRepository.class);
+        service = new OrderServiceImpl(orderRepository, orderItemRepository, branchRepository, serviceCatalog,
+                receipts, attempts, mock(vn.edu.hsf302.pickleball.service.loyalty.LoyaltyEffects.class));
     }
 
     @Test
@@ -80,7 +89,10 @@ class OrderServiceTest {
             savedItem.set(item);
             return item;
         });
-        when(orderRepository.findById(500L)).thenAnswer(inv -> Optional.ofNullable(savedOrder.get()));
+        when(orderRepository.findByIdForUpdate(500L)).thenAnswer(inv -> Optional.ofNullable(savedOrder.get()));
+        when(orderItemRepository.existsByOrderIdAndFulfillmentStatusAndItemKindIn(
+                500L, "pending", List.of("rental", "sale")))
+                .thenAnswer(call -> "pending".equals(savedItem.get().getFulfillmentStatus()));
         when(orderItemRepository.findById(600L)).thenAnswer(inv -> Optional.ofNullable(savedItem.get()));
         when(orderItemRepository.findByOrderIdOrderByIdAsc(500L))
                 .thenAnswer(inv -> List.of(savedItem.get()));
@@ -98,11 +110,13 @@ class OrderServiceTest {
         assertEquals(0, new BigDecimal("100000.0000").compareTo(created.amountDue()));
         assertEquals("awaiting_collection", created.orderStatus());
 
-        service.markOrderCollected(500L);
-        assertEquals("collected", savedOrder.get().getOrderStatus());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ContractException.class,
+                () -> service.markOrderCollected(500L)).status());
 
         service.confirmItemAvailability(1L, 500L, 600L, 2L);
         assertEquals("confirmed", savedItem.get().getFulfillmentStatus());
+        service.markOrderCollected(500L);
+        assertEquals("collected", savedOrder.get().getOrderStatus());
 
         OrderView fulfilled = service.fulfillItem(1L, 500L, 600L);
         assertEquals("collected", fulfilled.orderStatus());
@@ -114,12 +128,17 @@ class OrderServiceTest {
         assertEquals("partially_returned", partialReturn.items().get(0).fulfillmentStatus());
         assertEquals(0, new BigDecimal("1.000").compareTo(savedItem.get().getReturnedQuantity()));
 
+        assertEquals(partialReturn, service.recordRentalReturn(
+                1L, 500L, 600L, new RecordRentalReturnRequest(BigDecimal.ONE)));
+
         OrderView fullReturn = service.recordRentalReturn(
-                1L, 500L, 600L, new RecordRentalReturnRequest(new BigDecimal("1"))
+                1L, 500L, 600L, new RecordRentalReturnRequest(new BigDecimal("2"))
         );
         assertEquals("completed", fullReturn.orderStatus());
         assertEquals("returned", fullReturn.items().get(0).fulfillmentStatus());
         assertNotNull(fullReturn.serviceCompletedAt());
+        assertEquals(fullReturn, service.recordRentalReturn(
+                1L, 500L, 600L, new RecordRentalReturnRequest(new BigDecimal("2"))));
     }
 
     @Test
@@ -136,13 +155,82 @@ class OrderServiceTest {
         ReflectionTestUtils.setField(item, "id", 601L);
         item.markFulfilled(java.time.LocalDateTime.now());
 
-        when(orderRepository.findById(501L)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdForUpdate(501L)).thenReturn(Optional.of(order));
         when(orderItemRepository.findById(601L)).thenReturn(Optional.of(item));
 
         ContractException ex = assertThrows(ContractException.class, () ->
                 service.recordRentalReturn(1L, 501L, 601L, new RecordRentalReturnRequest(new BigDecimal("3")))
         );
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.status());
+    }
+
+    @Test
+    void serviceOrderRejectsFractionalZeroAndExcessiveItemQuantities() {
+        for (String invalidQuantity : List.of("0", "1.5", "1000")) {
+            ContractException ex = assertThrows(ContractException.class, () -> service.createStandaloneOrder(
+                    1L, 2L,
+                    new CreateStandaloneOrderRequest(null, "Guest", null,
+                            List.of(new ServiceLineRequest(100L, new BigDecimal(invalidQuantity))))
+            ));
+            assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.status());
+        }
+    }
+
+    @Test
+    void serviceCannotBeFulfilledBeforeAvailabilityConfirmation() {
+        Order order = Order.standalone(
+                1L, null, 2L, "Guest", null, new BigDecimal("50000"), "VND", java.time.LocalDateTime.now()
+        );
+        ReflectionTestUtils.setField(order, "id", 503L);
+        OrderItem item = OrderItem.serviceOffering(503L, "rental", 100L, BigDecimal.ONE, new BigDecimal("50000"));
+        ReflectionTestUtils.setField(item, "id", 603L);
+        when(orderRepository.findByIdForUpdate(503L)).thenReturn(Optional.of(order));
+        when(orderItemRepository.findById(603L)).thenReturn(Optional.of(item));
+
+        ContractException ex = assertThrows(ContractException.class, () ->
+                service.fulfillItem(1L, 503L, 603L)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, ex.status());
+        verify(orderItemRepository, org.mockito.Mockito.never()).save(any(OrderItem.class));
+    }
+
+    @Test
+    void rentalReturnRejectsFractionalQuantity() {
+        Order order = Order.standalone(
+                1L, null, 2L, "Guest", null, new BigDecimal("50000"), "VND", java.time.LocalDateTime.now()
+        );
+        ReflectionTestUtils.setField(order, "id", 504L);
+        OrderItem item = OrderItem.serviceOffering(504L, "rental", 100L, BigDecimal.valueOf(2), new BigDecimal("50000"));
+        ReflectionTestUtils.setField(item, "id", 604L);
+        item.markFulfilled(java.time.LocalDateTime.now());
+        when(orderRepository.findByIdForUpdate(504L)).thenReturn(Optional.of(order));
+        when(orderItemRepository.findById(604L)).thenReturn(Optional.of(item));
+
+        ContractException ex = assertThrows(ContractException.class, () -> service.recordRentalReturn(
+                1L, 504L, 604L, new RecordRentalReturnRequest(new BigDecimal("1.5"))
+        ));
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, ex.status());
+    }
+
+    @Test
+    void cancelledBookingOrderCannotReceiveAdditionalServices() {
+        Order principal = Order.principalForBooking(
+                1L, 99L, 7L, 7L, BigDecimal.ZERO, "VND", java.time.LocalDateTime.now()
+        );
+        principal.cancel();
+        when(branchRepository.existsById(1L)).thenReturn(true);
+        when(orderRepository.findPrincipalForUpdate(99L)).thenReturn(Optional.of(principal));
+
+        ContractException ex = assertThrows(ContractException.class, () -> service.createAdditionalOrder(
+                1L, 8L, new vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateAdditionalOrderRequest(
+                        99L, 7L, List.of(new ServiceLineRequest(100L, BigDecimal.ONE))
+                )
+        ));
+
+        assertEquals(HttpStatus.CONFLICT, ex.status());
+        verify(orderRepository, org.mockito.Mockito.never()).save(any(Order.class));
     }
 
     @Test
@@ -185,15 +273,13 @@ class OrderServiceTest {
     }
 
     @Test
-    void customerCanRequestAdditionalServicesOnlyForTheirOwnBookingOrder() {
+    void customerAddsServicesToUnpaidPrincipalWithoutLosingExistingFees() {
         AtomicReference<OrderItem> savedItem = new AtomicReference<>();
         Order principal = Order.principalForBooking(
-                1L, 99L, 7L, 7L, BigDecimal.ZERO, "VND", java.time.LocalDateTime.now()
+                1L, 99L, 7L, 7L, new BigDecimal("300000"), "VND", LocalDateTime.now()
         );
         ReflectionTestUtils.setField(principal, "id", 499L);
-        when(orderRepository.findById(499L)).thenReturn(Optional.of(principal));
-        when(orderRepository.findByBookingIdAndOrderKind(99L, "principal")).thenReturn(Optional.of(principal));
-        when(branchRepository.existsById(1L)).thenReturn(true);
+        when(orderRepository.findByIdForUpdate(499L)).thenReturn(Optional.of(principal));
         when(serviceCatalog.findAvailableOffering(1L, 100L)).thenReturn(Optional.of(
                 new ServiceCatalog.Offering(100L, 10L, "Vợt", "rental", "cây", new BigDecimal("50000"))
         ));
@@ -208,9 +294,11 @@ class OrderServiceTest {
             savedItem.set(items.get(0));
             return items;
         });
-        when(orderItemRepository.findByOrderIdOrderByIdAsc(500L))
-                .thenAnswer(inv -> List.of(savedItem.get()));
+        OrderItem courtFee = OrderItem.courtFee(499L, BigDecimal.ONE, new BigDecimal("300000"));
+        when(orderItemRepository.findByOrderIdOrderByIdAsc(499L))
+                .thenAnswer(inv -> List.of(courtFee, savedItem.get()));
 
+        when(orderRepository.lockCustomerBookingStatus(499L, 7L)).thenReturn(Optional.of("confirmed"));
         OrderView created = service.createCustomerAdditionalOrder(
                 7L, 499L,
                 new CreateCustomerAdditionalOrderRequest(List.of(new ServiceLineRequest(100L, BigDecimal.ONE)))
@@ -218,7 +306,10 @@ class OrderServiceTest {
 
         assertEquals(99L, created.bookingId());
         assertEquals(7L, created.customerAccountId());
-        assertEquals("additional", created.orderKind());
+        assertEquals("principal", created.orderKind());
+        assertEquals(499L, created.id());
+        assertEquals(2, created.items().size());
+        assertEquals(new BigDecimal("350000.0000"), created.amountDue());
     }
 
     @Test
@@ -227,7 +318,7 @@ class OrderServiceTest {
                 1L, 99L, 7L, 7L, BigDecimal.ZERO, "VND", java.time.LocalDateTime.now()
         );
         ReflectionTestUtils.setField(principal, "id", 499L);
-        when(orderRepository.findById(499L)).thenReturn(Optional.of(principal));
+        when(orderRepository.findByIdForUpdate(499L)).thenReturn(Optional.of(principal));
 
         ContractException ex = assertThrows(ContractException.class, () -> service.createCustomerAdditionalOrder(
                 8L, 499L,
@@ -244,7 +335,7 @@ class OrderServiceTest {
                 1L, 99L, 7L, 7L, BigDecimal.ZERO, "VND", java.time.LocalDateTime.now()
         );
         when(branchRepository.existsById(2L)).thenReturn(true);
-        when(orderRepository.findByBookingIdAndOrderKind(99L, "principal")).thenReturn(Optional.of(principal));
+        when(orderRepository.findPrincipalForUpdate(99L)).thenReturn(Optional.of(principal));
 
         ContractException ex = assertThrows(ContractException.class, () -> service.createAdditionalOrder(
                 2L, 3L,
@@ -258,14 +349,15 @@ class OrderServiceTest {
     }
 
     @Test
-    void staffCanCreateAdditionalOrderForBookingAtTheirBranch() {
+    void staffCreatesAdditionalOrderAfterCollectionWithoutChangingPrincipal() {
         AtomicReference<OrderItem> savedItem = new AtomicReference<>();
         Order principal = Order.principalForBooking(
-                1L, 99L, 7L, 7L, BigDecimal.ZERO, "VND", java.time.LocalDateTime.now()
+                1L, 99L, 7L, 7L, new BigDecimal("300000"), "VND", LocalDateTime.now()
         );
         ReflectionTestUtils.setField(principal, "id", 499L);
         when(branchRepository.existsById(1L)).thenReturn(true);
-        when(orderRepository.findByBookingIdAndOrderKind(99L, "principal")).thenReturn(Optional.of(principal));
+        principal.markCollected();
+        when(orderRepository.findPrincipalForUpdate(99L)).thenReturn(Optional.of(principal));
         when(serviceCatalog.findAvailableOffering(1L, 100L)).thenReturn(Optional.of(
                 new ServiceCatalog.Offering(100L, 10L, "Vợt", "rental", "cây", new BigDecimal("50000"))
         ));
@@ -292,5 +384,72 @@ class OrderServiceTest {
         assertEquals(99L, created.bookingId());
         assertEquals(7L, created.customerAccountId());
         assertEquals(8L, created.createdByAccountId());
+        assertEquals(new BigDecimal("50000.0000"), created.amountDue());
+        assertEquals(new BigDecimal("300000.0000"), principal.getAmountDue());
+        assertEquals("confirmed", created.items().get(0).fulfillmentStatus());
+    }
+
+    @Test
+    void addedServicesAfterPaymentCanBeCollectedWithoutASecondConfirmation() {
+        Order additional = Order.additionalForBooking(
+                1L, 99L, 7L, 7L, new BigDecimal("30000"), "VND", LocalDateTime.now());
+        ReflectionTestUtils.setField(additional, "id", 500L);
+        OrderItem rental = OrderItem.serviceOffering(500L, "rental", 100L, BigDecimal.ONE, new BigDecimal("20000"));
+        ReflectionTestUtils.setField(rental, "id", 600L);
+        when(orderRepository.findById(500L)).thenReturn(Optional.of(additional));
+        when(orderRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(additional));
+        when(orderItemRepository.findByOrderIdOrderByIdAsc(500L)).thenReturn(List.of(rental));
+        when(orderItemRepository.existsByOrderIdAndFulfillmentStatusAndItemKindIn(
+                500L, "pending", List.of("rental", "sale")))
+                .thenAnswer(call -> "pending".equals(rental.getFulfillmentStatus()));
+        when(orderItemRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertEquals("additional", service.getPayableSnapshot(500L).orderKind());
+        service.markOrderCollected(500L);
+
+        assertEquals("confirmed", rental.getFulfillmentStatus());
+        assertEquals("collected", additional.getOrderStatus());
+    }
+
+    @Test
+    void receiptComesFromVerifiedCollectionAndNeverFromAmountDue() {
+        Order order = Order.principalForBooking(1L, 99L, 7L, 7L, new BigDecimal("300000"), "VND", LocalDateTime.now());
+        ReflectionTestUtils.setField(order, "id", 499L);
+        order.markCollected();
+        when(orderRepository.findById(499L)).thenReturn(Optional.of(order));
+        assertEquals(null, service.getMyOrder(7L, 499L).collection());
+        var receipt = new OrderCollectionView("456", new BigDecimal("250000"), "VND",
+                LocalDateTime.now(), "cash", BigDecimal.ZERO);
+        when(receipts.findVerifiedCollection(499L)).thenReturn(Optional.of(receipt));
+        assertEquals(receipt, service.getMyOrder(7L, 499L).collection());
+    }
+
+    @Test
+    void collectedOrderCannotAcceptCustomerServicesAfterBookingEnds() {
+        Order order = Order.principalForBooking(1L, 99L, 7L, 7L, BigDecimal.TEN, "VND", LocalDateTime.now());
+        order.markCollected();
+        when(orderRepository.findByIdForUpdate(499L)).thenReturn(Optional.of(order));
+        var request = new CreateCustomerAdditionalOrderRequest(List.of(new ServiceLineRequest(100L, BigDecimal.ONE)));
+        for (String status : List.of("cancelled", "expired", "no_show", "rejected", "completed")) {
+            when(orderRepository.lockCustomerBookingStatus(499L, 7L)).thenReturn(Optional.of(status));
+            assertEquals(HttpStatus.CONFLICT, assertThrows(ContractException.class,
+                    () -> service.createCustomerAdditionalOrder(7L, 499L, request)).status(), status);
+        }
+        verify(orderRepository, org.mockito.Mockito.never()).save(any(Order.class));
+        verify(orderItemRepository, org.mockito.Mockito.never()).saveAll(anyList());
+    }
+
+    @Test
+    void refusesToChangeUnpaidPrincipalOncePaymentHasStarted() {
+        when(orderRepository.lockCustomerBookingStatus(499L, 7L)).thenReturn(Optional.of("checked_in"));
+        Order order = Order.principalForBooking(1L, 99L, 7L, 7L, new BigDecimal("300000"), "VND", LocalDateTime.now());
+        ReflectionTestUtils.setField(order, "id", 499L);
+        when(orderRepository.findByIdForUpdate(499L)).thenReturn(Optional.of(order));
+        when(attempts.existsByOrderId(499L)).thenReturn(true);
+        var request = new CreateCustomerAdditionalOrderRequest(List.of(new ServiceLineRequest(100L, BigDecimal.ONE)));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ContractException.class,
+                () -> service.createCustomerAdditionalOrder(7L, 499L, request)).status());
+        verify(orderItemRepository, org.mockito.Mockito.never()).saveAll(anyList());
     }
 }

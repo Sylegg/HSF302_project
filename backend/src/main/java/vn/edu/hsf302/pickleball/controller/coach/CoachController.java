@@ -43,14 +43,14 @@ class CoachController {
     @PostMapping(ADMIN)
     @ResponseStatus(HttpStatus.CREATED)
     CoachView create(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
-                     @RequestBody Profile request) {
+                     @jakarta.validation.Valid @RequestBody Profile request) {
         return coaches.save(principal.actor(), id(branchId), null, request);
     }
 
     /** Cập nhật hồ sơ HLV hiện có. */
     @PutMapping(ADMIN + "/{coachId}")
     CoachView update(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
-                     @PathVariable String coachId, @RequestBody Profile request) {
+                     @PathVariable String coachId, @jakarta.validation.Valid @RequestBody Profile request) {
         return coaches.save(principal.actor(), id(branchId), id(coachId), request);
     }
 
@@ -63,8 +63,19 @@ class CoachController {
 
     /** Trả các HLV để khách chọn trong luồng đặt sân. */
     @GetMapping("/branches/{branchId}/bookable-coaches")
-    List<CoachOption> options(@PathVariable String branchId) {
-        return coaches.options(id(branchId));
+    List<CoachOption> options(@PathVariable String branchId,
+            @RequestParam(required = false) java.time.LocalDate date,
+            @RequestParam(required = false) java.time.LocalTime startTime,
+            @RequestParam(required = false) java.time.LocalTime endTime) {
+        long branch = id(branchId);
+        var options = coaches.options(branch);
+        if (date == null && startTime == null && endTime == null) return options;
+        if (date == null || startTime == null || endTime == null)
+            throw vn.edu.hsf302.pickleball.exception.ContractException.validation("Thiếu ngày hoặc thời gian thuê.");
+        var slot = schedule.slot(date.atStartOfDay(vn.edu.hsf302.pickleball.dto.VenueSlot.ZONE)
+                .withZoneSameInstant(java.time.ZoneOffset.UTC).toLocalDateTime(),
+                new CoachSlotRequest(null, startTime, endTime));
+        return options.stream().filter(option -> schedule.quote(branch, id(option.coachId()), slot).available()).toList();
     }
 
     record Hours(List<Hour> slots) {}

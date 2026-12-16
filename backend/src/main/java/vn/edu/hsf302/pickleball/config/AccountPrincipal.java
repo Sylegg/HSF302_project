@@ -9,13 +9,17 @@ public final class AccountPrincipal extends User {
     private final String role;
     private final long accountId;
     private final Long staffBranchId;
+    private final Long coachId;
+    public Long coachId() { return coachId; }
     private final String displayName;
     private final String email;
     private final String phone;
 
     public AccountPrincipal(Account account) {
-        super(account.getPhone(), account.getPasswordHash(), account.isActive(), true, true, true,
+        super(account.getPhone(), account.getPasswordHash(), account.isActive(), true, true,
+                !"locked".equals(account.getStatus()),
                 java.util.List.of(() -> "ROLE_" + account.getRole().toUpperCase(Locale.ROOT)));
+        this.coachId = account.getCoachId();
         this.role = account.getRole().toLowerCase(Locale.ROOT);
         this.accountId = account.getId();
         this.staffBranchId = account.getStaffBranchId();
