@@ -174,7 +174,7 @@ function NewBookingForm({schedule, bookingRequestId}: {schedule: BookingSelectio
             <legend className="font-semibold">Chọn phương thức thanh toán</legend>
             <label className="flex gap-2"><input type="radio" name="mode" checked={mode === 'online'}
               disabled={!gateway.data?.enabled && !import.meta.env.DEV} onChange={() => setMode('online')} />
-              VNPay sandbox · {gateway.data?.enabled ? 'Giữ sân tối đa 15 phút' : 'Chưa cấu hình cổng thanh toán'}</label>
+              Thanh toán online · {gateway.data?.enabled ? 'Giữ sân tối đa 15 phút' : 'Chưa cấu hình cổng thanh toán'}</label>
             <label className="flex gap-2"><input type="radio" name="mode" checked={mode === 'at_venue'}
               onChange={() => setMode('at_venue')} />Trả tại sân trước khi check-in</label>
             <Button type="button" variant="secondary" onClick={() => setReview(false)}>Sửa HLV và voucher</Button>
