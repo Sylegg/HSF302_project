@@ -9,8 +9,9 @@ export type AiChatMessage = {
 
 export type AiChatResponse = {
   reply: string;
-  source: 'gemini' | 'assistant_fallback';
+  source: 'gemini' | 'courtline' | 'assistant_fallback';
   suggestions: string[];
+  action?: 'tournaments' | null;
 };
 
 export function sendAiChat(message: string, history: AiChatMessage[]) {
