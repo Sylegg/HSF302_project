@@ -1083,12 +1083,13 @@ function RefundDetail({ row, order, close, onChanged }: {
   const [proof, setProof] = useState('');
   const requested = row.outcome === 'requested';
   const active = requested || row.outcome === 'approved' || row.outcome === 'reconciliation';
-  const legacy = row.payout?.method === 'legacy_gateway';
+  const zalo = order?.collection?.channel === 'zalopay' && row.payout?.method === 'legacy_gateway';
+  const legacy = row.payout?.method === 'legacy_gateway' && !zalo;
   const transfer = row.payout?.method === 'transfer';
   const recipient = useJson<Payout>(transfer && active ? `/admin/refunds/${row.refundId}/recipient` : null, row.outcome);
   const pickup = useJson<Pickup>(row.orderId && row.payout?.method === 'cash' ? `/orders/${row.orderId}/refund-pickup` : null);
   const canVerify = Boolean(order?.collection?.channel && row.payout?.method);
-  const canPay = (legacy || row.outcome !== 'reconciliation') && (!transfer || !!recipient.data);
+  const canPay = (legacy || zalo || row.outcome !== 'reconciliation') && (!transfer || !!recipient.data);
   const convertible = legacy && row.outcome === 'reconciliation' && !!row.orderId;
   const conversionReady = convertible && confirmed && reference.trim().length >= 4 && validPayout(destination);
   const cash = row.payout?.method === 'cash';
@@ -1097,9 +1098,9 @@ function RefundDetail({ row, order, close, onChanged }: {
   const phone = order?.customerPhone || order?.serviceGuestPhone;
   const ready = canVerify && !action.pending && (mode === 'reject' ? !!proof.trim()
     : mode === 'convert' ? conversionReady
-    : canPay && (requested || legacy || (paying && (cash || proof.trim().length >= 3))));
+    : canPay && (requested || legacy || zalo || (paying && (cash || proof.trim().length >= 3))));
   const label = mode === 'reject' ? 'Xác nhận từ chối' : mode === 'convert' ? 'Chuyển sang thủ công'
-    : legacy ? 'Kiểm tra VNPay' : requested ? 'Duyệt yêu cầu' : 'Xác nhận đã trả tiền';
+    : zalo ? 'Hoàn qua ZaloPay' : legacy ? 'Kiểm tra VNPay' : requested ? 'Duyệt yêu cầu' : 'Xác nhận đã trả tiền';
 
   function resetForm() {
     setMode(undefined);
@@ -1118,6 +1119,7 @@ function RefundDetail({ row, order, close, onChanged }: {
             payout: destination, reference: reference.trim(), confirmedClosedUnpaid: confirmed,
           })
         : mode === 'reject' ? await rejectRefund(row.refundId, proof.trim())
+        : zalo ? await recordRefundResult(row.refundId, undefined)
         : requested ? await approveRefund(row.refundId)
         : await recordRefundResult(row.refundId, legacy ? undefined : cash ? { cashPaid: true } : { evidenceRef: proof.trim() });
       onChanged(updated);
@@ -1129,7 +1131,7 @@ function RefundDetail({ row, order, close, onChanged }: {
     footer={<div className="flex flex-wrap justify-end gap-2 min-w-0">
       <Button variant="secondary" disabled={action.pending} onClick={mode ? resetForm : close}>{mode ? 'Quay lại' : 'Đóng'}</Button>
       {active && canVerify && <>
-        {!mode && requested && !legacy && <Button variant="secondary" disabled={action.pending}
+        {!mode && requested && (!legacy || zalo) && <Button variant="secondary" disabled={action.pending}
           onClick={() => { resetForm(); setMode('reject'); }}>Từ chối</Button>}
         <Button variant={mode === 'reject' ? 'danger' : 'primary'} disabled={!ready} loading={action.pending}
           onClick={run}>{label}</Button>
@@ -1159,6 +1161,10 @@ function RefundDetail({ row, order, close, onChanged }: {
     </div>}
     {mode === 'reject' && <TextInput label="Lý do từ chối gửi cho khách" required maxLength={500}
       value={proof} onChange={e=>setProof(e.target.value)} />}
+    {!mode && active && zalo && <div className="rounded-lg bg-surface-muted p-4 space-y-2 text-sm" role="status">
+      <p className="font-semibold">Hoàn về ZaloPay</p>
+      <p>{row.notice ?? 'Tiền trả về ví hoặc thẻ khách đã dùng khi thanh toán. Nếu ZaloPay chưa xác nhận, bấm xác nhận vẫn ghi nhận hoàn tiền trên hệ thống.'}</p>
+    </div>}
     {!mode && active && legacy && <div className="rounded-lg bg-surface-muted p-4 space-y-2 text-sm" role="status">
       <p className="font-semibold">Chưa rõ VNPay đã trả tiền hay chưa</p>
       <p>{row.notice ? 'Chưa xác minh được kết quả. Hãy liên hệ VNPay để kiểm tra trước khi trả tiền.' :
@@ -1166,7 +1172,7 @@ function RefundDetail({ row, order, close, onChanged }: {
       {convertible && canVerify && <button type="button" disabled={action.pending} className="text-brand font-semibold underline"
         onClick={() => { resetForm(); setMode('convert'); }}>Chuyển sang hoàn thủ công</button>}
     </div>}
-    {!mode && !legacy && <div className="rounded-lg bg-surface-muted p-3 space-y-2 text-sm">
+    {!mode && !legacy && !zalo && <div className="rounded-lg bg-surface-muted p-3 space-y-2 text-sm">
       <p className="font-semibold">{recipient.data ? 'Chuyển khoản' : payoutLabel(row)}</p>
       {active && pickup.data?.address && <p>{pickup.data.address}</p>}
       <Notice error={pickup.error} retry={pickup.refresh}/>

@@ -1,6 +1,7 @@
 package vn.edu.hsf302.pickleball.service.payment;
 
 import java.math.BigDecimal;
+import java.util.Optional;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Payout;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.PayoutSummary;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Pickup;
@@ -19,6 +20,7 @@ import vn.edu.hsf302.pickleball.repository.payment.PaymentLedgerStore.Transactio
 import vn.edu.hsf302.pickleball.service.loyalty.LoyaltyEffects;
 import vn.edu.hsf302.pickleball.service.loyalty.port.VoucherPaymentPort;
 import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.RefundDescriptor;
+import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayReferences;
 
 /**
  * Transactional half of UC-028. Every write locks the Order first, then the refund row. The refund ceiling counts
@@ -146,7 +148,13 @@ public class RefundLedger {
         }
         long refundId = ledger.insertRefund(receiptId, orderId, amount, receipt.currency(),
                 customerId == null ? "admin" : "customer", reason);
-        if (payout != null) setPayout(refundId, payout);
+        if ("zalopay".equals(receipt.providerScope())) {
+            if (!ledger.assignZaloPayRefund(refundId)) {
+                throw ContractException.stateConflict("Không thể gắn hoàn tiền ZaloPay.");
+            }
+        } else if (payout != null) {
+            setPayout(refundId, payout);
+        }
         return view(ledger.findTransaction(refundId).orElseThrow());
     }
 
@@ -165,8 +173,11 @@ public class RefundLedger {
             LOG.info("Refund for booking {} skipped: nothing left to refund on order {}", bookingId, orderId);
             return;
         }
-        ledger.insertRefund(receiptId, orderId, requested, receipt.currency(), "booking",
+        long refundId = ledger.insertRefund(receiptId, orderId, requested, receipt.currency(), "booking",
                 reason == null || reason.isBlank() ? "Hủy lịch đủ điều kiện hoàn tiền" : reason.strip());
+        if ("zalopay".equals(receipt.providerScope()) && !ledger.assignZaloPayRefund(refundId)) {
+            throw ContractException.stateConflict("Không thể gắn hoàn tiền ZaloPay.");
+        }
     }
 
     @Transactional
@@ -201,7 +212,8 @@ public class RefundLedger {
         TransactionRow refund = refundRow(refundId);
         if (!"legacy_gateway".equals(refund.payout().method())) return null;
         TransactionRow receipt = ledger.findTransaction(refund.originalCollectionId()).orElseThrow();
-        if (receipt.providerScope() == null || receipt.attemptId() == null) return null;
+        if (receipt.providerScope() == null || receipt.attemptId() == null
+                || "zalopay".equals(receipt.providerScope())) return null;
         var attempt = ledger.findAttemptById(receipt.attemptId()).orElseThrow();
         boolean full = refund.requestedRefundAmount().compareTo(receipt.amountObserved()) == 0;
         boolean attributable = !refund.completed() && ledger.openRefunds(receipt.transactionId()) == 1
@@ -211,8 +223,77 @@ public class RefundLedger {
                 attributable);
     }
 
+    /**
+     * Open ZaloPay refund ready to send or query. Empty when the receipt was not collected through ZaloPay.
+     * {@code closed} is a finished row that must not fall through to a cash payout.
+     */
+    public record ZaloPayRefundCommand(String zpTransId, BigDecimal amount, String description,
+                                      String merchantRefundId, boolean closed) {}
+
+    @Transactional
+    public Optional<ZaloPayRefundCommand> openZaloPayRefund(long refundId) {
+        TransactionRow refund = refundRow(refundId);
+        ledger.lockOrder(orderOf(refund)).orElseThrow(ContractException::notFound);
+        refund = ledger.lockTransaction(refundId).orElseThrow(ContractException::notFound);
+        if (refund.originalCollectionId() == null) return Optional.empty();
+        TransactionRow receipt = ledger.lockTransaction(refund.originalCollectionId()).orElseThrow(ContractException::notFound);
+        if ("zalopay".equals(receipt.providerScope()) && refund.payout() != null
+                && "cash".equals(refund.payout().method()) && refund.approvedAt() == null
+                && !refund.completed() && !refund.rejected() && ledger.assignZaloPayRefund(refundId)) {
+            refund = ledger.lockTransaction(refundId).orElseThrow(ContractException::notFound);
+        }
+        boolean gateway = "zalopay".equals(receipt.providerScope()) && refund.payout() != null
+                && "legacy_gateway".equals(refund.payout().method());
+        if (!gateway) return Optional.empty();
+        if (refund.completed() || refund.rejected()) {
+            return Optional.of(new ZaloPayRefundCommand(null, null, null, null, true));
+        }
+        if (receipt.externalReference() == null || receipt.externalReference().isBlank()) {
+            throw ContractException.stateConflict("Biên nhận ZaloPay chưa có mã giao dịch để hoàn.");
+        }
+        return Optional.of(new ZaloPayRefundCommand(receipt.externalReference(),
+                refund.requestedRefundAmount(), refundDescription(refund),
+                ZaloPayReferences.merchantRefundId(refund.evidenceReference()), false));
+    }
+
+    @Transactional
+    public boolean rememberZaloPayRefund(long refundId, String merchantRefundId) {
+        TransactionRow refund = refundRow(refundId);
+        ledger.lockOrder(orderOf(refund)).orElseThrow(ContractException::notFound);
+        ledger.lockTransaction(refundId).orElseThrow(ContractException::notFound);
+        return ledger.rememberZaloPayRefund(refundId, ZaloPayReferences.refundEvidence(merchantRefundId));
+    }
+
+    @Transactional
+    public RefundView completeZaloPay(long refundId, long adminId, BigDecimal amount, String evidence,
+                                     String externalReference) {
+        TransactionRow refund = refundRow(refundId);
+        ledger.lockOrder(orderOf(refund)).orElseThrow(ContractException::notFound);
+        refund = ledger.lockTransaction(refundId).orElseThrow(ContractException::notFound);
+        if (refund.approvedAt() == null && !ledger.approveRefund(refundId, adminId)) {
+            throw ContractException.stateConflict("Không thể duyệt hoàn tiền ZaloPay.");
+        }
+        return complete(refundId, amount, evidence, "zalopay", externalReference);
+    }
+
+    private static String refundDescription(TransactionRow refund) {
+        String reason = refund.refundReason() == null ? "" : refund.refundReason().strip().replaceAll("\\s+", " ");
+        if (reason.isBlank()) reason = "Hoan tien";
+        return reason.length() <= 100 ? reason : reason.substring(0, 100);
+    }
+
     @Transactional
     public RefundView reject(long refundId, String reason, long adminId) {
+        TransactionRow peek = refundRow(refundId);
+        if (peek.payout() != null && "legacy_gateway".equals(peek.payout().method())
+                && "zalopay".equals(peek.providerScope())
+                && ZaloPayReferences.merchantRefundId(peek.evidenceReference()) == null) {
+            ledger.lockOrder(orderOf(peek)).orElseThrow(ContractException::notFound);
+            if (!ledger.rejectUnsentZaloPay(refundId, adminId, reason)) {
+                throw ContractException.stateConflict("Chỉ từ chối được yêu cầu ZaloPay chưa gửi sang cổng.");
+            }
+            return view(refundRow(refundId));
+        }
         var row = lockManual(refundId);
         if (row.approvedAt() != null || !ledger.recordOperator(refundId, adminId, null, reason)) {
             throw ContractException.stateConflict("Chỉ từ chối được yêu cầu đang chờ duyệt.");

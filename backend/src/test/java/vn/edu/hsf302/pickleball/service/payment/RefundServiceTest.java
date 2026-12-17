@@ -11,6 +11,8 @@ import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import vn.edu.hsf302.pickleball.dto.Actor;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundRequest;
@@ -18,7 +20,11 @@ import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundResultReq
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundView;
 import vn.edu.hsf302.pickleball.exception.ContractException;
 import vn.edu.hsf302.pickleball.service.payment.RefundLedger.GatewayLookup;
+import vn.edu.hsf302.pickleball.service.payment.RefundLedger.ZaloPayRefundCommand;
 import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway;
+import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayGateway;
+import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayGateway.RefundStatus;
+import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayGateway.RefundSubmission;
 import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.Outcome;
 import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.RefundDescriptor;
 import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.RefundResult;
@@ -32,7 +38,13 @@ class RefundServiceTest {
 
     private final RefundLedger ledger = mock(RefundLedger.class);
     private final PaymentGateway gateway = mock(PaymentGateway.class);
-    private final RefundService service = new RefundService(ledger, gateway);
+    private final ZaloPayGateway zaloPay = mock(ZaloPayGateway.class);
+    private final RefundService service = new RefundService(ledger, gateway, zaloPay);
+
+    @BeforeEach
+    void cashRefundsDoNotOpenZaloPay() {
+        when(ledger.openZaloPayRefund(anyLong())).thenReturn(Optional.empty());
+    }
 
     @Test
     void customerCannotSetAmountOrApprove() {
@@ -98,6 +110,86 @@ class RefundServiceTest {
         service.recordResult(ADMIN, 200, null);
 
         verify(ledger).complete(200, new BigDecimal("150000"), "vnpay:refund:q", "vnpay", "R1");
+    }
+
+    @Test
+    void zaloPayRefundIsSubmittedThenCompletedFromTheQuery() {
+        var command = new ZaloPayRefundCommand("zp-1", new BigDecimal("150000"), "Hoan tien", null, false);
+        when(ledger.openZaloPayRefund(200)).thenReturn(Optional.of(command));
+        when(zaloPay.enabled()).thenReturn(true);
+        when(zaloPay.newMerchantRefundId(200)).thenReturn("261216_2554_R200");
+        when(zaloPay.submitRefund("zp-1", new BigDecimal("150000"), "261216_2554_R200", "Hoan tien"))
+                .thenReturn(new RefundSubmission(false, 3, "99", "processing"));
+        when(ledger.rememberZaloPayRefund(200, "261216_2554_R200")).thenReturn(true);
+        when(zaloPay.queryRefund("261216_2554_R200"))
+                .thenReturn(new RefundStatus(Outcome.SUCCEEDED, "99", new BigDecimal("150000"), "ok", false));
+        when(ledger.completeZaloPay(200, 1, new BigDecimal("150000"), "zalopay:refund:261216_2554_R200", "99"))
+                .thenReturn(view("completed"));
+
+        var result = service.recordResult(ADMIN, 200, null);
+
+        org.assertj.core.api.Assertions.assertThat(result.outcome()).isEqualTo("completed");
+        verify(gateway, never()).queryRefund(any());
+        verify(gateway, never()).refund(any());
+    }
+
+    @Test
+    void zaloPayTransportFailureIsRecordedLocallyWhenSimulationIsOn() {
+        var command = new ZaloPayRefundCommand("zp-1", new BigDecimal("150000"), "Hoan tien", null, false);
+        when(ledger.openZaloPayRefund(200)).thenReturn(Optional.of(command));
+        when(zaloPay.enabled()).thenReturn(true);
+        when(zaloPay.simulateRefundSuccess()).thenReturn(true);
+        when(zaloPay.newMerchantRefundId(200)).thenReturn("261216_2554_R200");
+        when(zaloPay.submitRefund("zp-1", new BigDecimal("150000"), "261216_2554_R200", "Hoan tien"))
+                .thenReturn(new RefundSubmission(true, 0, null, "HTTP 403"));
+        when(ledger.completeZaloPay(200, 1, new BigDecimal("150000"), "zalopay:simulated:261216_2554_R200",
+                "261216_2554_R200")).thenReturn(view("completed"));
+
+        var result = service.recordResult(ADMIN, 200, null);
+
+        org.assertj.core.api.Assertions.assertThat(result.outcome()).isEqualTo("completed");
+        org.assertj.core.api.Assertions.assertThat(result.notice()).contains("giả lập");
+        verify(zaloPay, never()).queryRefund(any());
+        verify(ledger, never()).rememberZaloPayRefund(anyLong(), any());
+        verify(ledger, never()).markGatewayResult(anyLong(), org.mockito.ArgumentMatchers.anyBoolean(), any());
+    }
+
+    @Test
+    void zaloPayProviderSuccessWinsOverSimulation() {
+        var command = new ZaloPayRefundCommand("zp-1", new BigDecimal("150000"), "Hoan tien", null, false);
+        when(ledger.openZaloPayRefund(200)).thenReturn(Optional.of(command));
+        when(zaloPay.enabled()).thenReturn(true);
+        when(zaloPay.simulateRefundSuccess()).thenReturn(true);
+        when(zaloPay.newMerchantRefundId(200)).thenReturn("261216_2554_R200");
+        when(zaloPay.submitRefund("zp-1", new BigDecimal("150000"), "261216_2554_R200", "Hoan tien"))
+                .thenReturn(new RefundSubmission(false, 1, "99", "ok"));
+        when(ledger.rememberZaloPayRefund(200, "261216_2554_R200")).thenReturn(true);
+        when(zaloPay.queryRefund("261216_2554_R200"))
+                .thenReturn(new RefundStatus(Outcome.SUCCEEDED, "99", new BigDecimal("150000"), "ok", false));
+        when(ledger.completeZaloPay(200, 1, new BigDecimal("150000"), "zalopay:refund:261216_2554_R200", "99"))
+                .thenReturn(view("completed"));
+
+        service.recordResult(ADMIN, 200, null);
+
+        verify(ledger).completeZaloPay(200, 1, new BigDecimal("150000"), "zalopay:refund:261216_2554_R200", "99");
+        verify(ledger, never()).completeZaloPay(eq(200), eq(1L), any(), eq("zalopay:simulated:261216_2554_R200"), any());
+    }
+
+    @Test
+    void zaloPayProcessingStaysOpenForAnotherQuery() {
+        var command = new ZaloPayRefundCommand("zp-1", new BigDecimal("150000"), "Hoan tien", "261216_2554_R200", false);
+        when(ledger.openZaloPayRefund(200)).thenReturn(Optional.of(command));
+        when(zaloPay.enabled()).thenReturn(true);
+        when(zaloPay.queryRefund("261216_2554_R200"))
+                .thenReturn(new RefundStatus(Outcome.UNKNOWN, null, null, "processing", true));
+        when(ledger.markGatewayResult(200, false, "zalopay:refund:261216_2554_R200")).thenReturn(view("reconciliation"));
+        when(ledger.read(200)).thenReturn(view("reconciliation"));
+
+        var result = service.recordResult(ADMIN, 200, null);
+
+        org.assertj.core.api.Assertions.assertThat(result.notice()).isEqualTo("processing");
+        verify(zaloPay, never()).submitRefund(any(), any(), any(), any());
+        verify(ledger, never()).completeZaloPay(anyLong(), anyLong(), any(), any(), any());
     }
 
     @Test

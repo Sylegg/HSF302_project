@@ -1641,6 +1641,7 @@ function CustomerRefunds({ order, onRefund }: { order: LiveOrder; onRefund: (amo
   const remaining = order.paidAmount - Math.max(order.refundedAmount, completed);
   const reason = category === 'Khác' ? detail.trim() : category;
   const canRequest = history.data && !pending && remaining > 0;
+  const zaloRefund = order.collection?.channel === 'zalopay';
   function close() {
     setOpen(false);
     setCategory('');
@@ -1650,9 +1651,9 @@ function CustomerRefunds({ order, onRefund }: { order: LiveOrder; onRefund: (amo
     action.reset();
   }
   function send() {
-    if (!canRequest || !reason || !validPayout(payout)) return;
+    if (!canRequest || !reason || (!zaloRefund && !validPayout(payout))) return;
     void action.write(async () => {
-      try { await api<RefundView>(path, 'POST', { reason, payout }); }
+      try { await api<RefundView>(path, 'POST', zaloRefund ? { reason } : { reason, payout }); }
       finally { history.refresh(); }
     }, close);
   }
@@ -1672,12 +1673,12 @@ function CustomerRefunds({ order, onRefund }: { order: LiveOrder; onRefund: (amo
           <span>{formatVND(Number(row.completedAmount ?? row.requestedAmount))}</span>
         </div>
         {row.requestedAt && <p className="text-xs text-ink-secondary">{new Date(row.requestedAt).toLocaleDateString('vi-VN')}</p>}
-        <p>{payoutLabel(row)}</p>
+        <p>{zaloRefund && row.payout?.method === 'legacy_gateway' ? 'Hoàn về ZaloPay' : payoutLabel(row)}</p>
         {row.payout?.method === 'cash' && ['requested','approved'].includes(row.outcome) && <PickupPlace pickup={pickup.data}/>}
         {row.reason && <p className="break-words">{row.reason}</p>}
         {row.payout?.rejectionReason && <p className="break-words">Lý do từ chối · {row.payout.rejectionReason}</p>}
         {row.payout?.processedAt && <p className="text-xs">Xử lý lúc {new Date(row.payout.processedAt).toLocaleString('vi-VN')}</p>}
-        {row.outcome === 'requested' && row.source !== 'admin' && (editing === row.refundId ? <>
+        {row.outcome === 'requested' && row.source !== 'admin' && !(zaloRefund && row.payout?.method === 'legacy_gateway') && (editing === row.refundId ? <>
           <PayoutFields orderId={order.id} value={payout} onChange={setPayout}/>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" disabled={action.pending} onClick={close}>Bỏ qua</Button>
@@ -1705,10 +1706,11 @@ function CustomerRefunds({ order, onRefund }: { order: LiveOrder; onRefund: (amo
           <textarea className="mt-1 w-full rounded-md border border-line p-2" value={detail} maxLength={500}
             placeholder="Không nhập số thẻ, mật khẩu hoặc OTP" onChange={event => setDetail(event.target.value)} />
         </label>}
-        <PayoutFields orderId={order.id} value={payout} onChange={setPayout}/>
+        {zaloRefund ? <p>Tiền sẽ hoàn về ZaloPay sau khi quản trị viên gửi lệnh hoàn.</p>
+          : <PayoutFields orderId={order.id} value={payout} onChange={setPayout}/>}
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="secondary" disabled={action.pending} onClick={close}>Đóng</Button>
-          <Button size="sm" loading={action.pending} disabled={!reason || !validPayout(payout)} onClick={send}>Gửi yêu cầu</Button>
+          <Button size="sm" loading={action.pending} disabled={!reason || (!zaloRefund && !validPayout(payout))} onClick={send}>Gửi yêu cầu</Button>
         </div>
       </div>)}
   </section>;

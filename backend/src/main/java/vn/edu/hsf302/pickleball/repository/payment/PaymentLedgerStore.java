@@ -364,6 +364,39 @@ public class PaymentLedgerStore {
                 """, Long.class, orderId, receiptId, requestedAmount, currency, source, reason);
     }
 
+    /** A ZaloPay collection is refunded by the gateway, not by a cash or transfer payout. */
+    public boolean assignZaloPayRefund(long refundId) {
+        return sql.update("""
+                UPDATE dbo.financial_transaction
+                SET payout_method = 'legacy_gateway', provider_scope = 'zalopay'
+                WHERE financial_transaction_id = ? AND flow_kind = 'refund'
+                  AND payout_method = 'cash' AND provider_scope IS NULL
+                  AND approved_at IS NULL AND completed_at IS NULL AND verification_status <> 'rejected'
+                """, refundId) == 1;
+    }
+
+    public boolean rejectUnsentZaloPay(long refundId, long actorId, String reason) {
+        return sql.update("""
+                UPDATE dbo.financial_transaction
+                SET processed_by = ?, processed_at = CONVERT(datetime2(3), SYSUTCDATETIME()),
+                    rejection_reason = ?, verification_status = 'rejected', reconciliation_status = 'reconciled'
+                WHERE financial_transaction_id = ? AND flow_kind = 'refund'
+                  AND payout_method = 'legacy_gateway' AND provider_scope = 'zalopay'
+                  AND evidence_reference IS NULL AND approved_at IS NULL AND completed_at IS NULL
+                  AND verification_status <> 'rejected'
+                """, actorId, reason, refundId) == 1;
+    }
+
+    public boolean rememberZaloPayRefund(long refundId, String evidence) {
+        return sql.update("""
+                UPDATE dbo.financial_transaction
+                SET evidence_reference = ?
+                WHERE financial_transaction_id = ? AND flow_kind = 'refund' AND completed_at IS NULL
+                  AND payout_method = 'legacy_gateway' AND provider_scope = 'zalopay'
+                  AND (evidence_reference IS NULL OR evidence_reference = ?)
+                """, evidence, refundId, evidence) == 1;
+    }
+
     public Pickup pickup(long branchId, boolean enabled) {
         return sql.queryForObject("SELECT name,address FROM dbo.branch WHERE branch_id=?",
                 (r,i) -> new Pickup(r.getString(1), r.getString(2), enabled), branchId);

@@ -13,6 +13,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Payout;
 import vn.edu.hsf302.pickleball.exception.ContractException;
 import vn.edu.hsf302.pickleball.repository.payment.PaymentLedgerStore;
 import vn.edu.hsf302.pickleball.repository.payment.PaymentLedgerStore.OrderRow;
@@ -98,6 +99,24 @@ class RefundLedgerTest {
         assertThat(RefundLedger.outcome(refund(T, null, "unverified", "pending"))).isEqualTo("reconciliation");
         assertThat(RefundLedger.outcome(refund(T, null, "rejected", "reconciled"))).isEqualTo("rejected");
         assertThat(RefundLedger.outcome(refund(T, T, "verified", "not_required"))).isEqualTo("completed");
+    }
+
+    @Test
+    void zaloPayReceiptBecomesAGatewayRefundWithoutACashPayout() {
+        TransactionRow zalo = new TransactionRow(100, 50L, 10L, null, null, "zalopay", "zp1", "receipt", null,
+                new BigDecimal("300000"), "VND", "verified", "not_required", null, T, null, null, null, null, null);
+        when(store.lockOrder(10)).thenReturn(Optional.of(order()));
+        when(store.collectionOf(10)).thenReturn(Optional.of(100L));
+        when(store.lockTransaction(100)).thenReturn(Optional.of(zalo));
+        when(store.committedRefunds(100)).thenReturn(BigDecimal.ZERO);
+        when(store.insertRefund(100, 10, new BigDecimal("300000"), "VND", "admin", "Thu sai")).thenReturn(200L);
+        when(store.assignZaloPayRefund(200)).thenReturn(true);
+        when(store.findTransaction(200)).thenReturn(Optional.of(refund(null, null, "unverified", "not_required")));
+
+        ledger.request(10, null, "Thu sai", null, new Payout("cash", null, null, null));
+
+        verify(store).assignZaloPayRefund(200);
+        verify(store, never()).setPayout(anyLong(), any(), any(), any());
     }
 
     @Test

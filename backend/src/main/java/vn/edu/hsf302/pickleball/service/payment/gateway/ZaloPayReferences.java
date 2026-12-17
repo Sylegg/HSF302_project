@@ -23,6 +23,26 @@ public final class ZaloPayReferences {
         return appTransId(orderId, attemptId, Instant.now(), suffix);
     }
 
+    /** {@code yyMMdd_appId_R{refundId}}, at most 45 characters, in Vietnam time. */
+    public static String mRefundId(int appId, long refundId, Instant now) {
+        if (appId <= 0 || refundId <= 0) throw new IllegalArgumentException("ZaloPay refund id is incomplete");
+        String id = DAY.format(now.atZone(ZONE)) + "_" + appId + "_R" + refundId;
+        if (id.length() > 45) throw new IllegalArgumentException("m_refund_id exceeds 45 characters");
+        return id;
+    }
+
+    public static String refundEvidence(String merchantRefundId) {
+        return "zalopay:refund:" + merchantRefundId;
+    }
+
+    /** The merchant refund id stored on the ledger, or null when this refund has not been sent. */
+    public static String merchantRefundId(String evidence) {
+        String prefix = "zalopay:refund:";
+        if (evidence == null || !evidence.startsWith(prefix)) return null;
+        String id = evidence.substring(prefix.length());
+        return id.matches("\\d{6}_\\d{1,10}_R\\d{1,18}") && id.length() <= 45 ? id : null;
+    }
+
     /** {@code suffix} is a short token so a shared sandbox app id cannot collide across developers. */
     public static String appTransId(long orderId, long attemptId, Instant now, String suffix) {
         String day = DAY.format(now.atZone(ZONE));
