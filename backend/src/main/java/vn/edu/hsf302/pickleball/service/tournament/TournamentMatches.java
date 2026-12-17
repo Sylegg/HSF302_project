@@ -1,8 +1,10 @@
 package vn.edu.hsf302.pickleball.service.tournament;
 
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,6 +20,7 @@ import vn.edu.hsf302.pickleball.service.CourtSchedule;
 
 @Service
 public class TournamentMatches {
+    private static final SecureRandom DRAW_RANDOM = new SecureRandom();
     private final JdbcTemplate jdbc;
     private final TournamentRepository tournaments;
     private final CourtSchedule courts;
@@ -40,13 +43,16 @@ public class TournamentMatches {
         if (!"registration_closed".equals(event.getStatus())) {
             throw ContractException.stateConflict("Giải phải đóng đăng ký trước khi xếp nhánh.");
         }
-        var teams = jdbc.queryForList("""
+        var confirmed = jdbc.queryForList("""
                 SELECT team_no FROM dbo.team
                 WHERE tournament_id = ? AND registration_status = 'confirmed' ORDER BY team_no
                 """, Integer.class, tournament);
-        if (teams.size() < 2) {
+        if (confirmed.size() < 2) {
             throw ContractException.stateConflict("Cần ít nhất hai đội đã xác nhận.");
         }
+        // Mỗi đội có cơ hội như nhau vào các vị trí BYE, bất kể thứ tự đăng ký.
+        var teams = new ArrayList<>(confirmed);
+        Collections.shuffle(teams, DRAW_RANDOM);
         int width = 1;
         while (width < teams.size()) {
             width *= 2;
