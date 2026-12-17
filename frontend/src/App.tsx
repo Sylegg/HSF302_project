@@ -1,3 +1,5 @@
+import { adminDestination } from './utils/adminNavigation';
+import { AdminPayroll } from './pages/CoachIncome';
 import { CoachPortalPage } from './pages/CoachPortalPage';
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
@@ -163,13 +165,22 @@ const RequireRole: React.FC<{ allow: UserRole[]; children: React.ReactElement }>
   return children;
 };
 
+function Workspace({ children }: { children: React.ReactNode }) {
+  const session = useAccountSession();
+  const { pathname, search } = useLocation();
+  if (session?.loading) return <SkeletonPageBlock />;
+  const destination = adminDestination(session?.account?.role, pathname, search);
+  if (destination) return <Navigate to={destination} replace />;
+  return <AppShell>{children}</AppShell>;
+}
+
 export const App: React.FC = () => {
   return (
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <FoundationSession>
           <AppProvider>
             <BranchScope>
-            <AppShell>
+            <Workspace>
               <Suspense
                   fallback={
                     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-8">
@@ -194,7 +205,9 @@ export const App: React.FC = () => {
                   <Route path="/register" element={<RegisterPage />} />
                   <Route path="/register/verify" element={<VerifyOtpPage />} />
                   <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-                  <Route path="/profile" element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><ProfilePage /></RequireRole>} />
+                  <Route path="/admin/profile" element={<RequireRole allow={['Admin']}><ProfilePage /></RequireRole>} />
+                  <Route path="/ops/bookings/recurring-preview" element={<RequireRole allow={['Admin', 'Staff']}><RecurringBookingNewPage /></RequireRole>} />
+                  <Route path="/profile" element={<RequireRole allow={['Customer', 'Staff']}><ProfilePage /></RequireRole>} />
 
                   {/* TV1 Accounts & Orders (Mượn / Trả vợt & Dịch vụ) */}
                   <Route
@@ -203,7 +216,7 @@ export const App: React.FC = () => {
                   />
                   <Route
                       path="/orders"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><OrderListPage opsMode={false} /></RequireRole>}
+                      element={<RequireRole allow={['Customer', 'Staff']}><OrderListPage opsMode={false} /></RequireRole>}
                   >
                     <Route path=":id" element={null} />
                   </Route>
@@ -217,21 +230,21 @@ export const App: React.FC = () => {
                   {/* TV3 Bookings & Recurring (Chi tiết mở dạng Popup trên danh sách) */}
                   <Route
                       path="/bookings/new"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><NewBookingWizardPage /></RequireRole>}
+                      element={<RequireRole allow={['Customer', 'Staff']}><NewBookingWizardPage /></RequireRole>}
                   />
                   <Route
                       path="/bookings"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><CustomerBookingsPage mode="bookings" /></RequireRole>}
+                      element={<RequireRole allow={['Customer', 'Staff']}><CustomerBookingsPage mode="bookings" /></RequireRole>}
                   >
                     <Route path=":id" element={null} />
                   </Route>
                   <Route
                       path="/recurring/new"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><RecurringBookingNewPage /></RequireRole>}
+                      element={<RequireRole allow={['Customer', 'Staff']}><RecurringBookingNewPage /></RequireRole>}
                   />
                   <Route
                       path="/recurring/:id"
-                      element={<RequireRole allow={['Customer', 'Staff', 'Admin']}><CustomerBookingsPage mode="recurring" /></RequireRole>}
+                      element={<RequireRole allow={['Customer', 'Staff']}><CustomerBookingsPage mode="recurring" /></RequireRole>}
                   />
                   <Route
                       path="/ops/bookings"
@@ -315,7 +328,8 @@ export const App: React.FC = () => {
                       </>
                   )}
                   <Route
-                      path="/admin/coaches"
+                      path="/admin/coach-payroll" element={<RequireRole allow={['Admin']}><AdminPayroll /></RequireRole>} />
+                    <Route path="/admin/coaches"
                       element={<RequireRole allow={['Admin']}><AdminCoachesPage /></RequireRole>}
                   />
                   <Route
@@ -342,7 +356,7 @@ export const App: React.FC = () => {
                   />
                 </Routes>
               </Suspense>
-            </AppShell>
+            </Workspace>
             </BranchScope>
           </AppProvider>
         </FoundationSession>

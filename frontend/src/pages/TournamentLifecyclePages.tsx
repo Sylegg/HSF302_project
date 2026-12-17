@@ -1,3 +1,4 @@
+import { Time24Input } from '../components/ui/Time24Input';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -45,7 +46,7 @@ const statusSteps: Record<Exclude<Status, 'cancelled'>, number> = {
   draft: 1, registration_open: 2, registration_closed: 3, in_progress: 4, completed: 5,
 };
 const dateTime = new Intl.DateTimeFormat('vi-VN', {
-  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',
+  dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23', timeZone: 'Asia/Ho_Chi_Minh',
 });
 const registrationTime = new Intl.DateTimeFormat('vi-VN', {
   dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Ho_Chi_Minh', hourCycle: 'h23',
@@ -84,6 +85,18 @@ function initialDraft(initial?: Tournament): Draft {
     end: toInput(initial?.registrationEnd), prize: initial?.prizeDescription ?? '' };
 }
 
+function RegistrationDateTime({ label, value, onChange }: {
+  label: string; value: string; onChange: (value: string) => void;
+}) {
+  const [date, time = ''] = value.split('T');
+  return <div className="min-w-0 space-y-2">
+    <TextInput label={label} type="date" max="9999-12-31" value={date}
+      onChange={event => onChange(event.target.value ? event.target.value + 'T' + time : '')}/>
+    <Time24Input compact seconds disabled={!date} label={label} value={time}
+      onChange={next => onChange(date + 'T' + next)}/>
+  </div>;
+}
+
 function DraftForm({ initial, onSave, onCancel, busy }: {
   initial?: Tournament; onSave: (payload: DraftRequest) => Promise<void>; onCancel: () => void; busy: boolean;
 }) {
@@ -114,8 +127,8 @@ function DraftForm({ initial, onSave, onCancel, busy }: {
     <h2 className="font-semibold text-ink">{initial ? `Cấu hình giải #${initial.tournamentId}` : 'Tạo bản nháp'}</h2>
     <div className="grid gap-4 sm:grid-cols-3">
       <TextInput label="Số đội tối đa" type="number" min={1} required value={draft.maxTeams} onChange={e => set('maxTeams', e.target.value)} />
-      <TextInput label="Mở đăng ký (UTC+7)" type="datetime-local" step="1" value={draft.start} onChange={e => set('start', e.target.value.slice(0, 19))} />
-      <TextInput label="Đóng đăng ký (UTC+7)" type="datetime-local" step="1" value={draft.end} onChange={e => set('end', e.target.value.slice(0, 19))} />
+      <RegistrationDateTime label="Mở đăng ký (UTC+7)" value={draft.start} onChange={value => set('start', value)} />
+      <RegistrationDateTime label="Đóng đăng ký (UTC+7)" value={draft.end} onChange={value => set('end', value)} />
     </div>
     <label className="block space-y-1">
       <span className="text-sm font-semibold text-ink">Mô tả giải thưởng</span>
@@ -172,7 +185,7 @@ function BranchOperations({ account, adminMode }: { account: Account; adminMode:
     <header className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-2xl font-semibold text-ink sm:text-[28px]">Quản lý giải đấu</h1>
       <div className="flex flex-wrap items-center gap-3">
-        <DemoLink to={adminMode ? '/demo/admin/tournaments' : '/demo/ops/tournaments'} />
+        {account.role !== 'admin' && <DemoLink to="/demo/ops/tournaments" />}
         {adminMode && <Button variant="primary" disabled={!branchId || busy} leftIcon={<Plus className="h-4 w-4" />}
           onClick={() => { setEditing('new'); clearFeedback(); }}>Tạo giải đấu</Button>}
       </div>
@@ -339,8 +352,8 @@ function MatchCard({ match, courts = [], pending, submit }: { match: Match; cour
           <option value="" disabled>Chọn sân</option>{courts.map(court => <option key={court.courtId} value={court.courtId}>{court.courtCode}</option>)}
         </select></label>
         <label className="grid gap-1">Ngày<input type="date" name="date" required /></label>
-        <label className="grid gap-1">Bắt đầu<input type="time" name="startTime" required /></label>
-        <label className="grid gap-1">Kết thúc<input type="time" name="endTime" required /></label>
+        <div className="min-w-28 flex-1"><Time24Input label="Bắt đầu" name="startTime" /></div>
+        <div className="min-w-28 flex-1"><Time24Input label="Kết thúc" name="endTime" /></div>
         <Button type="submit" disabled={pending}>{match.status === 'scheduled' ? 'Đổi lịch' : 'Xếp lịch'}</Button>
       </form>}
     {submit && (match.status !== 'scheduled' || (match.startsAt && Date.parse(match.startsAt)<=Date.now())) && ['scheduled', 'in_play', 'result_recorded', 'finalized'].includes(match.status) &&

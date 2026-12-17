@@ -75,9 +75,11 @@ class BookingLifecycleSqlServerTest {
         var result = bookings.create(customer, request);
         sql.update("UPDATE dbo.coach SET current_hourly_price=500000 WHERE coach_id=?",coach);
         long booking = Long.parseLong(result.bookingId());
-        sql.update("UPDATE dbo.booking SET booking_status='checked_in',checked_in_at=SYSUTCDATETIME() WHERE booking_id=?",booking);
+        sql.update("UPDATE dbo.booking SET booking_status='checked_in',checked_in_at=starts_at,checked_out_at=ends_at WHERE booking_id=?",booking);
+        sql.update("INSERT dbo.booking_history(booking_id,event_kind,happened_at) SELECT booking_id,'court_use_started',starts_at FROM dbo.booking WHERE booking_id=?",booking);
+        sql.update("UPDATE dbo.coach_reservation SET reservation_status='completed',ended_at=ends_at WHERE booking_id=?",booking);
+        sql.update("UPDATE dbo.booking SET booking_status='completed' WHERE booking_id=?",booking);
         entityManager.clear();
-        bookings.checkOut(staff,branch,booking);
         entityManager.flush();
         var rows = portal.stats(coach, day, day, "day");
         assertThat(rows).hasSize(1);
@@ -332,7 +334,11 @@ class BookingLifecycleSqlServerTest {
         var replacement = venue.saveCourt(branch, null, new CourtRequest(type, "TV3-2", "active"));
         bookings.replaceCourt(staff, branch, id, new ReplaceCourtRequest(Long.toString(court), replacement.courtId()));
         bookings.collect(staff, branch, id);
+        sql.update("UPDATE dbo.booking SET starts_at=DATEADD(minute,-5,SYSUTCDATETIME()),ends_at=DATEADD(minute,55,SYSUTCDATETIME()) WHERE booking_id=?",id);
+        entityManager.clear();
         bookings.checkIn(staff, branch, id);
+        assertThatThrownBy(()->bookings.checkOut(staff,branch,id)).isInstanceOf(ContractException.class);
+        bookings.startCourtUse(staff,branch,id);
         var completed = bookings.checkOut(staff, branch, id);
         assertThat(completed.courtCodes()).containsExactly("TV3-2");
         assertThat(completed.courts()).hasSize(1);
@@ -343,6 +349,9 @@ class BookingLifecycleSqlServerTest {
         var created = bookings.create(customer, request(today.plusDays(1)));
         long id = Long.parseLong(created.bookingId());
         bookings.collect(staff, branch, id);
+        assertThatThrownBy(()->bookings.checkIn(staff,branch,id)).isInstanceOf(ContractException.class);
+        sql.update("UPDATE dbo.booking SET starts_at=DATEADD(minute,10,SYSUTCDATETIME()),ends_at=DATEADD(minute,70,SYSUTCDATETIME()) WHERE booking_id=?",id);
+        entityManager.clear();
         assertThat(bookings.checkIn(staff, branch, id).status()).isEqualTo("checked_in");
         assertThatThrownBy(() -> bookings.startCourtUse(staff, branch, id))
                 .isInstanceOfSatisfying(ContractException.class, e -> assertThat(e.code()).isEqualTo("COURT_USE_WINDOW"));
@@ -440,6 +449,7 @@ class BookingLifecycleSqlServerTest {
         assertThat(arrival.courts().getFirst().allocationStatus()).isEqualTo("allocated");
         assertThatThrownBy(() -> bookings.startCourtUse(staff, branch, next))
                 .isInstanceOfSatisfying(ContractException.class, error -> assertThat(error.code()).isEqualTo("COURT_NOT_READY"));
+        sql.update("UPDATE dbo.booking SET checked_in_at=starts_at WHERE booking_id=?",previous);
         bookings.checkOut(staff, branch, previous);
         var handedOver = bookings.startCourtUse(staff, branch, next);
         assertThat(handedOver.courts().getFirst().allocationStatus()).isEqualTo("in_use");

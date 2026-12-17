@@ -4,7 +4,8 @@ const vndFormatter = new Intl.NumberFormat('vi-VN', {
   maximumFractionDigits: 0,
 });
 
-export const orderCode = (id: string | number) => 'ORD-' + id;
+export const orderCode = (id: string | number) => 'ORD-' + String(id).padStart(6, '0');
+export const transactionCode = (id: string | number) => 'GD-' + String(id).padStart(6, '0');
 export const orderStatusLabels: Record<string, string> = {
   draft: 'Nháp', awaiting_collection: 'Chờ thu', collected: 'Đã thu',
   completed: 'Hoàn tất', cancelled: 'Đã hủy',

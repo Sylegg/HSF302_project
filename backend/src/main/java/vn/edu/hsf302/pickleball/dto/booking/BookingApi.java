@@ -61,7 +61,7 @@ public final class BookingApi {
 
     public record HistoryView(String eventKind, Instant happenedAt, String actorAccountId, String statusBefore,
                               String statusAfter, Instant startsBefore, Instant endsBefore, Instant startsAfter,
-                              Instant endsAfter, String priceBefore, String priceAfter, String reason) {}
+                              Instant endsAfter, String priceBefore, String priceAfter, String reason, String operatorName) {}
 
     public record BookingView(String bookingId, String branchId, String branchName, String courtTypeId,
                               String courtTypeName, int courtCount, Slot slot, Instant startsAt, Instant endsAt,
@@ -71,7 +71,14 @@ public final class BookingApi {
                               String customerName, String customerPhone, String walkInName, String walkInPhone, String occurrenceId, String seriesId,
                               Instant confirmedAt, Instant checkedInAt, Instant checkedOutAt,
                               boolean fullRefundEligible, List<PriceBlockView> priceBlocks,
-                              List<HistoryView> history, PriceSummary priceSummary) {}
+                              List<HistoryView> history, PriceSummary priceSummary,
+                              List<CoachSessionView> coachSessions, List<PaymentView> payments, Integer outstandingRentals) {}
+
+    public record CoachSessionView(String reservationId, String coachId, String name, String bio,
+                                   String specialization, Integer experienceYears, String hourlyPrice,
+                                   Instant startsAt, Instant endsAt, String status, String fee, Instant endedAt, boolean samePriceOnly) {}
+
+    public record PaymentView(String orderId, String transactionId, String method, Instant creditedAt, String amount) {}
 
     public record PriceSummary(String courtFee, String coachFee, String rentals, String sales,
                                String voucherDiscount, String total) {}

@@ -32,13 +32,17 @@ import { Notice, useList, useJson, useWrite } from './tv2/Shared';
 import { PayoutFields, validPayout, payoutLabel } from './RefundPayout';
 import type { Payout } from '../api/finance';
 import { paymentChannelLabel, readOnlinePayment, syncBranchPayment, syncMyPayment, refundOutcomes, type RefundView } from '../api/finance';
+import { useCoachSync } from './useCoachSync';
+import { bookingCharges } from './bookingCharges';
 import type { AccountRecord, LiveOrder, OfferingRecord, OrderRecord } from '../api/tv1';
 import { useBranchScope } from '../context/BranchScope';
 import {
   OrderLineItem,
   UserAccount,
 } from '../types/domain';
-import { formatNumber, formatVND } from '../utils/format';
+import { CoachItinerary, EVENT_LABEL } from './tv3/Bookings';
+import { fmtDate } from '../api/tv3';
+import { formatNumber, formatVND, orderCode, transactionCode, bookingCode } from '../utils/format';
 import { getServiceCategory, getServiceImage, type ServiceCategory } from '../utils/serviceMedia';
 
 const MAX_ORDER_QUANTITY = 999;
@@ -88,11 +92,68 @@ import {
   PageStateBoundary,
 } from '../components/ui/Overlays';
 
+const stamp = (iso: string) => new Date(iso).toLocaleString('vi-VN', {timeZone:'Asia/Ho_Chi_Minh',hourCycle:'h23'});
+const hour = (iso:string) => new Date(iso).toLocaleTimeString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function bookingAnomaly(b:Booking) {
+  return !!((b.checkedInAt && Math.abs(Date.parse(b.checkedInAt)-Date.parse(b.startsAt))>900000)
+    || (b.checkedOutAt && (Date.parse(b.checkedOutAt)<Date.parse(b.startsAt)
+      || !b.history?.some(h=>h.eventKind==='court_use_started'))));
+}
+
+function OrderSchedule({booking:b,admin}:{booking:Booking;admin:boolean}) {
+  const minutes = (Date.parse(b.endsAt)-Date.parse(b.startsAt))/60000;
+  return <section className="card-surface p-5 space-y-4 text-sm">
+    <header className="flex flex-wrap gap-3 justify-between">
+      <div><h3 className="font-bold text-base">{b.slot.startTime}–{b.slot.endTime} · {fmtDate(b.slot.date)}</h3>
+        <p className="text-ink-secondary">{b.courtTypeName} · {b.courtCount} sân · {minutes} phút</p></div>
+      <strong className="text-brand">{b.courtCodes.join(', ') || 'Chưa hiển thị mã sân'}</strong>
+    </header>
+    <dl className="grid gap-3 sm:grid-cols-2">
+      {([['Xác nhận đặt sân',b.confirmedAt],['Check-in',b.checkedInAt],
+        ['Bàn giao sân',b.history?.find(h=>h.eventKind==='court_use_started')?.happenedAt],
+        ['Check-out',b.checkedOutAt]] as const).map(([label,time])=>time && <div key={label}>
+        <dt className="text-xs text-ink-secondary">{label}</dt><dd className="font-semibold">{stamp(time)}</dd></div>)}
+    </dl>
+    {admin && b.status==='checked_in' && Date.now()>=Date.parse(b.endsAt) && !b.history?.some(h=>h.eventKind==='court_use_started') &&
+      <InlineBanner tone="warning" title="Đã quá giờ" description="Đơn vẫn đang check-in và chưa có mốc bàn giao sân. Cần kiểm tra lịch sử."/>}
+    {admin && bookingAnomaly(b) && <InlineBanner tone="warning" title="Cần kiểm tra thời gian sử dụng sân"
+      description="Giờ nhận hoặc trả sân bất thường, hoặc thiếu mốc bàn giao. Kiểm tra lịch sử trước khi đối soát."/>}
+    {admin && !!b.history?.length && <details className="border-t border-line pt-3">
+      <summary className="cursor-pointer font-semibold text-brand">Lịch sử đặt sân · {b.history.length} mốc</summary>
+      <ol className="mt-3 space-y-3">{b.history.map((h,i)=><li key={i}>
+        <span className="text-xs text-ink-secondary">{stamp(h.happenedAt)}</span>
+        <p>{EVENT_LABEL[h.eventKind] ?? h.eventKind}{h.operatorName && ' · '+h.operatorName}</p>
+        {h.startsBefore && h.startsAfter && h.startsBefore!==h.startsAfter &&
+          <p>{stamp(h.startsBefore)} → {stamp(h.startsAfter)}</p>}
+        {h.reason && <p className="text-ink-secondary">{h.reason}</p>}
+      </li>)}</ol>
+    </details>}
+  </section>;
+}
+
+function lineStatus(item:OrderLineItem,b?:Booking) {
+  if (item.type!=='court' && item.type!=='coach') return <StatusBadge status={item.fulfillmentStatus} size="sm"/>;
+  const coach=b?.coachSessions?.find(c=>c.reservationId===item.coachReservationId);
+  const state=item.type==='court'?b?.status:coach?.status;
+  const label = item.fulfillmentStatus==='cancelled'||state==='cancelled'?'Đã hủy'
+    : state==='expired'?'Hết hạn':state==='no_show'?'Vắng mặt'
+    : state==='held'?'Đang giữ chỗ'
+    : b && bookingAnomaly(b)?'Cần kiểm tra'
+    : coach?.endedAt && Date.parse(coach.endedAt)<Date.parse(coach.endsAt)?'Kết thúc sớm'
+    : state==='completed' || item.fulfillmentStatus==='delivered'?'Đã hoàn tất'
+    : b?.status==='checked_in' && b.history?.some(h=>h.eventKind==='court_use_started')
+      && (!coach || (Date.now()>=Date.parse(coach.startsAt) && Date.now()<Date.parse(coach.endsAt)))
+        ? coach?'Đang trong giờ dạy':'Đang sử dụng'
+    : state==='confirmed' || state==='checked_in'?'Đã đặt':'Chờ xác nhận';
+  return <span className="inline-flex rounded-full bg-surface-muted px-3 py-1 text-xs font-semibold">{label}</span>;
+}
+
 function orderGatewayLabel(order: { id: string; collection?: { channel?: string | null } | null }) {
   const channel = order.collection?.channel;
   if (channel === 'vnpay' || channel === 'zalopay' || channel === 'cash' || channel === 'bank_transfer') {
     return paymentChannelLabel(channel);
   }
+  if (order.collection) return channel ? paymentChannelLabel(channel) : '';
   const remembered = readOnlinePayment();
   if (remembered?.orderId === String(order.id) && remembered.provider) {
     return paymentChannelLabel(remembered.provider);
@@ -748,7 +809,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
       .catch(error => { if (!controller.signal.aborted) setApiError(apiMessage(error)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [accountSession?.loading, opsMode]);
+  }, [accountSession?.loading, opsMode, detailOrderId]);
 
   useEffect(() => {
     if (!accountSession || accountSession.loading || opsMode || role !== 'Customer') {
@@ -796,7 +857,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
       if (!controller.signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [branchId, opsMode, role]);
+  }, [branchId, opsMode, role, detailOrderId]);
 
   useEffect(() => {
     if (opsMode || role !== 'Customer' || !customerOrderOpen || !customerServiceOrderId) {
@@ -864,11 +925,12 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
       if (ord.orderStatus === 'cancelled' || !orderWork(ord).rentals.length) return false;
     } else if (typeFilter !== 'all' && ord.type !== typeFilter) return false;
     if (query.trim()) {
-      const q = query.trim().toLowerCase();
+      const q = query.trim().toLowerCase().replace(/^(ord|bk|gd)-(\d+)$/, (_,prefix,number)=>prefix+'-'+number.padStart(6,'0'));
       const customerSearch = role === 'Customer' && !opsMode;
       const matches = customerSearch
         ? [ord.code, ord.bookingCode ?? '', ...serviceItemsFor(ord).map(item => item.name)]
         : [ord.code, ord.bookingCode ?? '', ord.customerName, ord.customerPhone];
+      if (ord.collection) matches.push(transactionCode(ord.collection.financialTransactionId));
       if (!matches.some(value => value.toLowerCase().includes(q))) {
         return false;
       }
@@ -980,7 +1042,8 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
       setGuestPhone('');
       setServiceBookingId('');
       addToast(`Đã ghi dịch vụ vào ${mapped.code}`, 'success');
-      navigate(`/ops/orders/${mapped.id}?branchId=${encodeURIComponent(branchId)}`);
+      const target = serviceOrderKind === 'additional' ? selectedServiceBooking?.orderId : mapped.id;
+      navigate(`/ops/orders/${target ?? mapped.id}?branchId=${encodeURIComponent(branchId)}`);
     } catch (error) {
       setServiceError(apiMessage(error));
     } finally {
@@ -1099,7 +1162,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                   }}
                   options={customerBookingOrders.map(order => ({
                     value: order.id,
-                    label: `${order.bookingCode || `Booking #${order.bookingId}`} · ${nameOf(order.branchId)}`,
+                    label: `${order.bookingCode || bookingCode(order.bookingId ?? '')} · ${nameOf(order.branchId)}`,
                   }))}
                 />
                 {customerOrderError && (
@@ -1180,7 +1243,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
               label={role === 'Customer' && !opsMode
                 ? 'Tìm mã đơn, mã đặt sân hoặc tên món...'
                 : 'Tìm mã đơn, mã đặt sân, tên khách hoặc SĐT'}
-              placeholder="ORD-32, BK-000032…"
+              placeholder="ORD-000032, BK-000032, GD-000019…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               leftIcon={<Search className="w-4 h-4" />}
@@ -1299,7 +1362,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                 ? `${booking.courtCodes.length > 0 ? booking.courtCodes.join(', ') : booking.courtTypeName} · ${booking.branchName}`
                 : nameOf(order.branchId);
               const bookingCodeLabel = order.bookingCode
-                || (order.bookingId != null ? `Booking #${order.bookingId}` : 'Không gắn booking');
+                || (order.bookingId != null ? bookingCode(order.bookingId) : 'Không gắn booking');
               const slotLabel = booking
                 ? `${booking.slot.date.split('-').reverse().join('/')} · ${booking.slot.startTime}–${booking.slot.endTime}`
                 : '';
@@ -1338,8 +1401,8 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                       <div className="mt-2 space-y-2">
                         {items.map(item => (
                           <div key={item.id} className="flex items-center gap-2.5">
-                            <img src={getServiceImage(item.name, item.type, item.imageUrl)} alt=""
-                              className="h-9 w-9 shrink-0 rounded-md border border-line bg-white object-contain p-1"/>
+                            {(item.type==='sale'||item.type==='rent') && <img src={getServiceImage(item.name, item.type, item.imageUrl)} alt=""
+                              className="h-9 w-9 shrink-0 rounded-md border border-line bg-white object-contain p-1"/>}
                             <p className="text-sm font-semibold text-ink">
                               {item.quantity}× {item.name}
                               {item.fulfillmentStatus === 'cancelled' ? ' (đã hủy)' : ''}
@@ -1593,6 +1656,9 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
 
         {detailOrderId && (
           <OrderDetailModal
+            key={detailOrderId}
+            relatedOrders={loading || apiError ? [] : apiOrders}
+            relatedError={apiError}
             orderId={detailOrderId}
             branchId={branchId}
             onClose={() =>
@@ -1715,12 +1781,45 @@ function CustomerRefunds({ order, onRefund }: { order: LiveOrder; onRefund: (amo
   </section>;
 }
 
+function BookingCharges({order,orders,operator}:{order:LiveOrder;orders:LiveOrder[];operator:boolean}) {
+  const summary = bookingCharges(order,orders);
+  if (!summary) return null;
+  const {rows,pending,refunded,unpaid,total,paid} = summary;
+  return <section className="card-surface p-5 space-y-3 print:hidden">
+    <h2 className="font-semibold">Tổng chi phí buổi chơi · {order.bookingCode}</h2>
+    {rows.map(o=><div key={o.id} className="border-b border-line pb-3 space-y-2">
+      <div className="flex items-center gap-2 flex-wrap text-sm">
+        <strong>{o.type==='main'?'Đơn chính':'Phát sinh'} · {o.code}</strong>
+        {o.collectionUnverified ? 'Chờ xác minh' : <StatusBadge status={o.paymentStatus}/>}
+        {o.id!==order.id && <Link className="font-semibold text-brand hover:underline"
+          to={operator ? `/ops/orders/${o.id}?branchId=${o.branchId}` : `/orders/${o.id}`}>
+          {o.paymentStatus==='unpaid' && !o.collectionUnverified ? 'Xem và thanh toán' : 'Xem chi tiết'} →</Link>}
+        <strong className="ml-auto">{formatVND(o.totalDue)}</strong>
+      </div>
+      {o.items.filter(i=>i.fulfillmentStatus!=='cancelled').map(i=>
+        <div key={i.id} className="flex justify-between gap-3 text-sm text-ink-secondary">
+          <span>{i.name} × {i.quantity}</span><span>{formatVND(i.subtotal)}</span>
+        </div>)}
+      {o.voucherDiscount>0 && <div className="flex justify-between text-sm"><span>Giảm giá</span>−{formatVND(o.voucherDiscount)}</div>}
+    </div>)}
+    <div className="flex flex-wrap justify-between gap-3 text-sm">
+      <span>Tổng cộng <strong>{formatVND(total)}</strong></span>
+      <span>Đã thu <strong>{pending?'Chờ xác minh':formatVND(paid)}</strong></span>
+      {refunded>0 && <span>Đã hoàn {formatVND(refunded)}</span>}
+      <strong className="text-brand">Còn phải thu {pending?'Chờ xác minh':formatVND(unpaid)}</strong>
+    </div>
+    <p className="text-xs text-ink-secondary">Biên lai riêng từng đơn. Bên dưới là {order.code}.</p>
+  </section>;
+}
+
 export const OrderDetailModal: React.FC<{
+  relatedOrders: LiveOrder[];
+  relatedError: string;
   orderId: string;
   branchId?: string;
   onClose: () => void;
   onOrderUpdated?: (order: LiveOrder) => void;
-}> = ({ orderId: id, branchId: requestedBranchId = '', onClose, onOrderUpdated }) => {
+}> = ({ relatedOrders, relatedError, orderId: id, branchId: requestedBranchId = '', onClose, onOrderUpdated }) => {
   const navigate = useNavigate();
   const { role, addToast } = useApp();
   const { nameOf } = useBranchScope();
@@ -1854,11 +1953,8 @@ export const OrderDetailModal: React.FC<{
       addToast('Đã gửi yêu cầu dịch vụ bổ sung.', 'success');
       const mapped = toOrder(created, role === 'Customer' ? customerOfferings : offerings);
       onOrderUpdated?.(mapped);
-      if (String(created.id) === order.id) {
-        setOrder(mapped);
-      } else {
-        navigate(`/orders/${created.id}`);
-      }
+      if (mapped.id === order.id) setOrder(mapped);
+      linked.refresh();
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
         addToast('Không thể thêm dịch vụ. Đang tải lại trạng thái đơn hàng.', 'warning');
@@ -1899,6 +1995,29 @@ export const OrderDetailModal: React.FC<{
   };
 
   const collection = order?.collection;
+  const linked = useJson<Booking>(order?.bookingId && order.id===id ? '/bookings/'+encodeURIComponent(order.bookingId) : null, orderRevision,true);
+  useCoachSync(linked.refresh,!!order?.bookingId && !saving);
+  const booking = linked.data;
+  // The coach may have changed at the counter since this receipt was opened.
+  const activeOrder = order?.id;
+  const activeBranch = order?.branchId;
+  useEffect(()=>{
+    if (!booking || saving || !activeOrder || !activeBranch || activeOrder!==id) return;
+    const controller=new AbortController();
+    const base = isStaffOrAdmin ? branchOrdersPath(activeBranch) : '/orders/me';
+    api<OrderRecord>(base+'/'+encodeURIComponent(id),'GET',undefined,controller.signal)
+      .then(row=>{
+        if (controller.signal.aborted || String(row.bookingId)!==booking.bookingId) return;
+        const current=toOrder(row,isStaffOrAdmin?offerings:customerOfferings);
+        setOrder(current);
+        onOrderUpdated?.(current);
+      }).catch(error=>{if(!controller.signal.aborted) setApiError(apiMessage(error));});
+    return ()=>controller.abort();
+  },[booking,saving,activeOrder,activeBranch,id,isStaffOrAdmin,offerings,customerOfferings]);
+  const coaches = booking?.coachSessions?.filter(c=>order?.items.some(i=>i.coachReservationId===c.reservationId)) ?? [];
+  const receipt = booking?.payments?.find(p=>p.orderId===order?.id);
+  const method = receipt?.method && ['vnpay','zalopay','cash','bank_transfer'].includes(receipt.method)
+    ? paymentChannelLabel(receipt.method) : order ? orderGatewayLabel(order) : '';
 
   return (
     <>
@@ -1906,7 +2025,7 @@ export const OrderDetailModal: React.FC<{
         open
         onClose={onClose}
         widthClass="max-w-7xl" height="tall"
-        title={order ? `Chi tiết đơn ${order.code}` : `Chi tiết đơn ORD-${id}`}
+        title={order ? `Chi tiết đơn ${order.code}` : `Chi tiết đơn ${orderCode(id)}`}
         description={
           order
             ? `${branchName} · Khách hàng: ${order.customerName}${isStaffOrAdmin && order.customerPhone ? ' · ' + order.customerPhone : ''}`
@@ -1940,7 +2059,7 @@ export const OrderDetailModal: React.FC<{
                   variant="secondary"
                   size="sm"
                   leftIcon={<Printer className="w-4 h-4" />}
-                  onClick={() => window.print()}
+                  disabled={!!order?.bookingId && !booking} onClick={() => window.print()}
                 >
                   In chứng từ
                 </Button>
@@ -1971,8 +2090,8 @@ export const OrderDetailModal: React.FC<{
                 ) : (
                   <StatusBadge status={order.paymentStatus} />
                 )}
-                {orderGatewayLabel(order) && (
-                  <span className="text-xs font-semibold text-ink-secondary">{orderGatewayLabel(order)}</span>
+                {method && (
+                  <span className="text-xs font-semibold text-ink-secondary">{method}</span>
                 )}
               </div>
               {isStaffOrAdmin && order.type !== 'main' && order.paymentStatus === 'unpaid' && !order.collectionUnverified && (
@@ -1997,10 +2116,21 @@ export const OrderDetailModal: React.FC<{
               )}
             </div>
 
-        {/* FINANCIAL LEDGER STRIP: Crystal clear separation of Total / Paid / Remaining / Refunded */}
+        <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-ink-secondary">
+          <span>Tạo đơn · {order.createdAt}</span>
+          {collection && <strong className="text-brand">{transactionCode(collection.financialTransactionId)}</strong>}
+        </div>
+        {order.bookingId && relatedError && <InlineBanner tone="warning" title="Chưa tải được các đơn cùng buổi chơi" description={relatedError}/>}
+        <BookingCharges order={order} orders={relatedOrders} operator={isStaffOrAdmin}/>
+        <Notice error={linked.error} retry={linked.refresh}/>
+        {linked.loading && <p role="status">Đang tải giờ sân và HLV…</p>}
+        {booking && <div className="grid items-start gap-4 lg:grid-cols-2 print:hidden">
+          <OrderSchedule booking={booking} admin={isStaffOrAdmin}/>
+          {!!coaches.length && <CoachItinerary booking={{...booking,coachSessions:coaches}}/>}
+        </div>}
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
           <div className="card-surface p-4">
-            <p className="text-xs text-ink-secondary">Tổng phải thu (Sau giảm)</p>
+            <p className="text-xs text-ink-secondary">Phải thu riêng {order.code} (sau giảm)</p>
             <p className="text-xl font-bold text-ink num-tabular mt-1">{formatVND(order.totalDue)}</p>
             {order.voucherDiscount > 0 && (
               <p className="text-[11px] text-brand font-medium num-tabular mt-0.5">
@@ -2057,10 +2187,13 @@ export const OrderDetailModal: React.FC<{
                       <tr key={item.id}>
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-2.5">
-                            <img src={getServiceImage(item.name, item.type, item.imageUrl)} alt=""
-                              className="h-9 w-9 shrink-0 rounded-md border border-line bg-white object-contain p-1"/>
+                            {(item.type==='sale'||item.type==='rent') && <img src={getServiceImage(item.name, item.type, item.imageUrl)} alt=""
+                              className="h-9 w-9 shrink-0 rounded-md border border-line bg-white object-contain p-1"/>}
                             <div>
                               <p className="font-semibold text-ink">{item.name}</p>
+                              {item.type==='court' && booking && <p className="text-xs text-ink-secondary">{booking.courtCodes.join(', ')} · {booking.slot.startTime}–{booking.slot.endTime} · {booking.courtCount} sân</p>}
+                              {item.type==='coach' && coaches.filter(c=>c.reservationId===item.coachReservationId).map(c=>
+                                <p key={c.reservationId} className="text-xs text-ink-secondary">{c.name} · {hour(c.startsAt)}–{hour(c.endsAt)}</p>)}
                               {item.type === 'rent' && typeof item.returnedQuantity === 'number' && (
                                 <p className="text-xs text-ink-secondary num-tabular mt-0.5">
                                   Đã trả: <strong>{item.returnedQuantity}/{item.quantity}</strong> ({item.unit})
@@ -2079,7 +2212,7 @@ export const OrderDetailModal: React.FC<{
                           {formatVND(item.subtotal)}
                         </td>
                         <td className="whitespace-nowrap py-3.5 px-4">
-                          <StatusBadge status={item.fulfillmentStatus} size="sm" />
+                          {lineStatus(item,booking)}
                         </td>
                         {isStaffOrAdmin && (
                           <td className="whitespace-nowrap py-3.5 px-4 text-right no-print">
@@ -2135,19 +2268,24 @@ export const OrderDetailModal: React.FC<{
                 <div>
                   <p className="text-sm font-bold text-ink">PHIẾU CHỨNG TỪ / BIÊN LAI COURTLINE</p>
                   <p className="text-xs text-ink-secondary num-tabular">
-                    Giao dịch #{collection.financialTransactionId} · Đơn {order.code} · {branchName}
+                    {transactionCode(collection.financialTransactionId)} · Đơn {order.code} · {branchName}
                   </p>
                 </div>
                 <Button
                   size="sm"
                   variant="ghost"
                   leftIcon={<Printer className="w-4 h-4" />}
-                  onClick={() => window.print()}
+                  disabled={!!order?.bookingId && !booking} onClick={() => window.print()}
                   className="no-print"
                 >
                   In phiếu
                 </Button>
               </div>
+              {booking && <div className="text-sm space-y-1">
+                <p>{order.bookingCode} · {fmtDate(booking.slot.date)} · {booking.slot.startTime}–{booking.slot.endTime}</p>
+                <p>{booking.courtTypeName} · {booking.courtCount} sân · {booking.courtCodes.join(', ')}</p>
+                {coaches.map(c=><p key={c.reservationId}>HLV {c.name} · {hour(c.startsAt)}–{hour(c.endsAt)} · {c.fee==null?'—':formatVND(Number(c.fee))}</p>)}
+              </div>}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs num-tabular">
                 <div>
                   <span className="text-ink-secondary block">Khách hàng</span>
@@ -2162,7 +2300,7 @@ export const OrderDetailModal: React.FC<{
                 <div>
                   <span className="text-ink-secondary block">Phương thức</span>
                   <strong className="text-ink">
-                    {orderGatewayLabel(order) || 'Chưa ghi nhận'}
+                    {method || 'Chưa ghi nhận'}
                   </strong>
                 </div>
                 <div>
@@ -2206,10 +2344,10 @@ export const OrderDetailModal: React.FC<{
             <section className="card-surface p-5 space-y-4">
               <h2 className="text-base font-semibold text-ink">Thông tin thu và hoàn tiền</h2>
               {collection ? <div className="space-y-2 text-sm">
-                <p>Đã thu <strong>{formatVND(order.paidAmount)}</strong> · {orderGatewayLabel(order) || 'Chưa rõ phương thức'}</p>
+                <p>Đã thu <strong>{formatVND(order.paidAmount)}</strong> · {method || 'Chưa rõ phương thức'}</p>
                 <p className="text-xs text-ink-secondary">
                   {new Date(`${collection.recordedAt}Z`).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
-                  {role !== 'Customer' && <> · Giao dịch #{collection.financialTransactionId}</>}
+                  {role !== 'Customer' && <> · {transactionCode(collection.financialTransactionId)}</>}
                 </p>
                 <p>Tổng đã hoàn <strong>{formatVND(order.refundedAmount)}</strong></p>
               </div> : <p className="text-sm text-ink-secondary">
