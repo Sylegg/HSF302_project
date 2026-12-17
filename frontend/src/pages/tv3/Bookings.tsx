@@ -604,7 +604,7 @@ export function BookingDetailModal({
       <ConfirmModal open={cancelOpen && cancellable} onClose={() => setCancelOpen(false)} danger title="Hủy booking?"
         confirmLabel="Hủy booking" cancelLabel="Giữ lại"
         description={`Booking ${bookingCode(b.bookingId)} — ${slotText(b.slot)}.`}
-        consequenceNote={b.paid ? (b.fullRefundEligible ? 'Hệ thống sẽ gửi yêu cầu hoàn toàn bộ tiền còn lại cho Admin duyệt. Mặc định nhận tiền mặt tại quầy. Bạn có thể đổi sang chuyển khoản trong chi tiết đơn hàng trước khi duyệt.'
+        consequenceNote={b.paid ? (b.fullRefundEligible ? 'Hệ thống gửi yêu cầu hoàn tiền mặt tại chi nhánh. Bạn có thể đổi sang chuyển khoản trong chi tiết đơn trước khi được duyệt.'
           : 'Hủy trong vòng 24 giờ trước giờ chơi: không được hoàn tiền.') : 'Sân sẽ được trả lại ngay.'}
         onConfirm={() => run(() => bookingApi.cancel(b.bookingId, reason))}>
         <TextInput label="Lý do (không bắt buộc)" value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} />

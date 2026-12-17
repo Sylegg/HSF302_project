@@ -91,6 +91,9 @@ const OnsiteCollectionPage = lazy(() =>
 const AdminRefundsPage = lazy(() =>
     import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.AdminRefundsPage }))
 );
+const StaffRefundsPage = lazy(() =>
+    import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.StaffRefundsPage }))
+);
 const CustomerLoyaltyPage = lazy(() =>
     import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.CustomerLoyaltyPage }))
 );
@@ -276,6 +279,10 @@ export const App: React.FC = () => {
                   <Route
                       path="/admin/refunds"
                       element={<RequireRole allow={['Admin']}><AdminRefundsPage /></RequireRole>}
+                  />
+                  <Route
+                      path="/ops/refunds"
+                      element={<RequireRole allow={['Staff']}><StaffRefundsPage /></RequireRole>}
                   />
                   <Route
                       path="/loyalty"

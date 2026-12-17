@@ -2,7 +2,6 @@ package vn.edu.hsf302.pickleball.service.payment;
 
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.access.AccessDeniedException;
@@ -10,33 +9,29 @@ import org.springframework.stereotype.Service;
 import vn.edu.hsf302.pickleball.dto.Actor;
 import vn.edu.hsf302.pickleball.dto.PageQuery;
 import vn.edu.hsf302.pickleball.dto.PageView;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.ManualConversion;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Payout;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Pickup;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundRequest;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundResultRequest;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundView;
 import vn.edu.hsf302.pickleball.exception.ContractException;
-import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway;
-import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Payout;
-import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.ManualConversion;
-import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Pickup;
-import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.Outcome;
-import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayGateway;
-import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayReferences;
-import vn.edu.hsf302.pickleball.service.payment.RefundLedger.ZaloPayRefundCommand;
 
-/** Cash and transfer refunds stay manual. ZaloPay refunds are sent to the provider; older VNPay rows are only queried. */
+/**
+ * Every refund, including VNPay and ZaloPay receipts, is a manual bank transfer.
+ * Admin approval means the money was already sent and closes the request.
+ */
 @Service
 public class RefundService {
     private static final Logger LOG = LoggerFactory.getLogger(RefundService.class);
     private static final int REASON_MAX = 500;
 
     private final RefundLedger ledger;
-    private final PaymentGateway gateway;
-    private final ZaloPayGateway zaloPay;
+    private final RefundMailer mailer;
 
-    public RefundService(RefundLedger ledger, PaymentGateway gateway, ZaloPayGateway zaloPay) {
+    public RefundService(RefundLedger ledger, RefundMailer mailer) {
         this.ledger = ledger;
-        this.gateway = gateway;
-        this.zaloPay = zaloPay;
+        this.mailer = mailer;
     }
 
     public PageView<RefundView> list(Actor actor, PageQuery page) {
@@ -75,17 +70,59 @@ public class RefundService {
         if (request.reason() == null || request.reason().isBlank() || request.reason().length() > REASON_MAX) {
             throw ContractException.validation("Lý do hoàn tiền bắt buộc và tối đa 500 ký tự.");
         }
+        RefundBanks.require(request.payout());
     }
 
     public RefundView approve(Actor actor, long refundId) {
         requireAdmin(actor);
-        return ledger.approve(refundId, actor.accountId());
+        var settled = ledger.settle(refundId, actor.accountId());
+        try {
+            return withMailNotice(settled.view(), mailer.notify(settled.view(), settled.destination()));
+        } catch (RuntimeException ex) {
+            LOG.warn("Refund {} was settled but the email step failed: {}", refundId, ex.toString());
+            return settled.view().withNotice("Đã duyệt hoàn tiền nhưng chưa gửi được email cho khách.");
+        }
     }
 
     public Pickup pickup(Actor actor, long orderId) {
         if (actor != null && "admin".equals(actor.role())) return ledger.pickup(orderId, null);
+        if (actor != null && "staff".equals(actor.role())) {
+            if (actor.staffBranchId() == null) {
+                throw new AccessDeniedException("Nhân viên chưa được phân công chi nhánh.");
+            }
+            return ledger.pickup(orderId, null, actor.staffBranchId());
+        }
         requireCustomer(actor);
         return ledger.pickup(orderId, actor.accountId());
+    }
+
+    public PageView<RefundView> listBranch(Actor actor, long branchId, PageQuery page) {
+        requireBranchOperator(actor, branchId);
+        return ledger.listBranch(branchId, page);
+    }
+
+    public RefundView confirmCash(Actor actor, long branchId, long refundId) {
+        requireBranchOperator(actor, branchId);
+        var view = ledger.confirmCash(refundId, branchId, actor.accountId());
+        try {
+            return withMailNotice(view, mailer.notifyCash(view));
+        } catch (RuntimeException ex) {
+            LOG.warn("Cash refund {} was confirmed but the email step failed: {}", refundId, ex.toString());
+            return view.withNotice("Đã xác nhận hoàn tiền nhưng chưa gửi được email cho khách.");
+        }
+    }
+
+    public RefundView rejectCash(Actor actor, long branchId, long refundId, RefundResultRequest request) {
+        requireBranchOperator(actor, branchId);
+        String reason = request == null ? null : request.evidenceRef();
+        if (reason == null || reason.isBlank() || reason.length() > 500) {
+            throw ContractException.validation("Cần nêu lý do từ chối cho khách, tối đa 500 ký tự.");
+        }
+        return ledger.rejectCashAtBranch(refundId, branchId, reason.strip(), actor.accountId());
+    }
+
+    private RefundView withMailNotice(RefundView view, String notice) {
+        return notice == null ? view : view.withNotice(notice);
     }
 
     public Payout recipient(Actor actor, long id) {
@@ -95,100 +132,18 @@ public class RefundService {
 
     public RefundView choose(Actor actor, long orderId, long id, Payout payout) {
         requireCustomer(actor);
+        RefundBanks.require(payout);
         return ledger.choose(orderId, id, actor.accountId(), payout);
     }
 
     public RefundView convert(Actor actor, long id, ManualConversion request) {
         requireAdmin(actor);
-        if (request == null || !request.confirmedClosedUnpaid() || request.reference() == null
-                || request.reference().strip().length() < 4 || request.reference().length() > 160) {
-            throw ContractException.validation("Cần mã chứng cứ đối soát xác nhận lệnh cũ đã kết thúc và chưa chi tiền.");
-        }
-        return ledger.convert(id, actor.accountId(), request.reference().strip(), request.payout());
+        throw ContractException.stateConflict("Hoàn tiền chuyển khoản thủ công, không chuyển từ cổng thanh toán.");
     }
 
     public RefundView recordResult(Actor actor, long refundId, RefundResultRequest request) {
         requireAdmin(actor);
-        Optional<ZaloPayRefundCommand> zaloPayRefund = ledger.openZaloPayRefund(refundId);
-        if (zaloPayRefund.isPresent()) return settleZaloPay(actor, refundId, zaloPayRefund.get());
-        String evidence = request == null ? null : request.evidenceRef();
-        var lookup = ledger.gatewayLookup(refundId);
-        if (lookup != null) {
-            if (!gateway.enabled()) throw ContractException.temporarilyUnavailable();
-            var current = ledger.read(refundId);
-            if (!"approved".equals(current.outcome()) && !"reconciliation".equals(current.outcome())) return current;
-            if (!lookup.attributable()) {
-                return ledger.markGatewayResult(refundId, false, null);
-            }
-            var result = gateway.queryRefund(lookup.descriptor());
-            if (result.outcome() == Outcome.SUCCEEDED) {
-                return ledger.complete(refundId, result.amount(), result.evidenceRef(), gateway.scope(),
-                        result.externalReference());
-            }
-            if (result.outcome() == Outcome.FAILED) return ledger.markGatewayResult(refundId, true, result.evidenceRef());
-            return ledger.read(refundId).withNotice(result.notice() == null
-                    ? "VNPay chưa xác nhận hoàn tiền. Hãy kiểm tra lại sau." : result.notice());
-        }
-        if (request == null) throw ContractException.validation("Cần xác nhận cách trả tiền cho khách.");
-        return ledger.paid(refundId, actor.accountId(), evidence == null ? null : evidence.strip(), request.cashPaid());
-    }
-
-    private RefundView settleZaloPay(Actor actor, long refundId, ZaloPayRefundCommand command) {
-        if (command.closed()) return ledger.read(refundId);
-        if (!zaloPay.enabled()) {
-            if (zaloPay.simulateRefundSuccess()) return simulatedRefund(actor, refundId, command, null);
-            throw ContractException.temporarilyUnavailable();
-        }
-        String merchantId = command.merchantRefundId();
-        if (merchantId == null) {
-            merchantId = zaloPay.newMerchantRefundId(refundId);
-            var sent = zaloPay.submitRefund(command.zpTransId(), command.amount(), merchantId, command.description());
-            if (sent.transportError()) {
-                if (zaloPay.simulateRefundSuccess()) return simulatedRefund(actor, refundId, command, merchantId);
-                return ledger.read(refundId).withNotice(sent.message() == null
-                        ? "Không kết nối được với ZaloPay. Hãy thử lại." : sent.message());
-            }
-            if (!ledger.rememberZaloPayRefund(refundId, merchantId)) {
-                if (zaloPay.simulateRefundSuccess()) return simulatedRefund(actor, refundId, command, merchantId);
-                return ledger.read(refundId).withNotice("Khoản hoàn vừa được gửi. Hãy kiểm tra lại.");
-            }
-        }
-        var status = zaloPay.queryRefund(merchantId);
-        String evidence = ZaloPayReferences.refundEvidence(merchantId);
-        if (status.outcome() == Outcome.SUCCEEDED) {
-            BigDecimal amount = status.amount() == null ? command.amount() : status.amount();
-            String external = status.externalReference() == null ? merchantId : status.externalReference();
-            LOG.info("ZaloPay refund {} confirmed evidence={} refund_id={} amount={} notice={}",
-                    refundId, evidence, external, amount, status.notice());
-            return ledger.completeZaloPay(refundId, actor.accountId(), amount, evidence, external);
-        }
-        if (zaloPay.simulateRefundSuccess()) {
-            LOG.info("ZaloPay refund {} provider did not confirm (notice={}); recording a local success",
-                    refundId, status.notice());
-            return simulatedRefund(actor, refundId, command, merchantId);
-        }
-        if (status.outcome() == Outcome.FAILED) {
-            LOG.info("ZaloPay refund {} rejected evidence={} notice={}", refundId, evidence, status.notice());
-            return ledger.markGatewayResult(refundId, true, evidence);
-        }
-        if (status.processing()) {
-            ledger.markGatewayResult(refundId, false, evidence);
-            LOG.info("ZaloPay refund {} processing evidence={} notice={}", refundId, evidence, status.notice());
-            return ledger.read(refundId).withNotice(status.notice() == null
-                    ? "ZaloPay đang hoàn tiền. Hãy kiểm tra lại sau ít phút." : status.notice());
-        }
-        LOG.info("ZaloPay refund {} unresolved evidence={} notice={}", refundId, evidence, status.notice());
-        return ledger.read(refundId).withNotice(status.notice() == null
-                ? "ZaloPay chưa xác nhận hoàn tiền. Hãy kiểm tra lại sau." : status.notice());
-    }
-
-    /** Admin confirmation stored on the ledger when the sandbox refund is not confirmed. The provider call still runs. */
-    private RefundView simulatedRefund(Actor actor, long refundId, ZaloPayRefundCommand command, String merchantId) {
-        String reference = merchantId == null || merchantId.isBlank() ? "local-" + refundId : merchantId;
-        String evidence = "zalopay:simulated:" + reference;
-        LOG.info("ZaloPay refund {} simulated evidence={} amount={}", refundId, evidence, command.amount());
-        return ledger.completeZaloPay(refundId, actor.accountId(), command.amount(), evidence, reference)
-                .withNotice("Đã ghi nhận hoàn tiền trên hệ thống (giả lập). ZaloPay sandbox chưa xác nhận giao dịch này.");
+        throw ContractException.stateConflict("Duyệt yêu cầu là đã chuyển khoản. Không hoàn qua cổng và không ghi phiếu chi riêng.");
     }
 
     public RefundView reject(Actor actor, long refundId, RefundResultRequest request) {
@@ -212,5 +167,11 @@ public class RefundService {
         if (actor == null || !"admin".equals(actor.role())) {
             throw new AccessDeniedException("Chỉ Admin được quản lý hoàn tiền.");
         }
+    }
+
+    private static void requireBranchOperator(Actor actor, long branchId) {
+        if (actor != null && "admin".equals(actor.role())) return;
+        if (actor != null && "staff".equals(actor.role()) && Long.valueOf(branchId).equals(actor.staffBranchId())) return;
+        throw new AccessDeniedException("Chỉ nhân viên của chi nhánh hoặc Admin được xác nhận hoàn tiền mặt.");
     }
 }

@@ -73,6 +73,41 @@ public class PaymentLedgerStore {
 
     // ------------------------------------------------------------------ orders
 
+    public Optional<String> customerEmail(long orderId) {
+        return sql.query("""
+                SELECT a.email_normalized FROM dbo.orders o
+                JOIN dbo.account a ON a.account_id = o.customer_account_id
+                WHERE o.order_id = ? AND a.email_normalized IS NOT NULL AND a.email_normalized <> ''
+                """, (row, index) -> row.getString(1), orderId).stream().findFirst();
+    }
+
+    /** Court type, add-on services and coach lines on the order, in a stable order. */
+    public String serviceNames(long orderId) {
+        var names = sql.query("""
+                SELECT name FROM (
+                    SELECT ct.name AS name, 1 AS sort_key
+                    FROM dbo.orders o
+                    JOIN dbo.booking b ON b.booking_id = o.booking_id
+                    JOIN dbo.court_type ct ON ct.court_type_id = b.court_type_id
+                    WHERE o.order_id = ?
+                    UNION
+                    SELECT s.name, 2
+                    FROM dbo.order_item i
+                    JOIN dbo.branch_service_offering bso
+                      ON bso.branch_service_offering_id = i.branch_service_offering_id
+                    JOIN dbo.service s ON s.service_id = bso.service_id
+                    WHERE i.order_id = ?
+                    UNION
+                    SELECT N'Huấn luyện viên ' + c.name, 3
+                    FROM dbo.order_item i
+                    JOIN dbo.coach_reservation r ON r.coach_reservation_id = i.coach_reservation_id
+                    JOIN dbo.coach c ON c.coach_id = r.coach_id
+                    WHERE i.order_id = ?
+                ) names ORDER BY sort_key, name
+                """, (row, index) -> row.getString(1), orderId, orderId, orderId);
+        return names.isEmpty() ? "Dịch vụ đã thanh toán" : String.join(", ", names);
+    }
+
     public Optional<OrderRow> findOrder(long orderId) {
         return sql.query("SELECT " + ORDER_COLUMNS + " FROM dbo.orders WHERE order_id = ?", PaymentLedgerStore::order,
                 orderId).stream().findFirst();
@@ -488,6 +523,31 @@ public class PaymentLedgerStore {
 
     public long countRefunds() {
         return sql.queryForObject("SELECT COUNT(*) FROM dbo.financial_transaction WHERE flow_kind = 'refund'", Long.class);
+    }
+
+    public List<TransactionRow> refundsForBranch(long branchId, int page, int size) {
+        return sql.query("SELECT " + prefixedTransactions() + """
+                 FROM dbo.financial_transaction f
+                 JOIN dbo.orders o ON o.order_id = f.context_order_id
+                 WHERE f.flow_kind = 'refund' AND o.branch_id = ?
+                 ORDER BY f.recorded_at DESC, f.financial_transaction_id DESC
+                 OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
+                """, PaymentLedgerStore::transaction, branchId, page * size, size);
+    }
+
+    public long countRefundsForBranch(long branchId) {
+        return sql.queryForObject("""
+                SELECT COUNT(*) FROM dbo.financial_transaction f
+                JOIN dbo.orders o ON o.order_id = f.context_order_id
+                WHERE f.flow_kind = 'refund' AND o.branch_id = ?
+                """, Long.class, branchId);
+    }
+
+    private static String prefixedTransactions() {
+        return java.util.Arrays.stream(TRANSACTION_COLUMNS.split(","))
+                .map(column -> "f." + column.strip())
+                .reduce((left, right) -> left + ", " + right)
+                .orElseThrow();
     }
 
     public LocalDateTime nowUtc() {

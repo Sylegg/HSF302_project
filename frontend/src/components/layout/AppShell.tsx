@@ -198,7 +198,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       title: 'Tài chính',
       items: [
         { to: role === 'Admin' ? '/admin/reports' : '/ops/reports', label: 'Báo cáo doanh thu', icon: BarChart3, roles: ['Staff', 'Admin'] },
-        { to: '/admin/refunds', label: 'Quản lý hoàn tiền', icon: RefreshCcw, roles: ['Admin'] },
+        { to: role === 'Admin' ? '/admin/refunds' : '/ops/refunds', label: 'Quản lý hoàn tiền', icon: RefreshCcw, roles: ['Staff', 'Admin'] },
         { to: '/admin/voucher-offers', label: 'Quản lý voucher', icon: Ticket, roles: ['Admin'] },
       ],
     },

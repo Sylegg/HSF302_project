@@ -29,8 +29,8 @@ import {
 import { page as bookingPage } from '../api/tv3';
 import type { Booking } from '../api/tv3';
 import { Notice, useList, useJson, useWrite } from './tv2/Shared';
-import { PayoutFields, PickupPlace, validPayout, payoutLabel } from './RefundPayout';
-import type { Payout, Pickup } from '../api/finance';
+import { PayoutFields, validPayout, payoutLabel } from './RefundPayout';
+import type { Payout } from '../api/finance';
 import { paymentChannelLabel, readOnlinePayment, syncBranchPayment, syncMyPayment, refundOutcomes, type RefundView } from '../api/finance';
 import type { AccountRecord, LiveOrder, OfferingRecord, OrderRecord } from '../api/tv1';
 import { useBranchScope } from '../context/BranchScope';
@@ -1625,8 +1625,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
 function CustomerRefunds({ order, onRefund }: { order: LiveOrder; onRefund: (amount: number) => void }) {
   const path = `/orders/me/${encodeURIComponent(order.id)}/refunds`;
   const history = useJson<RefundView[]>(path);
-  const pickup = useJson<Pickup>(history.data?.some(r=>r.payout?.method === 'cash') ? `/orders/${order.id}/refund-pickup` : null);
-  const [payout, setPayout] = useState<Payout>({method:'cash'});
+  const [payout, setPayout] = useState<Payout>({ method: 'cash' });
   const [editing, setEditing] = useState<string>();
   const action = useWrite();
   const [open, setOpen] = useState(false);
@@ -1641,19 +1640,18 @@ function CustomerRefunds({ order, onRefund }: { order: LiveOrder; onRefund: (amo
   const remaining = order.paidAmount - Math.max(order.refundedAmount, completed);
   const reason = category === 'Khác' ? detail.trim() : category;
   const canRequest = history.data && !pending && remaining > 0;
-  const zaloRefund = order.collection?.channel === 'zalopay';
   function close() {
     setOpen(false);
     setCategory('');
     setDetail('');
     setEditing(undefined);
-    setPayout({method:'cash'});
+    setPayout({ method: 'cash' });
     action.reset();
   }
   function send() {
-    if (!canRequest || !reason || (!zaloRefund && !validPayout(payout))) return;
+    if (!canRequest || !reason || !validPayout(payout)) return;
     void action.write(async () => {
-      try { await api<RefundView>(path, 'POST', zaloRefund ? { reason } : { reason, payout }); }
+      try { await api<RefundView>(path, 'POST', { reason, payout }); }
       finally { history.refresh(); }
     }, close);
   }
@@ -1673,19 +1671,21 @@ function CustomerRefunds({ order, onRefund }: { order: LiveOrder; onRefund: (amo
           <span>{formatVND(Number(row.completedAmount ?? row.requestedAmount))}</span>
         </div>
         {row.requestedAt && <p className="text-xs text-ink-secondary">{new Date(row.requestedAt).toLocaleDateString('vi-VN')}</p>}
-        <p>{zaloRefund && row.payout?.method === 'legacy_gateway' ? 'Hoàn về ZaloPay' : payoutLabel(row)}</p>
-        {row.payout?.method === 'cash' && ['requested','approved'].includes(row.outcome) && <PickupPlace pickup={pickup.data}/>}
+        <p>{payoutLabel(row)}</p>
         {row.reason && <p className="break-words">{row.reason}</p>}
         {row.payout?.rejectionReason && <p className="break-words">Lý do từ chối · {row.payout.rejectionReason}</p>}
-        {row.payout?.processedAt && <p className="text-xs">Xử lý lúc {new Date(row.payout.processedAt).toLocaleString('vi-VN')}</p>}
-        {row.outcome === 'requested' && row.source !== 'admin' && !(zaloRefund && row.payout?.method === 'legacy_gateway') && (editing === row.refundId ? <>
+        {row.payout?.processedAt && <p className="text-xs">Chuyển khoản lúc {new Date(row.payout.processedAt).toLocaleString('vi-VN')}</p>}
+        {row.outcome === 'requested' && row.source !== 'admin' && (editing === row.refundId ? <>
           <PayoutFields orderId={order.id} value={payout} onChange={setPayout}/>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" disabled={action.pending} onClick={close}>Bỏ qua</Button>
             <Button size="sm" loading={action.pending} disabled={!validPayout(payout)} onClick={()=>void action.write(
               ()=>api(`${path}/${row.refundId}/payout`, 'POST', payout), ()=>{close();history.refresh();})}>Lưu cách nhận</Button>
           </div>
-        </> : <Button size="sm" variant="secondary" onClick={()=>{setPayout({method:row.payout?.method==='transfer'?'transfer':'cash'});setEditing(row.refundId);}}>Đổi cách nhận</Button>)}
+        </> : <Button size="sm" variant="secondary" onClick={() => {
+          setPayout(row.payout?.method === 'transfer' ? { method: 'transfer' } : { method: 'cash' });
+          setEditing(row.refundId);
+        }}>Đổi cách nhận</Button>)}
 
         {row.outcome === 'reconciliation' && <p>Chi nhánh đang kiểm tra khoản hoàn. Bạn không cần gửi lại yêu cầu.</p>}
       </div>)}
@@ -1706,11 +1706,10 @@ function CustomerRefunds({ order, onRefund }: { order: LiveOrder; onRefund: (amo
           <textarea className="mt-1 w-full rounded-md border border-line p-2" value={detail} maxLength={500}
             placeholder="Không nhập số thẻ, mật khẩu hoặc OTP" onChange={event => setDetail(event.target.value)} />
         </label>}
-        {zaloRefund ? <p>Tiền sẽ hoàn về ZaloPay sau khi quản trị viên gửi lệnh hoàn.</p>
-          : <PayoutFields orderId={order.id} value={payout} onChange={setPayout}/>}
+        <PayoutFields orderId={order.id} value={payout} onChange={setPayout}/>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="secondary" disabled={action.pending} onClick={close}>Đóng</Button>
-          <Button size="sm" loading={action.pending} disabled={!reason || (!zaloRefund && !validPayout(payout))} onClick={send}>Gửi yêu cầu</Button>
+          <Button size="sm" loading={action.pending} disabled={!reason || !validPayout(payout)} onClick={send}>Gửi yêu cầu</Button>
         </div>
       </div>)}
   </section>;
