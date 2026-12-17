@@ -27,7 +27,7 @@ public class CourtLineDataReader {
     }
 
     public CourtLineContext read() {
-        return new CourtLineContext(readBranches(), readOfferings(), readOpenTournaments());
+        return new CourtLineContext(readBranches(), readOfferings(), readPublicTournaments());
     }
 
     private List<BranchInfo> readBranches() {
@@ -69,25 +69,29 @@ public class CourtLineDataReader {
                 row.getString("unit_label"), row.getBigDecimal("unit_price")));
     }
 
-    private List<TournamentInfo> readOpenTournaments() {
+    private List<TournamentInfo> readPublicTournaments() {
         return jdbc.query("""
                 SELECT t.tournament_id,b.name AS branch_name,t.registration_opens_at,
-                       t.registration_closes_at,t.team_capacity,t.prize_description
+                       t.registration_closes_at,t.team_capacity,t.prize_description,t.tournament_status,
+                       (SELECT COUNT(*) FROM dbo.team tm WHERE tm.tournament_id=t.tournament_id
+                        AND tm.registration_status IN ('received','confirmed')) AS occupied
                 FROM dbo.tournament t
                 JOIN dbo.branch b ON b.branch_id=t.branch_id
-                WHERE t.tournament_status='registration_open' AND b.operating_status='active'
-                  AND (t.registration_opens_at IS NULL OR t.registration_opens_at<=SYSUTCDATETIME())
-                  AND (t.registration_closes_at IS NULL OR t.registration_closes_at>SYSUTCDATETIME())
+                WHERE b.operating_status='active' AND (t.tournament_status='in_progress'
+                    OR (t.tournament_status='registration_open'
+                        AND (t.registration_opens_at IS NULL OR t.registration_opens_at<=SYSUTCDATETIME())
+                        AND (t.registration_closes_at IS NULL OR t.registration_closes_at>SYSUTCDATETIME())))
                 ORDER BY t.registration_closes_at,t.tournament_id
                 """, (row, index) -> new TournamentInfo(
                 row.getLong("tournament_id"), row.getString("branch_name"),
                 localDateTime(row, "registration_opens_at"), localDateTime(row, "registration_closes_at"),
-                row.getInt("team_capacity"), row.getString("prize_description")));
+                row.getInt("team_capacity"), row.getString("prize_description"),
+                row.getString("tournament_status"), row.getInt("occupied")));
     }
 
     private static LocalDateTime localDateTime(ResultSet row, String column) throws SQLException {
         Timestamp value = row.getTimestamp(column);
-        return value == null ? null : value.toLocalDateTime();
+        return value == null ? null : vn.edu.hsf302.pickleball.dto.VenueSlot.local(value.toLocalDateTime());
     }
 
     private record BranchRow(long id, String name, Integer weekday, LocalTime opensAt, LocalTime closesAt) {}
@@ -110,7 +114,10 @@ public class CourtLineDataReader {
     public record BranchInfo(long id, String name, List<String> hours) {}
     public record OfferingInfo(String branchName, String name, String kind, String unit, BigDecimal price) {}
     public record TournamentInfo(long id, String branchName, LocalDateTime opensAt, LocalDateTime closesAt,
-                                 int teamCapacity, String prizeDescription) {}
+                                 int teamCapacity, String prizeDescription, String status, int occupied) {
+        public int remaining() { return Math.max(0, teamCapacity - occupied); }
+        public boolean playing() { return "in_progress".equals(status); }
+    }
     public record CourtLineContext(List<BranchInfo> branches, List<OfferingInfo> offerings,
                                    List<TournamentInfo> tournaments) {}
 }
