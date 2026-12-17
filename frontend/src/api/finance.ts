@@ -74,7 +74,7 @@ export const refundSources: Record<string, string> = {
 };
 
 export const refundOutcomes: Record<string, string> = {
-  requested: 'Chờ duyệt', approved: 'Chờ trả tiền', reconciliation: 'Đang kiểm tra',
+  requested: 'Chờ duyệt', approved: 'Đã duyệt', reconciliation: 'Đang kiểm tra',
   completed: 'Đã hoàn', rejected: 'Đã từ chối',
 };
 

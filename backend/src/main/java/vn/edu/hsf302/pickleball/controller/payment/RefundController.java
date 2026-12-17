@@ -99,4 +99,25 @@ class RefundController {
                             @PathVariable long refundId, @RequestBody(required = false) RefundResultRequest request) {
         return refunds.recordResult(principal.actor(), refundId, request);
     }
+
+    @GetMapping("/ops/branches/{branchId}/refunds")
+    PageView<RefundView> listBranch(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+                                    @PathVariable long branchId,
+                                    @RequestParam(defaultValue = "0") int page,
+                                    @RequestParam(defaultValue = "20") int size) {
+        return refunds.listBranch(principal.actor(), branchId, page(page, size));
+    }
+
+    @PostMapping("/ops/branches/{branchId}/refunds/{refundId}/confirm-cash")
+    RefundView confirmCash(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+                           @PathVariable long branchId, @PathVariable long refundId) {
+        return refunds.confirmCash(principal.actor(), branchId, refundId);
+    }
+
+    @PostMapping("/ops/branches/{branchId}/refunds/{refundId}/reject")
+    RefundView rejectCash(@AuthenticationPrincipal(errorOnInvalidType = true) AccountPrincipal principal,
+                          @PathVariable long branchId, @PathVariable long refundId,
+                          @RequestBody RefundResultRequest request) {
+        return refunds.rejectCash(principal.actor(), branchId, refundId, request);
+    }
 }

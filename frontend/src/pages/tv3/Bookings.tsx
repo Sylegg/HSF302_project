@@ -174,7 +174,7 @@ function NewBookingForm({schedule, bookingRequestId}: {schedule: BookingSelectio
             <legend className="font-semibold">Chọn phương thức thanh toán</legend>
             <label className="flex gap-2"><input type="radio" name="mode" checked={mode === 'online'}
               disabled={!gateway.data?.enabled && !import.meta.env.DEV} onChange={() => setMode('online')} />
-              VNPay sandbox · {gateway.data?.enabled ? 'Giữ sân tối đa 15 phút' : 'Chưa cấu hình cổng thanh toán'}</label>
+              Thanh toán online · {gateway.data?.enabled ? 'Giữ sân tối đa 15 phút' : 'Chưa cấu hình cổng thanh toán'}</label>
             <label className="flex gap-2"><input type="radio" name="mode" checked={mode === 'at_venue'}
               onChange={() => setMode('at_venue')} />Trả tại sân trước khi check-in</label>
             <Button type="button" variant="secondary" onClick={() => setReview(false)}>Sửa HLV và voucher</Button>
@@ -604,7 +604,7 @@ export function BookingDetailModal({
       <ConfirmModal open={cancelOpen && cancellable} onClose={() => setCancelOpen(false)} danger title="Hủy booking?"
         confirmLabel="Hủy booking" cancelLabel="Giữ lại"
         description={`Booking ${bookingCode(b.bookingId)} — ${slotText(b.slot)}.`}
-        consequenceNote={b.paid ? (b.fullRefundEligible ? 'Hệ thống sẽ gửi yêu cầu hoàn toàn bộ tiền còn lại cho Admin duyệt. Mặc định nhận tiền mặt tại quầy. Bạn có thể đổi sang chuyển khoản trong chi tiết đơn hàng trước khi duyệt.'
+        consequenceNote={b.paid ? (b.fullRefundEligible ? 'Hệ thống gửi yêu cầu hoàn tiền mặt tại chi nhánh. Bạn có thể đổi sang chuyển khoản trong chi tiết đơn trước khi được duyệt.'
           : 'Hủy trong vòng 24 giờ trước giờ chơi: không được hoàn tiền.') : 'Sân sẽ được trả lại ngay.'}
         onConfirm={() => run(() => bookingApi.cancel(b.bookingId, reason))}>
         <TextInput label="Lý do (không bắt buộc)" value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} />

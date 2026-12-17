@@ -64,6 +64,25 @@ class ZaloPayMacTest {
     }
 
     @Test
+    void refundMacUsesTheProviderFieldOrderWithoutAFee() {
+        assertThat(ZaloPaySigner.refundMac(KEY1, 2553, "200904000000389", 10000L, "Hoan tien", 1599189413498L))
+                .isEqualTo("08f9459ee179af189345c658b06760375dcde4b96091fcf10b32654e7581ded6");
+        assertThat(ZaloPaySigner.queryRefundMac(KEY1, 2553, "190308_2553_123456", 123456789L))
+                .isEqualTo("24719c2bf102ddac7f76a2b28912b8f60d7029e4da38ac72ac80bc65bed00ea3");
+    }
+
+    @Test
+    void merchantRefundIdUsesTheVietnamDayAndRoundTripsThroughEvidence() {
+        String id = ZaloPayReferences.mRefundId(2554, 200, Instant.parse("2026-12-15T17:00:00Z"));
+        assertThat(id).isEqualTo("261216_2554_R200");
+        assertThat(id).hasSizeLessThanOrEqualTo(45);
+        assertThat(ZaloPayReferences.merchantRefundId(ZaloPayReferences.refundEvidence(id))).isEqualTo(id);
+        assertThat(ZaloPayReferences.merchantRefundId("vnpay:refund:1")).isNull();
+        assertThatThrownBy(() -> ZaloPayReferences.mRefundId(0, 1, Instant.parse("2026-12-15T17:00:00Z")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void amountIsWholeVnd() {
         assertThat(ZaloPayGateway.vnd(new BigDecimal("10000.0000"))).isEqualTo(10000L);
         assertThatThrownBy(() -> ZaloPayGateway.vnd(new BigDecimal("10000.50")))

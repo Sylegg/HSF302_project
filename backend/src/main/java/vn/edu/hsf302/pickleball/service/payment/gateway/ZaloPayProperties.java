@@ -10,12 +10,16 @@ public class ZaloPayProperties {
     private String key2 = "";
     private String createOrderUrl = "https://sb-openapi.zalopay.vn/v2/create";
     private String queryOrderUrl = "https://sb-openapi.zalopay.vn/v2/query";
+    private String refundUrl = "https://sb-openapi.zalopay.vn/v2/refund";
+    private String queryRefundUrl = "https://sb-openapi.zalopay.vn/v2/query_refund";
     private String callbackUrl = "";
     private String redirectUrl = "http://localhost:5173/payment/result";
+    /** Dev-only. When the sandbox does not confirm, an admin confirmation is stored as a local success. */
+    private boolean simulateRefundSuccess;
 
     public boolean enabled() {
         return appId > 0 && present(key1) && present(key2) && present(createOrderUrl) && present(queryOrderUrl)
-                && present(callbackUrl) && present(redirectUrl);
+                && present(refundUrl) && present(queryRefundUrl) && present(callbackUrl) && present(redirectUrl);
     }
 
     private static boolean present(String value) { return value != null && !value.isBlank(); }
@@ -30,8 +34,14 @@ public class ZaloPayProperties {
     public void setCreateOrderUrl(String createOrderUrl) { this.createOrderUrl = createOrderUrl; }
     public String getQueryOrderUrl() { return queryOrderUrl; }
     public void setQueryOrderUrl(String queryOrderUrl) { this.queryOrderUrl = queryOrderUrl; }
+    public String getRefundUrl() { return refundUrl; }
+    public void setRefundUrl(String refundUrl) { this.refundUrl = refundUrl; }
+    public String getQueryRefundUrl() { return queryRefundUrl; }
+    public void setQueryRefundUrl(String queryRefundUrl) { this.queryRefundUrl = queryRefundUrl; }
     public String getCallbackUrl() { return callbackUrl; }
     public void setCallbackUrl(String callbackUrl) { this.callbackUrl = callbackUrl; }
     public String getRedirectUrl() { return redirectUrl; }
     public void setRedirectUrl(String redirectUrl) { this.redirectUrl = redirectUrl; }
+    public boolean isSimulateRefundSuccess() { return simulateRefundSuccess; }
+    public void setSimulateRefundSuccess(boolean simulateRefundSuccess) { this.simulateRefundSuccess = simulateRefundSuccess; }
 }
