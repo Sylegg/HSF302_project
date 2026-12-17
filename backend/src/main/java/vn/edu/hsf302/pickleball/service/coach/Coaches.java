@@ -39,7 +39,7 @@ public class Coaches {
                 SELECT coach_id FROM dbo.coach WHERE branch_id = ? ORDER BY coach_id
                 OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
                 """, Long.class, branch, (long) query.page() * query.size(), query.size());
-        return new PageView<>(ids.stream().map(id -> read(branch, id)).toList(), query.page(), query.size(), total);
+        return new PageView<>(ids.stream().map(id -> read(branch, id, actor)).toList(), query.page(), query.size(), total);
     }
 
     /** Trả danh sách HLV đang hoạt động cho biểu mẫu đặt sân. */
@@ -80,9 +80,41 @@ public class Coaches {
                     UPDATE dbo.coach SET name = ?, coach_status = ?, current_hourly_price = ? WHERE coach_id = ?
                     """, request.name().strip(), request.coachStatus(), request.hourlyPrice(), coach);
         }
-        jdbc.update("UPDATE dbo.coach SET bio=?, specialization=?, experience_years=? WHERE coach_id=?",
-                request.bio(), request.specialization(), request.experienceYears(), coach);
-        return read(branch, coach);
+        jdbc.update("UPDATE dbo.coach SET bio=?, specialization=?, experience_years=?, share_pct=COALESCE(?,share_pct) WHERE coach_id=?",
+                request.bio(), request.specialization(), request.experienceYears(), request.sharePct(), coach);
+        return read(branch, coach, actor);
+    }
+
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.SERIALIZABLE)
+    public void transfer(Actor actor, long branch, long coach, long destination) {
+        requireScope(actor, branch, true);
+        if (branch == destination) throw ContractException.validation("Hãy chọn chi nhánh khác.");
+        if (jdbc.queryForList("""
+                SELECT branch_id FROM dbo.branch WITH (UPDLOCK,HOLDLOCK)
+                WHERE branch_id=? AND operating_status='active'
+                """, Long.class, destination).isEmpty()) {
+            throw ContractException.stateConflict("Chi nhánh nhận không tồn tại hoặc đã ngừng hoạt động.");
+        }
+        lock(branch, coach);
+        if (hasFutureReservations(coach)) {
+            throw ContractException.stateConflict("HLV còn buổi dạy chưa kết thúc hoặc lượt giữ chỗ còn hạn. Vui lòng xử lý lịch trước khi chuyển.");
+        }
+        var hours = venue.hours(destination);
+        var monday = LocalDate.of(2000, 1, 3);
+        for (Hour hour : readHours(coach)) {
+            var day = monday.plusDays(hour.isoWeekday() - 1L);
+            if (!VenueStore.covers(hours, new VenueSlot(day.atTime(hour.openTime()), day.atTime(hour.closeTime())))) {
+                String weekday = hour.isoWeekday() == 7 ? "Chủ nhật" : "Thứ " + (hour.isoWeekday() + 1);
+                throw ContractException.stateConflict(weekday + " " + hour.openTime() + " – " + hour.closeTime()
+                        + " nằm ngoài giờ mở cửa chi nhánh mới. Hãy chỉnh lịch rảnh trước khi chuyển.");
+            }
+        }
+        if (jdbc.update("UPDATE dbo.coach SET branch_id=? WHERE coach_id=? AND branch_id=?", destination, coach, branch) != 1)
+            throw ContractException.stateConflict("HLV đã đổi chi nhánh. Vui lòng tải lại.");
+        jdbc.update("""
+                INSERT dbo.coach_branch_transfer(coach_id,from_branch_id,to_branch_id,transferred_by)
+                VALUES (?,?,?,?)
+                """, coach, branch, destination, actor.accountId());
     }
 
     /** Thay lịch tuần sau khi kiểm khoảng giao nhau và bảo toàn lượt đã giữ. */
@@ -91,7 +123,7 @@ public class Coaches {
         requireScope(actor, branch, false);
         lock(branch, coach);
         replaceAvailability(coach, validatedHours(input));
-        return read(branch, coach);
+        return read(branch, coach, actor);
     }
 
     public List<Hour> ownAvailability(long account, Long coach) {
@@ -197,12 +229,12 @@ public class Coaches {
                 row.getTime(3).toLocalTime()), coach);
     }
 
-    private CoachView read(long branch, long coach) {
+    private CoachView read(long branch, long coach, Actor actor) {
         var slots = readHours(coach);
         return jdbc.query("""
-                SELECT name, current_hourly_price, coach_status,bio,specialization,experience_years,(SELECT account_status FROM dbo.account a WHERE a.coach_id=coach.coach_id) linked FROM dbo.coach WHERE branch_id = ? AND coach_id = ?
+                SELECT name, current_hourly_price, coach_status,bio,specialization,experience_years,(SELECT account_status FROM dbo.account a WHERE a.coach_id=coach.coach_id) linked,share_pct FROM dbo.coach WHERE branch_id = ? AND coach_id = ?
                 """, (row, index) -> new CoachView(Long.toString(coach), Long.toString(branch), row.getString(1),
-                row.getBigDecimal(2).toPlainString(), row.getString(3), slots,row.getString(4),row.getString(5),row.getObject(6,Integer.class),row.getString(7)), branch, coach)
+                row.getBigDecimal(2).toPlainString(), row.getString(3), slots,row.getString(4),row.getString(5),row.getObject(6,Integer.class),row.getString(7),"admin".equals(actor.role()) ? row.getBigDecimal(8) : null), branch, coach)
                 .stream().findFirst().orElseThrow(ContractException::notFound);
     }
 
@@ -217,8 +249,8 @@ public class Coaches {
         }
     }
 
-    public record Profile(String name, BigDecimal hourlyPrice, String coachStatus,@jakarta.validation.constraints.Size(max=1000) String bio,@jakarta.validation.constraints.Size(max=160) String specialization,@jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(80) Integer experienceYears) {}
+    public record Profile(String name, BigDecimal hourlyPrice, String coachStatus,@jakarta.validation.constraints.Size(max=1000) String bio,@jakarta.validation.constraints.Size(max=160) String specialization,@jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(80) Integer experienceYears, @jakarta.validation.constraints.DecimalMin("0") @jakarta.validation.constraints.DecimalMax("100") @jakarta.validation.constraints.Digits(integer=3,fraction=2) BigDecimal sharePct) {}
     public record Hour(int isoWeekday, LocalTime openTime, LocalTime closeTime) {}
     public record CoachOption(String coachId, String name,String bio,String specialization,Integer experienceYears,String hourlyPrice) {}
-    public record CoachView(String coachId, String branchId, String name, String hourlyPrice, String coachStatus, List<Hour> slots,String bio,String specialization,Integer experienceYears,String linkedStatus) {}
+    public record CoachView(String coachId, String branchId, String name, String hourlyPrice, String coachStatus, List<Hour> slots,String bio,String specialization,Integer experienceYears,String linkedStatus, BigDecimal sharePct) {}
 }

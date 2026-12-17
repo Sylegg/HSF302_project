@@ -17,7 +17,7 @@ public class CoachPortal {
     public CoachPortal(JdbcTemplate db) { this.db = db; }
     private static final String SOURCE = """
          FROM dbo.coach_reservation r JOIN dbo.booking b ON b.booking_id=r.booking_id
-         JOIN dbo.coach c ON c.coach_id=r.coach_id AND c.branch_id=b.branch_id
+         -- Chi nhánh của buổi dạy được xác định theo đơn đặt sân.
          JOIN dbo.branch br ON br.branch_id=b.branch_id
          OUTER APPLY (SELECT CASE WHEN MIN(ord.currency)=MAX(ord.currency) THEN MIN(ord.currency) END currency
                       FROM dbo.order_item item JOIN dbo.orders ord ON ord.order_id=item.order_id
@@ -26,9 +26,9 @@ public class CoachPortal {
          WHERE r.coach_id=?
          """;
     private static final String PERIOD = " AND r.starts_at>=? AND r.starts_at<? ";
-    private static final String ACTIVE=" AND r.reservation_status='confirmed' AND b.booking_status IN ('confirmed','checked_in') ";
-    private static final String DONE=" AND r.reservation_status='completed' AND b.booking_status='completed' ";
-    private static final String HISTORY=" AND (r.reservation_status='cancelled' OR (r.reservation_status='completed' AND b.booking_status='completed')) ";
+    private static final String ACTIVE=" AND r.reservation_status='confirmed' AND b.booking_status IN ('confirmed','checked_in') AND r.ends_at>SYSUTCDATETIME() ";
+    private static final String DONE=" AND r.reservation_status='completed' AND b.booking_status IN ('checked_in','completed') ";
+    private static final String HISTORY=" AND ((r.reservation_status='confirmed' AND r.ends_at<=SYSUTCDATETIME()) OR r.reservation_status='cancelled' OR r.reservation_status='completed') ";
     private static final String FIELDS="""
         SELECT CONVERT(varchar,r.coach_reservation_id) reservationId,CONVERT(varchar,b.booking_id) bookingId,
             br.name branchName,CONVERT(varchar(23),r.starts_at,126)+'Z' startsAt,CONVERT(varchar(23),r.ends_at,126)+'Z' endsAt,
@@ -47,6 +47,24 @@ public class CoachPortal {
         if(from.isAfter(to)||from.plusYears(1).isBefore(to)||from.getYear()<1||to.getYear()>9998)
             throw ContractException.validation("Khoảng ngày không hợp lệ.");
     }
+    /** Lịch gần đây chỉ thuộc hồ sơ đang đăng nhập, không trả thông tin khách. */
+    public List<Map<String,Object>> updates(long coach) {
+        return db.queryForList("""
+                SELECT TOP 8 CONVERT(varchar,h.booking_history_id) id,CONVERT(varchar,b.booking_id) booking,
+                  h.event_kind kind,CONVERT(varchar,DATEADD(hour,7,h.happened_at),126) happened,
+                  CONVERT(varchar,DATEADD(hour,7,r.starts_at),126) starts,
+                  CONVERT(varchar,DATEADD(hour,7,r.ends_at),126) ends
+                FROM dbo.coach_reservation r JOIN dbo.booking b ON b.booking_id=r.booking_id
+                CROSS APPLY (SELECT TOP 1 booking_history_id,event_kind,happened_at FROM dbo.booking_history
+                  WHERE booking_id=b.booking_id AND (event_kind IN
+                    ('confirmed','coach_added','coach_changed','rescheduled','cancelled','no_show','coach_ended','checked_out')
+                    OR (event_kind='created' AND b.collection_mode='at_venue'))
+                  ORDER BY happened_at DESC,booking_history_id DESC) h
+                WHERE r.coach_id=? AND r.reservation_status IN ('confirmed','completed','cancelled')
+                ORDER BY h.happened_at DESC,h.booking_history_id DESC
+                """,coach);
+    }
+
     public Object next(long coach) {
         return db.queryForList(FIELDS+SOURCE+ACTIVE+" AND r.starts_at>=SYSUTCDATETIME() ORDER BY r.starts_at,r.coach_reservation_id OFFSET 0 ROWS FETCH NEXT 1 ROW ONLY",coach);
     }
@@ -70,7 +88,8 @@ public class CoachPortal {
                     CONVERT(varchar(40),SUM(CASE WHEN currency IS NOT NULL THEN COALESCE(fee,0) ELSE 0 END)) knownFeeTotal,
                     SUM(CASE WHEN fee IS NULL OR currency IS NULL THEN 1 ELSE 0 END) missingFeeCount
                 FROM (SELECT LEFT(CONVERT(char(10),DATEADD(hour,7,r.starts_at),23),?) period,
-                    o.currency,r.confirmed_fee fee,DATEDIFF(minute,r.starts_at,r.ends_at) minutes
+                    o.currency,CASE WHEN b.booking_status='completed' THEN r.confirmed_fee ELSE 0 END fee,
+                    (SELECT actualMinutes FROM dbo.coach_earnings e WHERE e.rid=r.coach_reservation_id) minutes
                 """+SOURCE+PERIOD+DONE+") x GROUP BY period,currency ORDER BY period,currency",length,coach,utc(from),utc(to.plusDays(1)));
     }
 
@@ -78,7 +97,12 @@ public class CoachPortal {
         return db.queryForMap("""
                 SELECT a.display_name displayName,c.name coachName,b.name branchName,c.bio,c.specialization,
                     c.experience_years experienceYears,CONVERT(varchar,c.coach_id) coachId,
-                    c.current_hourly_price hourlyPrice,a.phone_normalized phone,a.email_normalized email
+                    c.current_hourly_price hourlyPrice,a.phone_normalized phone,a.email_normalized email,
+                    (SELECT TOP 1 CONCAT(period,' · ',CONVERT(varchar,amount)) FROM dbo.coach_batch
+                     WHERE coach_id=c.coach_id AND paid_at IS NOT NULL ORDER BY paid_at DESC) lastPayout,
+                    (SELECT TOP 1 CONCAT(CASE decision WHEN 'approved' THEN N'Đã duyệt giá mới'
+                       WHEN 'rejected' THEN N'Từ chối đề xuất giá' ELSE N'Đã kiểm tra thù lao' END,N' · ',reply)
+                     FROM dbo.coach_request WHERE coach_id=c.coach_id AND decision IS NOT NULL ORDER BY decided_at DESC) lastReply
                 FROM dbo.account a JOIN dbo.coach c ON c.coach_id=a.coach_id JOIN dbo.branch b ON b.branch_id=c.branch_id
                 WHERE a.account_id=? AND a.role='coach' AND a.account_status='active' AND c.coach_status='active'
                 """,accountId);

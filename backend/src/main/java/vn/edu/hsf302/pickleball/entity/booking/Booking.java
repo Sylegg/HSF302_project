@@ -122,7 +122,7 @@ public class Booking {
     }
 
     public boolean isWithinCheckInWindow(LocalDateTime nowUtc) {
-        return !isPastNoShowDeadline(nowUtc);
+        return !nowUtc.isBefore(getStartsAt().minus(BookingPolicy.CHECK_IN_EARLY)) && !isPastNoShowDeadline(nowUtc);
     }
 
     public boolean isPastNoShowDeadline(LocalDateTime nowUtc) {
@@ -141,13 +141,14 @@ public class Booking {
     }
 
     public void markCheckedIn(LocalDateTime nowUtc) {
-        require(status == BookingStatus.CONFIRMED, "check-in");
+        require(status == BookingStatus.CONFIRMED && isWithinCheckInWindow(nowUtc), "check-in");
         status = BookingStatus.CHECKED_IN;
         checkedInAt = Utc.in(nowUtc);
     }
 
     public void markCheckedOut(LocalDateTime nowUtc) {
-        require(status == BookingStatus.CHECKED_IN, "check-out");
+        require(status == BookingStatus.CHECKED_IN && !nowUtc.isBefore(getStartsAt())
+                && getCheckedInAt() != null && !nowUtc.isBefore(getCheckedInAt()), "check-out");
         status = BookingStatus.COMPLETED;
         checkedOutAt = Utc.in(nowUtc);
     }

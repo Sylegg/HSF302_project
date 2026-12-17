@@ -35,6 +35,7 @@ export type OfferingRecord = {
 };
 
 export type OrderItemRecord = {
+  coachReservationId?: Id | number | null;
   id: Id | number;
   itemKind: string;
   serviceName?: string | null;
@@ -177,9 +178,10 @@ export function toOrder(order: OrderRecord, offerings: OfferingRecord[] = []): L
       } as Record<string, string>)[item.itemKind] || 'Dịch vụ',
       type: itemType,
       serviceId: offeringId,
+      coachReservationId: item.coachReservationId == null ? undefined : String(item.coachReservationId),
       quantity,
       returnedQuantity: itemType === 'rent' ? returnedQuantity : undefined,
-      unit: offering?.unitLabel || 'đơn vị',
+      unit: itemType === 'court' ? 'lượt sân' : itemType === 'coach' ? 'lượt dạy' : offering?.unitLabel || 'đơn vị',
       unitPrice: nonNegativeAmount(item.unitPrice, 'đơn giá'),
       subtotal: nonNegativeAmount(item.lineAmount, 'thành tiền'),
       fulfillmentStatus,
@@ -205,7 +207,8 @@ export function toOrder(order: OrderRecord, offerings: OfferingRecord[] = []): L
     customerName: order.customerName?.trim() || order.serviceGuestName?.trim() ||
       (order.customerAccountId == null ? 'Khách tại sân' : 'Chưa có tên khách'),
     customerPhone: order.customerPhone || order.serviceGuestPhone || '',
-    createdAt: order.createdAt.slice(0, 19).replace('T', ' ').replace(/^(\d{4})-(\d{2})-(\d{2})/, '$3/$2/$1'),
+    createdAt: new Date(/(Z|[+-]\d\d:\d\d)$/.test(order.createdAt) ? order.createdAt : order.createdAt + 'Z')
+      .toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hourCycle: 'h23' }),
     items,
     subtotal: items.reduce((sum, item) => sum + (item.fulfillmentStatus === 'cancelled' ? 0 : item.subtotal), 0),
     voucherDiscount: nonNegativeAmount(order.voucherDiscount ?? 0, 'giảm giá voucher'),

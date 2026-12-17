@@ -37,7 +37,7 @@ export function useRemote<T>(path: string | null, load: (path: string, signal: A
     loading: pending && displayed?.data === undefined, refreshing: pending && displayed?.data !== undefined, refresh };
 }
 
-export const useList = <T,>(path: string | null) => useRemote<T[]>(path, list);
+export const useList = <T,>(path: string | null, keepPrevious=false) => useRemote<T[]>(path, list,0,keepPrevious);
 export const useJson = <T,>(path: string | null, selection?: number | string, keepPrevious?: boolean) =>
   useRemote<T>(path, getJson, selection, keepPrevious);
 function getJson<T>(path: string, signal: AbortSignal) {

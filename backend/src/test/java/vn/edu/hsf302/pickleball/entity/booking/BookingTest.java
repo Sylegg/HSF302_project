@@ -57,9 +57,20 @@ class BookingTest {
     }
 
     @Test
+    void rejectsPrematureArrivalAndCheckoutButAllowsEarlyDeparture() {
+        var b=booking(BookingStatus.CONFIRMED);
+        assertThatThrownBy(()->b.markCheckedIn(START.minusMinutes(16))).isInstanceOf(IllegalStateTransitionException.class);
+        b.markCheckedIn(START.minusMinutes(15));
+        assertThatThrownBy(()->b.markCheckedOut(START.minusMinutes(1))).isInstanceOf(IllegalStateTransitionException.class);
+        b.markCheckedOut(START.plusMinutes(20));
+        assertThat(b.getCheckedOutAt()).isEqualTo(START.plusMinutes(20));
+    }
+
+    @Test
     void checkInAllowsEarlyArrivalUntilTheNoShowDeadline() {
         var b = booking(BookingStatus.CONFIRMED);
-        assertThat(b.isWithinCheckInWindow(START.minusHours(2))).isTrue();
+        assertThat(b.isWithinCheckInWindow(START.minusHours(2))).isFalse();
+        assertThat(b.isWithinCheckInWindow(START.minusMinutes(15).minusSeconds(1))).isFalse();
         assertThat(b.isWithinCheckInWindow(START.minusMinutes(15))).isTrue();
         assertThat(b.isWithinCheckInWindow(START.plusMinutes(15))).isTrue();
         assertThat(b.isWithinCheckInWindow(START.plusMinutes(16))).isFalse();

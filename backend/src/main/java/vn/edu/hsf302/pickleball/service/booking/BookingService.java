@@ -452,7 +452,7 @@ public class BookingService {
         }
         if (!booking.isWithinCheckInWindow(now)) {
             throw ContractException.conflict("CHECK_IN_WINDOW",
-                    "Đã quá 15 phút kể từ giờ bắt đầu. Không thể check-in cho lịch này.");
+                    "Chỉ check-in từ 15 phút trước đến 15 phút sau giờ bắt đầu.");
         }
         if (!orders.find(booking.getId()).map(OrderBookingPort.OrderInfo::collected).orElse(false)) {
             throw ContractException.conflict("PAYMENT_REQUIRED", "Cần thu đủ tiền sân trước khi check-in.");
@@ -505,6 +505,33 @@ public class BookingService {
         return views.view(booking, actor, true);
     }
 
+    private void requireHandover(Booking booking, LocalDateTime now) {
+        if (booking.getStatus() != BookingStatus.CHECKED_IN || now.isBefore(booking.getStartsAt())
+                || sql.queryForObject("""
+                    SELECT COUNT(*) FROM dbo.court_allocation
+                    WHERE booking_id=? AND allocation_status='in_use'
+                    """, Integer.class, booking.getId()) != booking.getRequestedCourtCount()) {
+            throw ContractException.stateConflict("Chỉ có thể kết thúc sau khi đã bàn giao đủ sân cho khách.");
+        }
+    }
+
+    public BookingView endCoach(Actor actor, long branchId, long bookingId, long reservationId) {
+        requireOperator(actor, branchId);
+        var locked = lock(bookingId, List.of());
+        var booking = inBranch(locked.booking(), branchId);
+        var now = locked.decision().nowUtc();
+        requireHandover(booking, now);
+        int changed = sql.update("""
+            UPDATE dbo.coach_reservation SET ended_at=?, reservation_status='completed'
+            WHERE booking_id=? AND coach_reservation_id=? AND reservation_status='confirmed'
+              AND starts_at<=? AND ends_at>? AND ended_at IS NULL
+            """,now,bookingId,reservationId,now,now);
+        if (changed != 1) throw ContractException.stateConflict("Lượt HLV chưa bắt đầu hoặc đã kết thúc.");
+        histories.save(new BookingHistory(bookingId,actor.accountId(),"coach_ended",now,
+                booking.getStatus(),booking.getStatus(),"Kết thúc sớm lượt HLV #" + reservationId));
+        return views.view(booking,actor,true);
+    }
+
     /** Hoàn tất buổi và các lượt thuê HLV đã xác nhận. */
     public BookingView checkOut(Actor actor, long branchId, long bookingId) {
         requireOperator(actor, branchId);
@@ -513,8 +540,13 @@ public class BookingService {
         var now = locked.decision().nowUtc();
         if (booking.getStatus() == BookingStatus.COMPLETED) return views.view(booking, actor, true);
         var before = booking.getStatus();
+        requireHandover(booking, now);
         transition(() -> booking.markCheckedOut(now));
-        coaches.transition(booking.getId(), "confirmed", "completed");
+        sql.update("""
+                UPDATE dbo.coach_reservation SET reservation_status='completed', hold_expires_at=NULL,
+                    ended_at=CASE WHEN ends_at>? THEN ? ELSE ends_at END
+                WHERE booking_id=? AND reservation_status='confirmed'
+                """,now,now,bookingId);
         schedule.release(locked.decision(), locked.allocationIds());
         orders.markCompleted(booking.getId());
         histories.save(new BookingHistory(booking.getId(), actor.accountId(), BookingEvents.CHECKED_OUT, now, before,
