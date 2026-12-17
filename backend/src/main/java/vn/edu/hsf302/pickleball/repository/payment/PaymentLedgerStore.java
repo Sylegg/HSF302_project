@@ -73,6 +73,41 @@ public class PaymentLedgerStore {
 
     // ------------------------------------------------------------------ orders
 
+    public Optional<String> customerEmail(long orderId) {
+        return sql.query("""
+                SELECT a.email_normalized FROM dbo.orders o
+                JOIN dbo.account a ON a.account_id = o.customer_account_id
+                WHERE o.order_id = ? AND a.email_normalized IS NOT NULL AND a.email_normalized <> ''
+                """, (row, index) -> row.getString(1), orderId).stream().findFirst();
+    }
+
+    /** Court type, add-on services and coach lines on the order, in a stable order. */
+    public String serviceNames(long orderId) {
+        var names = sql.query("""
+                SELECT name FROM (
+                    SELECT ct.name AS name, 1 AS sort_key
+                    FROM dbo.orders o
+                    JOIN dbo.booking b ON b.booking_id = o.booking_id
+                    JOIN dbo.court_type ct ON ct.court_type_id = b.court_type_id
+                    WHERE o.order_id = ?
+                    UNION
+                    SELECT s.name, 2
+                    FROM dbo.order_item i
+                    JOIN dbo.branch_service_offering bso
+                      ON bso.branch_service_offering_id = i.branch_service_offering_id
+                    JOIN dbo.service s ON s.service_id = bso.service_id
+                    WHERE i.order_id = ?
+                    UNION
+                    SELECT N'Huấn luyện viên ' + c.name, 3
+                    FROM dbo.order_item i
+                    JOIN dbo.coach_reservation r ON r.coach_reservation_id = i.coach_reservation_id
+                    JOIN dbo.coach c ON c.coach_id = r.coach_id
+                    WHERE i.order_id = ?
+                ) names ORDER BY sort_key, name
+                """, (row, index) -> row.getString(1), orderId, orderId, orderId);
+        return names.isEmpty() ? "Dịch vụ đã thanh toán" : String.join(", ", names);
+    }
+
     public Optional<OrderRow> findOrder(long orderId) {
         return sql.query("SELECT " + ORDER_COLUMNS + " FROM dbo.orders WHERE order_id = ?", PaymentLedgerStore::order,
                 orderId).stream().findFirst();
@@ -364,6 +399,39 @@ public class PaymentLedgerStore {
                 """, Long.class, orderId, receiptId, requestedAmount, currency, source, reason);
     }
 
+    /** A ZaloPay collection is refunded by the gateway, not by a cash or transfer payout. */
+    public boolean assignZaloPayRefund(long refundId) {
+        return sql.update("""
+                UPDATE dbo.financial_transaction
+                SET payout_method = 'legacy_gateway', provider_scope = 'zalopay'
+                WHERE financial_transaction_id = ? AND flow_kind = 'refund'
+                  AND payout_method = 'cash' AND provider_scope IS NULL
+                  AND approved_at IS NULL AND completed_at IS NULL AND verification_status <> 'rejected'
+                """, refundId) == 1;
+    }
+
+    public boolean rejectUnsentZaloPay(long refundId, long actorId, String reason) {
+        return sql.update("""
+                UPDATE dbo.financial_transaction
+                SET processed_by = ?, processed_at = CONVERT(datetime2(3), SYSUTCDATETIME()),
+                    rejection_reason = ?, verification_status = 'rejected', reconciliation_status = 'reconciled'
+                WHERE financial_transaction_id = ? AND flow_kind = 'refund'
+                  AND payout_method = 'legacy_gateway' AND provider_scope = 'zalopay'
+                  AND evidence_reference IS NULL AND approved_at IS NULL AND completed_at IS NULL
+                  AND verification_status <> 'rejected'
+                """, actorId, reason, refundId) == 1;
+    }
+
+    public boolean rememberZaloPayRefund(long refundId, String evidence) {
+        return sql.update("""
+                UPDATE dbo.financial_transaction
+                SET evidence_reference = ?
+                WHERE financial_transaction_id = ? AND flow_kind = 'refund' AND completed_at IS NULL
+                  AND payout_method = 'legacy_gateway' AND provider_scope = 'zalopay'
+                  AND (evidence_reference IS NULL OR evidence_reference = ?)
+                """, evidence, refundId, evidence) == 1;
+    }
+
     public Pickup pickup(long branchId, boolean enabled) {
         return sql.queryForObject("SELECT name,address FROM dbo.branch WHERE branch_id=?",
                 (r,i) -> new Pickup(r.getString(1), r.getString(2), enabled), branchId);
@@ -455,6 +523,31 @@ public class PaymentLedgerStore {
 
     public long countRefunds() {
         return sql.queryForObject("SELECT COUNT(*) FROM dbo.financial_transaction WHERE flow_kind = 'refund'", Long.class);
+    }
+
+    public List<TransactionRow> refundsForBranch(long branchId, int page, int size) {
+        return sql.query("SELECT " + prefixedTransactions() + """
+                 FROM dbo.financial_transaction f
+                 JOIN dbo.orders o ON o.order_id = f.context_order_id
+                 WHERE f.flow_kind = 'refund' AND o.branch_id = ?
+                 ORDER BY f.recorded_at DESC, f.financial_transaction_id DESC
+                 OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
+                """, PaymentLedgerStore::transaction, branchId, page * size, size);
+    }
+
+    public long countRefundsForBranch(long branchId) {
+        return sql.queryForObject("""
+                SELECT COUNT(*) FROM dbo.financial_transaction f
+                JOIN dbo.orders o ON o.order_id = f.context_order_id
+                WHERE f.flow_kind = 'refund' AND o.branch_id = ?
+                """, Long.class, branchId);
+    }
+
+    private static String prefixedTransactions() {
+        return java.util.Arrays.stream(TRANSACTION_COLUMNS.split(","))
+                .map(column -> "f." + column.strip())
+                .reduce((left, right) -> left + ", " + right)
+                .orElseThrow();
     }
 
     public LocalDateTime nowUtc() {

@@ -25,6 +25,17 @@ public final class ZaloPaySigner {
         return hmacSha256(key1, appId + "|" + appTransId + "|" + key1);
     }
 
+    /** {@code app_id|zp_trans_id|amount|description|timestamp}. No refund fee is sent. */
+    public static String refundMac(String key1, int appId, String zpTransId, long amount, String description,
+                                   long timestamp) {
+        return hmacSha256(key1, appId + "|" + zpTransId + "|" + amount + "|" + description + "|" + timestamp);
+    }
+
+    /** {@code app_id|m_refund_id|timestamp}. */
+    public static String queryRefundMac(String key1, int appId, String merchantRefundId, long timestamp) {
+        return hmacSha256(key1, appId + "|" + merchantRefundId + "|" + timestamp);
+    }
+
     /** HMAC-SHA256 of the raw callback {@code data} string. */
     public static String callbackMac(String key2, String data) {
         return hmacSha256(key2, data == null ? "" : data);
