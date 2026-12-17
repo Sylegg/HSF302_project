@@ -1,3 +1,4 @@
+import { WeeklyAvailabilityEditor } from './WeeklyAvailabilityEditor';
 import { AvatarEditor } from './CoachPortalPage';
 import { useState, type FormEvent } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -7,7 +8,6 @@ import { Access, DataPanel, Notice, useList, useWrite } from './tv2/Shared';
 import { OperatorBranch } from './tv2/Operations';
 
 type Profile = { coachId: string; name: string; coachStatus: 'active' | 'inactive'; hourlyPrice: string; slots: Hour[]; bio: string; specialization:string; experienceYears:number; linkedStatus:string|null };
-const weekdays = ['Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy', 'Chủ nhật'];
 
 /** Mở trang hồ sơ hoặc lịch HLV theo vai trò của phiên hiện tại. */
 export function LiveCoachesPage() {
@@ -86,41 +86,10 @@ function Coaches({ branch, admin }: { branch: string; admin: boolean }) {
         </form>}
         {challenge?.devOtp && <p role="status">OTP dev cho {challenge.email}: <strong>{challenge.devOtp}</strong></p>}
       </section>}
-      {!adding && coach && <Availability key={branch + ':' + coach.coachId} coach={coach} branch={branch} refresh={profiles.refresh} />}
+      {!adding && coach && <WeeklyAvailabilityEditor key={branch + ':' + coach.coachId}
+        initialSlots={coach.slots} title={'Lịch khả dụng của ' + coach.name}
+        onSave={slots => api(opsBranch(branch) + '/coaches/' + coach.coachId + '/availability', 'PUT', { slots })}
+        onSaved={profiles.refresh} />}
     </DataPanel>
   </div>;
-}
-
-/** Sửa và lưu danh sách khung khả dụng theo tuần. */
-function Availability({ coach, branch, refresh }: { coach: Profile; branch: string; refresh: () => void }) {
-  const [slots, setSlots] = useState(coach.slots);
-  const save = useWrite();
-
-  /** Thay một khung giờ trong biểu mẫu trước khi lưu. */
-  function update(index: number, slot: Hour) {
-    setSlots(previous => previous.map((existing, current) => current === index ? slot : existing));
-  }
-
-  /** Ghi toàn bộ khung khả dụng đã chỉnh sửa lên REST. */
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void save.write(() => api(opsBranch(branch) + '/coaches/' + coach.coachId + '/availability', 'PUT', { slots }), refresh);
-  }
-
-  return <form onSubmit={submit} className="card-surface space-y-3 p-4">
-    <h2 className="font-semibold">Lịch khả dụng của {coach.name}</h2>
-    {slots.map((slot, index) => <div key={index} className="flex flex-wrap items-end gap-3">
-      <SelectInput label="Ngày" value={String(slot.isoWeekday)} options={weekdays.map((label, day) => ({ label, value: String(day + 1) }))}
-        onChange={event => update(index, { ...slot, isoWeekday: Number(event.target.value) })} />
-      <TextInput label="Bắt đầu" type="time" value={slot.openTime} required onChange={event => update(index, { ...slot, openTime: event.target.value })} />
-      <TextInput label="Kết thúc" type="time" value={slot.closeTime} required onChange={event => update(index, { ...slot, closeTime: event.target.value })} />
-      <Button type="button" variant="secondary" onClick={() => setSlots(previous => previous.filter((_, current) => current !== index))}>Bỏ khung</Button>
-    </div>)}
-    <Notice error={save.error} />
-    <div className="flex flex-wrap gap-2">
-      <Button type="button" variant="secondary" onClick={() => setSlots(previous => [...previous,
-        { isoWeekday: 1, openTime: '08:00', closeTime: '12:00' }])}>Thêm khung</Button>
-      <Button type="submit" loading={save.pending}>Lưu lịch</Button>
-    </div>
-  </form>;
 }

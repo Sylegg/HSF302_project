@@ -10,13 +10,18 @@ import vn.edu.hsf302.pickleball.dto.account.AccountApi.RegisterRequest;
 import vn.edu.hsf302.pickleball.service.account.AccountServiceImpl;
 import vn.edu.hsf302.pickleball.service.coach.CoachPortal;
 import java.time.LocalDate;
+import java.util.List;
+import vn.edu.hsf302.pickleball.service.coach.Coaches;
 
 @RestController
 @RequestMapping("/api/v1")
 public class CoachPortalController {
     private final CoachPortal portal;
     private final AccountServiceImpl accounts;
-    CoachPortalController(CoachPortal portal, AccountServiceImpl accounts) {
+    private final Coaches coaches;
+
+    CoachPortalController(CoachPortal portal, AccountServiceImpl accounts, Coaches coaches) {
+        this.coaches = coaches;
         this.portal = portal;
         this.accounts = accounts;
     }
@@ -37,6 +42,18 @@ public class CoachPortalController {
     Object update(@AuthenticationPrincipal AccountPrincipal user,@Valid @RequestBody Profile profile) {
         return portal.updateProfile(user.accountId(), user.coachId(), profile.displayName(), profile.bio(),
                 profile.specialization(), profile.experienceYears());
+    }
+
+    record Availability(List<Coaches.Hour> slots) {}
+
+    @GetMapping("/coach/me/availability")
+    Availability availability(@AuthenticationPrincipal AccountPrincipal user) {
+        return new Availability(coaches.ownAvailability(user.accountId(), user.coachId()));
+    }
+
+    @PutMapping("/coach/me/availability")
+    Availability updateAvailability(@AuthenticationPrincipal AccountPrincipal user, @RequestBody Availability request) {
+        return new Availability(coaches.updateOwnAvailability(user.accountId(), user.coachId(), request.slots()));
     }
 
     @GetMapping("/coach/me/sessions")

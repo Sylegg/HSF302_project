@@ -105,6 +105,71 @@ class BookingLifecycleSqlServerTest {
         assertThat(portal.stats(coach,day,day,"day")).isEmpty();
     }
 
+    @Autowired vn.edu.hsf302.pickleball.service.coach.Coaches coaches;
+
+    @Test
+    void coachAvailabilityValidatesWeeklyHoursAndOwnership() {
+        var self = availabilityCoach();
+        var other = availabilityCoach();
+        var monday = coachingHours(1, "09:00", "12:00");
+        assertThat(coaches.updateOwnAvailability(self.account(), self.coach(), List.of(monday)))
+                .containsExactly(monday);
+        assertThatThrownBy(() -> coaches.ownAvailability(self.account(), other.coach()))
+                .isInstanceOf(ContractException.class);
+        assertThatThrownBy(() -> coaches.updateOwnAvailability(self.account(), other.coach(), List.of()))
+                .isInstanceOf(ContractException.class);
+        assertThatThrownBy(() -> coaches.updateOwnAvailability(self.account(), self.coach(),
+                List.of(monday, coachingHours(1, "10:00", "13:00")))).hasMessageContaining("chồng nhau");
+        assertThatThrownBy(() -> coaches.updateOwnAvailability(self.account(), self.coach(),
+                List.of(coachingHours(1, "06:00", "09:00")))).hasMessageContaining("giờ hoạt động");
+        assertThat(coaches.ownAvailability(self.account(), self.coach())).containsExactly(monday);
+    }
+
+    @Test
+    void coachAvailabilityProtectsConfirmedAndUnexpiredHeldReservations() {
+        var self = availabilityCoach();
+        var confirmedDay = today.plusDays(1);
+        var heldDay = today.plusDays(2);
+        var confirmedHours = coachingHours(confirmedDay.getDayOfWeek().getValue(), "09:00", "11:00");
+        var heldHours = coachingHours(heldDay.getDayOfWeek().getValue(), "09:00", "11:00");
+        coaches.updateOwnAvailability(self.account(), self.coach(), List.of(confirmedHours, heldHours));
+        bookCoach(self.coach(), confirmedDay, "at_venue");
+        var held = bookCoach(self.coach(), heldDay, "online");
+        assertThatThrownBy(() -> coaches.updateOwnAvailability(self.account(), self.coach(), List.of(heldHours)))
+                .hasMessageContaining("lượt thuê đang có hiệu lực");
+        assertThatThrownBy(() -> coaches.updateOwnAvailability(self.account(), self.coach(), List.of(confirmedHours)))
+                .hasMessageContaining("lượt thuê đang có hiệu lực");
+        sql.update("UPDATE dbo.coach_reservation SET hold_expires_at=DATEADD(second,-1,SYSUTCDATETIME()) WHERE booking_id=?", held);
+        assertThat(coaches.updateOwnAvailability(self.account(), self.coach(), List.of(confirmedHours)))
+                .containsExactly(confirmedHours);
+    }
+
+    private AvailabilityCoach availabilityCoach() {
+        long coach = sql.queryForObject("""
+                INSERT dbo.coach(branch_id,name,coach_status,current_hourly_price)
+                OUTPUT inserted.coach_id VALUES (?,N'Weekly availability test','active',100000)
+                """, Long.class, branch);
+        long account = sql.queryForObject("""
+                INSERT dbo.account(role,coach_id,password_hash,account_status)
+                OUTPUT inserted.account_id VALUES ('coach',?,'test','active')
+                """, Long.class, coach);
+        return new AvailabilityCoach(account, coach);
+    }
+
+    private long bookCoach(long coach, LocalDate date, String mode) {
+        var request = new BookingRequest(Long.toString(branch), type, date, "09:00", "11:00", 1, mode,
+                UUID.randomUUID().toString(), new CoachSlotRequest(Long.toString(coach),
+                java.time.LocalTime.of(9, 0), java.time.LocalTime.of(11, 0)));
+        return Long.parseLong(bookings.create(customer, request).bookingId());
+    }
+
+    private static vn.edu.hsf302.pickleball.service.coach.Coaches.Hour coachingHours(int day, String start, String end) {
+        return new vn.edu.hsf302.pickleball.service.coach.Coaches.Hour(day, java.time.LocalTime.parse(start),
+                java.time.LocalTime.parse(end));
+    }
+
+    private record AvailabilityCoach(long account, long coach) {}
+
     @BeforeEach
     void fixture() {
         assertThat(sql.queryForObject("SELECT DB_NAME()", String.class)).isEqualTo("HSF302_Foundation_Test");
