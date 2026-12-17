@@ -87,10 +87,10 @@ public class CoachSchedule implements CoachQuoteReader {
         BigDecimal fee = fee(hourly, slot);
         long id = jdbc.queryForObject("""
                 INSERT dbo.coach_reservation (coach_id, booking_id, starts_at, ends_at, reservation_status,
-                    hold_expires_at, hourly_price_snapshot, confirmed_fee)
-                OUTPUT inserted.coach_reservation_id VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    hold_expires_at, hourly_price_snapshot, confirmed_fee, share_snapshot)
+                OUTPUT inserted.coach_reservation_id SELECT ?, ?, ?, ?, ?, ?, ?, ?, share_pct FROM dbo.coach WHERE coach_id=?
                 """, Long.class, coach, booking.getId(), slot.utcStart(), slot.utcEnd(),
-                deadline == null ? "confirmed" : "held", deadline, hourly, fee);
+                deadline == null ? "confirmed" : "held", deadline, hourly, fee, coach);
         return new Reservation(id, fee);
     }
 
@@ -127,6 +127,16 @@ public class CoachSchedule implements CoachQuoteReader {
     /** Gắn HLV vào Booking đã có, tạo Order bổ sung nếu Order chính đã thu. */
     @Transactional
     public void attach(Actor actor, Long routeBranch, long bookingId, long coach, CoachSlotRequest request) {
+        var locked = lockSession(actor, routeBranch, bookingId, coach, coach);
+        var booking = locked.booking();
+        var hourly = locked.hourly();
+        var decision = locked.decision();
+        attachLocked(actor, bookingId, coach, request, booking, hourly, decision);
+    }
+
+    private record LockedSession(Booking booking, BigDecimal hourly, CourtSchedule.Decision decision) {}
+
+    private LockedSession lockSession(Actor actor, Long routeBranch, long bookingId, long coach, long previous) {
         Booking candidate = bookings.findById(bookingId).orElseThrow(ContractException::notFound);
         authorize(actor, routeBranch, candidate);
         var courtIds = jdbc.queryForList("""
@@ -134,6 +144,10 @@ public class CoachSchedule implements CoachQuoteReader {
                 WHERE booking_id = ? AND allocation_status IN ('held', 'allocated', 'in_use')
                 """, Long.class, bookingId);
         var decision = courts.lock(candidate.getBranchId(), List.of(new CourtSchedule.SpecificCourts(courtIds)));
+        if (previous != coach) {
+            jdbc.queryForList("SELECT coach_id FROM dbo.coach WITH (UPDLOCK,HOLDLOCK) WHERE coach_id IN (?,?) ORDER BY coach_id",
+                    Long.class, previous, coach);
+        }
         BigDecimal hourly = lock(candidate.getBranchId(), coach);
         Booking booking = bookings.findByIdForUpdate(bookingId).orElseThrow(ContractException::notFound);
         entities.refresh(booking);
@@ -141,6 +155,11 @@ public class CoachSchedule implements CoachQuoteReader {
         if (booking.getStatus() != BookingStatus.CONFIRMED) {
             throw ContractException.stateConflict("Chỉ gắn thêm HLV cho Booking đã xác nhận.");
         }
+        return new LockedSession(booking, hourly, decision);
+    }
+
+    private void attachLocked(Actor actor, long bookingId, long coach, CoachSlotRequest request,
+                              Booking booking, BigDecimal hourly, CourtSchedule.Decision decision) {
         var interval = slot(booking.getStartsAt(), request);
         var now = decision.nowUtc();
         var prior = jdbc.queryForList("""
@@ -149,6 +168,12 @@ public class CoachSchedule implements CoachQuoteReader {
                 """, Long.class, coach, bookingId, interval.utcStart(), interval.utcEnd());
         if (!prior.isEmpty()) {
             return;
+        }
+        if (!jdbc.queryForList("""
+                SELECT coach_reservation_id FROM dbo.coach_reservation WHERE booking_id = ?
+                AND (reservation_status='confirmed' OR (reservation_status='held' AND hold_expires_at>?))
+                """, Long.class, bookingId, now).isEmpty()) {
+            throw ContractException.stateConflict("Đã có HLV. Vui lòng dùng chức năng đổi HLV.");
         }
         Reservation reservation = reserve(booking, coach, interval, hourly, now, null);
         var order = jdbc.query("""
@@ -165,12 +190,82 @@ public class CoachSchedule implements CoachQuoteReader {
                     """, Long.class, booking.getBranchId(), bookingId, booking.getCustomerAccountId(), actor.accountId(),
                     reservation.fee(), order.currency(), now);
         } else if (List.of("draft", "awaiting_collection").contains(order.status())) {
+            requireUnpaid(orderId);
             jdbc.update("UPDATE dbo.orders SET amount_due = amount_due + ? WHERE order_id = ?", reservation.fee(), orderId);
             booking.priceTotal(booking.getConfirmedTotal().add(reservation.fee()));
         } else {
             throw ContractException.stateConflict("Order không còn nhận thêm phí.");
         }
         addOrderLine(orderId, reservation);
+        jdbc.update("""
+                INSERT dbo.booking_history(booking_id,actor_account_id,event_kind,happened_at)
+                VALUES (?,?,'coach_added',?)
+                """,bookingId,actor.accountId(),now);
+    }
+
+    private void requireUnpaid(long orderId) {
+        if (!jdbc.queryForList("""
+                SELECT order_id FROM dbo.payment_attempt WITH (UPDLOCK,HOLDLOCK) WHERE order_id=?
+                UNION ALL SELECT order_id FROM dbo.order_collection WITH (UPDLOCK,HOLDLOCK) WHERE order_id=?
+                """, Long.class, orderId, orderId).isEmpty()) {
+            throw ContractException.stateConflict("Đã bắt đầu thanh toán. Không thể thay đổi số tiền.");
+        }
+    }
+
+    private record Charge(long order, String status, String kind, LocalDateTime start, LocalDateTime end,
+                          BigDecimal hourly, BigDecimal fee, BigDecimal amount) {}
+
+    @Transactional
+    public void swap(Actor actor, Long branch, long bookingId, long reservation, long previous, long coach,
+                     BigDecimal expectedHourly) {
+        if (previous == coach || expectedHourly == null) throw ContractException.validation("Chọn HLV mới.");
+        var locked = lockSession(actor, branch, bookingId, coach, previous);
+        var booking = locked.booking();
+        var hourly = locked.hourly();
+        var now = jdbc.queryForObject("SELECT SYSUTCDATETIME()", LocalDateTime.class);
+        if (!booking.getStartsAt().isAfter(now) || hourly.compareTo(expectedHourly) != 0)
+            throw ContractException.stateConflict("Buổi chơi đã bắt đầu hoặc giá HLV đã thay đổi. Hãy tải lại.");
+        var charges = jdbc.query("""
+                SELECT o.order_id,o.order_status,o.order_kind,r.starts_at,r.ends_at,
+                       r.hourly_price_snapshot,r.confirmed_fee,i.line_amount
+                FROM dbo.coach_reservation r WITH (UPDLOCK,HOLDLOCK)
+                JOIN dbo.order_item i ON i.coach_reservation_id=r.coach_reservation_id
+                JOIN dbo.orders o WITH (UPDLOCK,HOLDLOCK) ON o.order_id=i.order_id AND o.booking_id=r.booking_id
+                WHERE r.booking_id=? AND r.coach_reservation_id=? AND r.coach_id=?
+                AND r.reservation_status='confirmed' AND i.item_kind='coach_fee'
+                AND i.fulfillment_status<>'cancelled' AND o.order_status IN ('draft','awaiting_collection','collected','completed')
+                """, (r,i) -> new Charge(r.getLong(1),r.getString(2),r.getString(3),
+                r.getTimestamp(4).toLocalDateTime(),r.getTimestamp(5).toLocalDateTime(),
+                r.getBigDecimal(6),r.getBigDecimal(7),r.getBigDecimal(8)), bookingId,reservation,previous);
+        if (charges.size()!=1) throw ContractException.stateConflict("Lượt thuê đã thay đổi. Hãy tải lại.");
+        var charge = charges.getFirst();
+        var slot = new VenueSlot(VenueSlot.local(charge.start()), VenueSlot.local(charge.end()));
+        requireAvailable(coach, slot, now, reservation);
+        var price = fee(hourly, slot);
+        if (charge.fee()==null || charge.hourly()==null || charge.fee().compareTo(charge.amount())!=0)
+            throw ContractException.stateConflict("Cần đối soát phí HLV trước khi đổi.");
+        var delta = price.subtract(charge.fee());
+        if (delta.signum()!=0 || hourly.compareTo(charge.hourly())!=0) {
+            if (List.of("collected","completed").contains(charge.status()))
+                throw ContractException.stateConflict("Đơn đã thu chỉ được đổi HLV ngang giá.");
+            requireUnpaid(charge.order());
+            jdbc.update("""
+                    UPDATE dbo.order_item SET unit_price=?,line_amount=? WHERE order_id=?
+                    AND coach_reservation_id=? AND item_kind='coach_fee' AND fulfillment_status<>'cancelled'
+                    """, price,price,charge.order(),reservation);
+            jdbc.update("UPDATE dbo.orders SET amount_due=amount_due+? WHERE order_id=?", delta,charge.order());
+            if ("principal".equals(charge.kind())) booking.priceTotal(booking.getConfirmedTotal().add(delta));
+        }
+        jdbc.update("""
+                UPDATE dbo.coach_reservation SET coach_id=?, hourly_price_snapshot=?,confirmed_fee=?,
+                    share_snapshot=(SELECT share_pct FROM dbo.coach WHERE coach_id=?)
+                WHERE coach_reservation_id=?
+                """, coach,hourly,price,coach,reservation);
+        jdbc.update("""
+                INSERT dbo.booking_history(booking_id,actor_account_id,event_kind,happened_at,reason)
+                SELECT ?,?,'coach_changed',?,CONCAT(a.name,N' → ',b.name)
+                FROM dbo.coach a CROSS JOIN dbo.coach b WHERE a.coach_id=? AND b.coach_id=?
+                """, bookingId,actor.accountId(),now,previous,coach);
     }
 
     /** Khóa HLV của các lượt đang hoạt động trước khi cập nhật Booking. */

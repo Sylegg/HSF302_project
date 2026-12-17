@@ -164,6 +164,13 @@ public class Account {
         this.emailVerifiedAt = verifiedAt;
     }
 
+    public void requireCoachActivation(String temporaryHash) {
+        if (!"coach".equals(role) || "locked".equals(status)) throw new IllegalStateException();
+        passwordHash = temporaryHash;
+        emailVerifiedAt = null;
+        status = "pending_verification";
+    }
+
     public void changePassword(String newPasswordHash) {
         this.passwordHash = newPasswordHash;
     }

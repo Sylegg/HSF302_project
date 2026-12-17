@@ -42,7 +42,8 @@ export function useSignOut() {
 }
 
 export const ProfileMenu: React.FC = () => {
-  const { role, currentUser, branches, staffAssignedBranchId } = useApp();
+  const { role: appRole, currentUser, branches, staffAssignedBranchId } = useApp();
+  const role = useAccountSession()?.account?.role === 'admin' ? 'Admin' : appRole;
   const { signOut, pending } = useSignOut();
   const liveCustomer = useAccountSession()?.account?.role === 'customer';
   const loyalty = useJson<{ pointsBalance: number }>(liveCustomer ? '/loyalty' : null);
@@ -126,7 +127,7 @@ export const ProfileMenu: React.FC = () => {
           </div>
 
           <div className="p-1.5" onClick={() => setOpen(false)}>
-            <Link to={role==='Coach'?'/coach/profile':'/profile'} role="menuitem" className={itemClass}>
+            <Link to={role === 'Admin' ? '/admin/profile' : role === 'Coach' ? '/coach/profile' : '/profile'} role="menuitem" className={itemClass}>
               <UserCircle2 className="w-4 h-4 text-ink-secondary" aria-hidden="true" /> Hồ sơ cá nhân
             </Link>
             {role==='Coach' ? <Link to="/coach" role="menuitem" className={itemClass}>Lịch huấn luyện</Link> : isOps ? (

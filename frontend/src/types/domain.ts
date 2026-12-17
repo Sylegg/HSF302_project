@@ -175,6 +175,7 @@ export interface Booking {
 }
 
 export interface OrderLineItem {
+  coachReservationId?: string;
   id: string;
   name: string;
   type: 'court' | 'coach' | 'rent' | 'sale';

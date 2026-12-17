@@ -14,6 +14,12 @@ public final class AccountApi {
 
     private AccountApi() {}
 
+    public record CoachInviteRequest(
+            @NotBlank @Size(min = 2, max = 100) String name,
+            @NotBlank @Size(max = 32) String phone,
+            @NotBlank @Email @Size(max = 150) String email
+    ) {}
+
     public record RegisterRequest(
             @NotBlank(message = "Họ và tên là bắt buộc.")
             @Size(min = 2, max = 100, message = "Họ và tên phải dài từ 2 đến 100 ký tự.") String name,

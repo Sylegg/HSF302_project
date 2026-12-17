@@ -17,6 +17,7 @@ import {
   LayoutDashboard,
   Lock,
   LogIn,
+  LogOut,
   Menu,
   RefreshCcw,
   Repeat,
@@ -40,8 +41,8 @@ import { Button } from '../ui/Primitives';
 import { ToastContainer } from '../ui/Overlays';
 import { AiChatWidget } from '../chat/AiChatWidget';
 
-const BrandLogo: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
-  <Link to="/" className="inline-flex items-center gap-2.5 group" translate="no">
+const BrandLogo: React.FC<{ compact?: boolean; to?: string }> = ({ compact = false, to = '/' }) => (
+  <Link to={to} className="inline-flex items-center gap-2.5 group" translate="no">
     <img
       src="/logo.png"
       alt="CourtLine"
@@ -92,8 +93,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const session = useOptionalFoundationSession();
   const identity = useAccountSession();
   const { branchId: scopedBranchId, nameOf } = useBranchScope();
-  const account = session?.account;
-  const livePage = session !== null;
+  const account = identity?.account?.role === 'admin' ? identity.account : session?.account;
+  const livePage = session !== null || account?.role === 'admin';
   const location = useLocation();
   const pathname = location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
   const labels = {coach: 'Coach', admin: 'Admin', staff: 'Staff', customer: 'Customer'} as const;
@@ -109,6 +110,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   useEffect(() => {
     setBookingMenuOpen(false);
+    setMobileMenuOpen(false);
     setNotifOpen(false);
   }, [pathname, scopedBranchId]);
 
@@ -162,7 +164,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     pathname.startsWith('/recurring');
 
   const publicNavItems = [
-    { to: '/tournaments', label: 'Giải đấu đôi' },
+    { to: '/tournaments', label: 'Giải đấu' },
     { to: '/rules', label: 'Luật chơi' },
   ];
 
@@ -191,6 +193,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { to: '/admin/prices', label: 'Bảng giá', icon: SlidersHorizontal, roles: ['Admin'] },
         { to: '/admin/services', label: 'Dịch vụ chi nhánh', icon: Sparkles, roles: ['Staff', 'Admin'] },
         { to: role === 'Admin' ? '/admin/coaches' : '/ops/coaches', label: 'Huấn luyện viên', icon: UserCheck, roles: ['Staff', 'Admin'] },
+        { to: '/admin/coach-payroll', label: 'Bảng lương HLV', icon: CreditCard, roles: ['Admin'] },
         { to: '/admin/accounts', label: 'Tài khoản và phân quyền', icon: Users, roles: ['Admin'] },
       ],
     },
@@ -212,7 +215,42 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     setQuickSearch('');
   };
 
-  if (role === 'Coach') return <div className="min-h-screen bg-slate-50"><header className="bg-white border-b px-4 py-2 sm:px-6 flex flex-wrap items-center justify-between gap-x-3"><a href="/coach" className="font-bold text-brand">CourtLine · Huấn luyện viên</a><button className="min-h-11 px-2" onClick={async () => { await identity?.logout(); navigate('/login'); }}>Đăng xuất</button></header>{children}</div>;
+  if (role === 'Coach') {
+    return (
+      <div className="min-h-screen bg-canvas text-ink">
+        <ToastContainer toasts={toasts} onDismiss={removeToast} />
+        <header className="sticky top-0 z-30 h-[68px] bg-surface border-b border-line px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link to="/coach" className="inline-flex items-center gap-2.5 min-w-0 group" translate="no">
+              <img
+                src="/logo.png"
+                alt="CourtLine"
+                className="h-9 w-9 object-contain shrink-0"
+              />
+              <span className="font-bold text-base tracking-tight text-ink group-hover:text-brand transition-colors">
+                CourtLine
+              </span>
+            </Link>
+            <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-control text-xs font-semibold bg-brand-soft text-brand border border-[#B8DFCE]">
+              Huấn luyện viên
+            </span>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<LogOut className="w-4 h-4" aria-hidden="true" />}
+            onClick={async () => {
+              await identity?.logout();
+              navigate('/login');
+            }}
+          >
+            Đăng xuất
+          </Button>
+        </header>
+        {children}
+      </div>
+    );
+  }
   return (
     <div className="min-h-screen flex flex-col bg-canvas text-ink">
       {/* Skip to Main Content Link for Keyboard Accessibility */}
@@ -243,7 +281,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             }`}
           >
             <div className="h-[68px] px-4 border-b border-line flex items-center justify-between gap-2">
-              <BrandLogo compact={sidebarCollapsed} />
+              <BrandLogo compact={sidebarCollapsed} to={role === 'Admin' ? '/ops/dashboard' : '/'} />
               <button
                 type="button"
                 onClick={() => setSidebarCollapsed((c) => !c)}
@@ -345,7 +383,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <div className="fixed inset-0 bg-[#0F1F1A]/50" onClick={() => setMobileMenuOpen(false)} />
               <div className="relative z-10 w-[270px] bg-surface h-full border-r border-line flex flex-col">
                 <div className="h-16 px-4 border-b border-line flex items-center justify-between">
-                  <BrandLogo />
+                  <BrandLogo to={role === 'Admin' ? '/ops/dashboard' : '/'} />
                   <button
                     type="button"
                     aria-label="Đóng menu"

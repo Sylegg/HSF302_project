@@ -80,6 +80,21 @@ public class AccountVerification {
     public void recordFailedAttempt() { this.failedAttempts++; }
     public void markConsumed(LocalDateTime now) { this.consumedAt = now; }
 
+    // The issue time anchors the 24-hour invitation even when its OTP is rotated.
+    public static AccountVerification coachInvitation(Long id, String email, LocalDateTime now) {
+        var invitation = issue(id, email, "registration", new byte[32], now, now.plusHours(24));
+        invitation.lastSentAt = null;
+        return invitation;
+    }
+
+    public void sendCoachOtp(byte[] verifier, LocalDateTime now, LocalDateTime expiry) {
+        if (lastSentAt != null) resendCount++;
+        otpVerifier = verifier;
+        lastSentAt = now;
+        expiresAt = expiry;
+        failedAttempts = 0;
+    }
+
     public void refreshOtp(byte[] newOtpVerifier, LocalDateTime now, LocalDateTime newExpiresAt) {
         this.otpVerifier = newOtpVerifier;
         this.issuedAt = now;

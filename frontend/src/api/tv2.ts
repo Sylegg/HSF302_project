@@ -1,4 +1,6 @@
 type Problem = { status?: number; code?: string; title?: string; detail?: string;
+  coachActivation?: boolean;
+  email?: string; expiresAt?: string; resendCooldownSeconds?: number; deliveryError?: string;
   fieldErrors?: {field: string; message: string}[] };
 
 export class ApiError extends Error {

@@ -20,6 +20,7 @@ public final class BookingPolicy {
     public static final int MIN_DURATION_MINUTES = 60;
     public static final int MAX_SERIES_MONTHS = 1;
     public static final Duration FULL_REFUND_NOTICE = Duration.ofHours(24);
+    public static final Duration CHECK_IN_EARLY = Duration.ofMinutes(15);
     public static final Duration NO_SHOW_AFTER = Duration.ofMinutes(15);
     public static final Duration ONLINE_HOLD = Duration.ofMinutes(15);
     public static final int MAX_COURTS_PER_BOOKING = 20;

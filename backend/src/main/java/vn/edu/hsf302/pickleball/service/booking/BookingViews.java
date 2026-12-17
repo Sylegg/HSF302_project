@@ -110,8 +110,55 @@ public class BookingViews {
                 customer == null ? null : customer.phone(), b.getWalkInName(), operator ? b.getWalkInPhone() : mask(b.getWalkInPhone()),
                 id(b.getOccurrenceId()), seriesId, instant(b.getConfirmedAt()), instant(b.getCheckedInAt()),
                 instant(b.getCheckedOutAt()), b.canCancel(now) && b.qualifiesForFullRefund(now),
-                detail ? priceBlocks(b.getId()) : null, detail ? history(b.getId()) : null,
-                detail && order.isPresent() ? priceSummary(b.getId()) : null);
+                detail ? priceBlocks(b.getId()) : null, detail ? history(b.getId(), operator) : null,
+                detail && order.isPresent() ? priceSummary(b.getId()) : null,
+                detail ? coachSessions(b.getId()) : null, detail ? payments(b.getId()) : null,
+                operator && b.getStatus()==BookingStatus.CHECKED_IN ? outstandingRentals(b.getId()) : null);
+    }
+
+    private Integer outstandingRentals(long bookingId) {
+        return sql.queryForObject("""
+                SELECT COALESCE(SUM(i.quantity-COALESCE(i.returned_quantity,0)),0)
+                FROM dbo.orders o JOIN dbo.order_item i ON i.order_id=o.order_id
+                WHERE o.booking_id=? AND o.order_status<>'cancelled' AND i.item_kind='rental'
+                  AND i.fulfillment_status IN ('fulfilled','partially_returned')
+                """,Integer.class,bookingId);
+    }
+
+    List<CoachSessionView> coachSessions(long bookingId) {
+        return sql.query("""
+                SELECT r.coach_reservation_id, r.coach_id, c.name, c.bio, c.specialization, c.experience_years,
+                       r.hourly_price_snapshot, r.starts_at, r.ends_at, r.reservation_status, r.confirmed_fee, r.ended_at,
+                       CASE WHEN EXISTS (SELECT 1 FROM dbo.order_item i JOIN dbo.orders o ON o.order_id=i.order_id
+                           WHERE i.coach_reservation_id=r.coach_reservation_id AND i.fulfillment_status<>'cancelled'
+                           AND (o.order_status IN ('collected','completed')
+                               OR EXISTS (SELECT 1 FROM dbo.payment_attempt p WHERE p.order_id=o.order_id)
+                               OR EXISTS (SELECT 1 FROM dbo.order_collection oc WHERE oc.order_id=o.order_id)))
+                       THEN 1 ELSE 0 END
+                FROM dbo.coach_reservation r JOIN dbo.coach c ON c.coach_id=r.coach_id
+                WHERE r.booking_id=? AND r.reservation_status IN ('held','confirmed','completed','cancelled','expired')
+                ORDER BY r.starts_at, r.coach_reservation_id
+                """, (r,i) -> new CoachSessionView(r.getString(1), r.getString(2), r.getString(3), r.getString(4),
+                r.getString(5), r.getObject(6,Integer.class), money(r.getBigDecimal(7)),
+                instant(r.getTimestamp(8).toLocalDateTime()), instant(r.getTimestamp(9).toLocalDateTime()),
+                r.getString(10), money(r.getBigDecimal(11)),
+                r.getTimestamp(12)==null ? null : instant(r.getTimestamp(12).toLocalDateTime()),r.getBoolean(13)), bookingId);
+    }
+
+    List<PaymentView> payments(long bookingId) {
+        // Show only posted receipts and their internal identifiers, never gateway payloads.
+        return sql.query("""
+                SELECT o.order_id, f.financial_transaction_id,
+                       CASE WHEN f.provider_scope LIKE 'vnpay%' THEN 'vnpay'
+                            WHEN f.provider_scope LIKE 'zalopay%' THEN 'zalopay'
+                            ELSE a.channel END, oc.credited_at, f.amount_observed
+                FROM dbo.orders o JOIN dbo.order_collection oc ON oc.order_id=o.order_id
+                JOIN dbo.financial_transaction f ON f.financial_transaction_id=oc.financial_transaction_id
+                LEFT JOIN dbo.payment_attempt a ON a.payment_attempt_id=f.payment_attempt_id
+                WHERE o.booking_id=? AND f.flow_kind='receipt' AND f.verification_status='verified' AND f.amount_observed>0
+                ORDER BY oc.credited_at, o.order_id
+                """, (r,i) -> new PaymentView(r.getString(1), r.getString(2), r.getString(3),
+                instant(r.getTimestamp(4).toLocalDateTime()), money(r.getBigDecimal(5))), bookingId);
     }
 
     private PriceSummary priceSummary(long bookingId) {
@@ -161,15 +208,26 @@ public class BookingViews {
                 money(block.getBlockUnitPrice()), money(block.getBlockAmount()))).toList();
     }
 
-    private List<HistoryView> history(long bookingId) {
-        return histories.findByBookingIdOrderByHappenedAtAscIdAsc(bookingId).stream().map(BookingViews::history).toList();
+    private List<HistoryView> history(long bookingId, boolean operator) {
+        var events = histories.findByBookingIdOrderByHappenedAtAscIdAsc(bookingId);
+        var names = new java.util.HashMap<Long,String>();
+        if (operator) {
+            sql.query("""
+                    SELECT DISTINCT a.account_id,a.display_name FROM dbo.booking_history h
+                    JOIN dbo.account a ON a.account_id=h.actor_account_id
+                    WHERE h.booking_id=? AND a.role IN ('admin','staff')
+                    """, (org.springframework.jdbc.core.RowCallbackHandler) row -> {
+                        names.put(row.getLong(1),row.getString(2));
+                    },bookingId);
+        }
+        return events.stream().map(h -> history(h,names.get(h.getActorAccountId()))).toList();
     }
 
-    private static HistoryView history(BookingHistory h) {
+    private static HistoryView history(BookingHistory h,String operatorName) {
         return new HistoryView(h.getEventKind(), instant(h.getHappenedAt()), id(h.getActorAccountId()),
                 h.getStatusBefore(), h.getStatusAfter(), instant(h.getStartsBefore()), instant(h.getEndsBefore()),
                 instant(h.getStartsAfter()), instant(h.getEndsAfter()), money(h.getPriceBefore()),
-                money(h.getPriceAfter()), h.getReason());
+                money(h.getPriceAfter()), h.getReason(), operatorName);
     }
 
     String name(String table, long id) {

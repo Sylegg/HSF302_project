@@ -6,6 +6,21 @@ import vn.edu.hsf302.pickleball.dto.Actor;
 import vn.edu.hsf302.pickleball.entity.account.Account;
 
 public final class AccountPrincipal extends User {
+    private final byte[] coachCredential;
+
+    public static byte[] fingerprint(String hash) {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(hash.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public boolean currentCoachCredential(Account account) {
+        return java.security.MessageDigest.isEqual(coachCredential, fingerprint(account.getPasswordHash()));
+    }
+
     private final String role;
     private final long accountId;
     private final Long staffBranchId;
@@ -20,6 +35,7 @@ public final class AccountPrincipal extends User {
                 !"locked".equals(account.getStatus()),
                 java.util.List.of(() -> "ROLE_" + account.getRole().toUpperCase(Locale.ROOT)));
         this.coachId = account.getCoachId();
+        this.coachCredential = coachId == null ? null : fingerprint(account.getPasswordHash());
         this.role = account.getRole().toLowerCase(Locale.ROOT);
         this.accountId = account.getId();
         this.staffBranchId = account.getStaffBranchId();

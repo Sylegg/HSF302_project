@@ -39,7 +39,7 @@ import vn.edu.hsf302.pickleball.service.account.AccountService;
 import vn.edu.hsf302.pickleball.service.VenueSummary;
 
 @ActiveProfiles("dev")
-@WebMvcTest({AccountController.class, AuthController.class, HomeController.class, RulesController.class})
+@WebMvcTest({vn.edu.hsf302.pickleball.controller.coach.CoachPayrollController.class,AccountController.class, AuthController.class, HomeController.class, RulesController.class})
 @Import(SecurityConfiguration.class)
 class FoundationMvcTest {
     private static final String API = "/api/v1";
@@ -54,6 +54,20 @@ class FoundationMvcTest {
     @MockitoBean AccountService accountService;
     @MockitoBean VenueSummary branches;
     @MockitoBean JdbcTemplate jdbc;
+    @MockitoBean vn.edu.hsf302.pickleball.service.coach.CoachPayroll payroll;
+
+    @Test
+    void payrollIsAdminOnlyAndAcceptsMonthInput() throws Exception {
+        String path=API+"/admin/coach-payroll?month=2026-12";
+        for (String role : new String[]{"COACH","STAFF","CUSTOMER"}) {
+            mvc.perform(get(path).with(user("demo").roles(role))).andExpect(status().isForbidden());
+        }
+        mvc.perform(get(API+"/coach/me/income?from=2026-12-01&to=2026-12-31")
+                .with(user("demo").roles("CUSTOMER"))).andExpect(status().isForbidden());
+        when(payroll.roster(java.time.YearMonth.of(2026,12))).thenReturn(java.util.List.of());
+        mvc.perform(get(path).with(user("demo").roles("ADMIN")))
+                .andExpect(status().isOk()).andExpect(content().json("[]"));
+    }
 
     @Test
     void guestCanReadPublishedRulesButCannotWrite() throws Exception {
@@ -143,7 +157,20 @@ class FoundationMvcTest {
         mvc.perform(post(API + "/auth/login").with(csrf())
                         .contentType("application/json").content(newPasswordRequest))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("ACCOUNT_PENDING_VERIFICATION"));
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"))
+                .andExpect(jsonPath("$.email").doesNotExist());
+        verify(accountService, never()).sendLoginOtp(org.mockito.ArgumentMatchers.anyLong(), any(), any());
+        var validPending = json.writeValueAsString(java.util.Map.of("identifier", "0901234567", "password", oldPassword));
+        when(accountService.sendLoginOtp(43L, account.getEmail(), passwordHash.get()))
+                .thenReturn(new OtpChallengeView("pending@example.test", "registration", LocalDateTime.now().plusMinutes(1), 30, null));
+        mvc.perform(post(API + "/auth/login").with(csrf())
+                        .contentType("application/json").content(validPending))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_PENDING_VERIFICATION"))
+                .andExpect(jsonPath("$.email").value("pending@example.test"))
+                .andExpect(jsonPath("$.resendCooldownSeconds").value(30))
+                .andExpect(jsonPath("$.devOtp").doesNotExist())
+                .andExpect(request().sessionAttributeDoesNotExist("SPRING_SECURITY_CONTEXT"));
 
         active.set(true);
         passwordHash.set(passwords.encode(newPassword));
@@ -157,6 +184,35 @@ class FoundationMvcTest {
                         .contentType("application/json").content(newPasswordRequest))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.displayName").value("Pending Customer"));
+    }
+
+    @Test
+    void pendingCoachUsingEmailSeesDeliveryErrorWithoutStartingSession() throws Exception {
+        var account = Account.pendingCoach("An", "0909876543", "coach@example.test", passwords.encode("CoachPass123"), 7L);
+        org.springframework.test.util.ReflectionTestUtils.setField(account, "id", 67L);
+        when(accounts.findByEmail("coach@example.test")).thenReturn(Optional.of(account));
+        when(accounts.activeCoach(7L)).thenReturn(1);
+        when(accountService.sendLoginOtp(67L, account.getEmail(), account.getPasswordHash()))
+                .thenThrow(vn.edu.hsf302.pickleball.exception.ContractException.validation("Chưa cấu hình SMTP"));
+        mvc.perform(post(API + "/auth/login").with(csrf()).contentType("application/json")
+                        .content(json.writeValueAsString(java.util.Map.of("identifier", "Coach@example.test", "password", "CoachPass123"))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_PENDING_VERIFICATION"))
+                .andExpect(jsonPath("$.email").value("coach@example.test"))
+                .andExpect(jsonPath("$.coachActivation").value(true))
+                .andExpect(jsonPath("$.deliveryError").value(containsString("SMTP")))
+                .andExpect(jsonPath("$.devOtp").doesNotExist())
+                .andExpect(request().sessionAttributeDoesNotExist("SPRING_SECURITY_CONTEXT"));
+    }
+
+    @Test
+    void coachActivationRequiresTemporaryLoginAndAdminReissueIsProtected() throws Exception {
+        mvc.perform(post(API + "/auth/coach-activation/resend").with(csrf())).andExpect(status().isForbidden());
+        mvc.perform(post(API + "/auth/coach-activation/confirm").with(csrf()).contentType("application/json")
+                .content(json.writeValueAsString(java.util.Map.of("email","coach@example.test","otp","123456","newPassword","New12345"))))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(API + "/admin/coaches/7/temporary-password").with(user("staff").roles("STAFF")).with(csrf()))
+                .andExpect(status().isForbidden());
     }
 
     @Test

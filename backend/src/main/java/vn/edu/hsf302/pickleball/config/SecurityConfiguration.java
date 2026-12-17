@@ -99,6 +99,7 @@ public class SecurityConfiguration {
                                 "/api/v1/uploads/services/*")
                         .permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/bookings/selections",
+                                "/api/v1/auth/coach-activation/confirm", "/api/v1/auth/coach-activation/resend",
                                 "/api/v1/auth/login", "/api/v1/auth/register",
                                 "/api/v1/auth/register/verify", "/api/v1/auth/otp/resend",
                                 "/api/v1/auth/password-reset/request", "/api/v1/auth/password-reset/confirm",
@@ -152,7 +153,7 @@ public class SecurityConfiguration {
                     valid = accounts.findById(principal.accountId()).filter(account ->
                             account.isActive()
                             && (!"coach".equals(account.getRole()) || (Objects.equals(account.getCoachId(), principal.coachId())
-                                && accounts.activeCoach(account.getCoachId()) == 1))
+                                && principal.currentCoachCredential(account) && accounts.activeCoach(account.getCoachId()) == 1))
                             && Objects.equals(account.getPhone(), principal.getUsername())
                             && Objects.equals(account.getStaffBranchId(), principal.staffBranchId())
                             && authentication.getAuthorities().stream().anyMatch(authority ->
