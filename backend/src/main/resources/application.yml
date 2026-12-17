@@ -46,7 +46,7 @@ spring:
 app:
   ai:
     gemini-api-key: ${GEMINI_API_KEY:}
-    gemini-model: ${GEMINI_MODEL:gemini-flash-latest}
+    gemini-model: ${GEMINI_MODEL:gemini-flash-lite-latest}
   upload:
     dir: ${UPLOAD_DIR:uploads}
 server:
