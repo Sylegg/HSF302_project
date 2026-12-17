@@ -278,18 +278,20 @@ function AvailabilitySearch({branchId, preferredTypeId, initial, branchSlot}: {
   const role = session?.account?.role;
   const canBook = !session?.loading && (!role || role === 'customer');
   const [selection, setSelection] = useState(initial);
+  const [, setParams] = useSearchParams();
+  const [choice, setChoice] = useState('');
   const [requested, setRequested] = useState(false);
   const {date} = selection;
   const {through, slotError, durationMinutes, now, setNow} = useQuoteWindow(selection);
   const types = useList<CourtType>(bookBranch(branchId) + '/court-types');
   // Opening hours are shared by all court types in this branch.
-  const firstType = types.data?.[0];
   const preferredType = types.data?.find(type => type.courtTypeId === preferredTypeId);
-  const unavailableType = !!preferredTypeId && !!types.data && !preferredType;
+  const selectedType = preferredType?.courtTypeId ?? '';
+  const hoursType = preferredType ?? types.data?.[0];
   const validDate = isVenueDate(date) && date >= localDate() && date <= through;
-  const day = useJson<DayAvailability>(firstType && validDate
+  const day = useJson<DayAvailability>(hoursType && validDate
     ? bookBranch(branchId) + '/availability?' + new URLSearchParams({
-        view:'day', courtTypeId:firstType.courtTypeId, date, durationMinutes:'60',
+        view:'day', courtTypeId:hoursType.courtTypeId, date, durationMinutes:'60',
       }) : null);
   const hours = day.data?.hours ?? [];
   const open = bookingTimes.map(time => hours.some(hour => hour.openTime <= time && time < hour.closeTime));
@@ -305,30 +307,30 @@ function AvailabilitySearch({branchId, preferredTypeId, initial, branchSlot}: {
     }
   }
   const endTime = ends.includes(selection.endTime) ? selection.endTime : '';
+  const draft = day.data ? {date, startTime, endTime} : selection;
   const timeOptions = (times: string[]) => [
     {value:'', label:'Chọn giờ'}, ...times.map(value => ({value, label:value})),
   ];
 
   const findAvailable = useCallback(async (branch: string, signal: AbortSignal) => {
-    const candidates = (types.data ?? []).filter(type => !preferredTypeId || type.courtTypeId === preferredTypeId);
+    const candidates = (types.data ?? []).filter(type => !selectedType || type.courtTypeId === selectedType);
     const checks = await Promise.allSettled(candidates.map(({courtTypeId}) =>
       api<Availability>(quotePath(branch, {courtTypeId, date, startTime, endTime, courtCount:'1'}), 'GET', undefined, signal)
     ));
-    let best: Availability | undefined;
+    const matches: (Availability & {quote: NonNullable<Availability['quote']>})[] = [];
     for (const check of checks) {
-      if (check.status !== 'fulfilled' || !check.value.available || !check.value.quote) continue;
-      if (!best?.quote || Number(check.value.quote.total) < Number(best.quote.total)) best = check.value;
+      if (check.status === 'fulfilled' && check.value.available && check.value.quote) matches.push({...check.value, quote:check.value.quote});
     }
-    if (best) return best;
-    // Only report a sold-out slot when every type was checked successfully.
     const failure = checks.find(check => check.status === 'rejected');
-    if (failure?.status === 'rejected') throw failure.reason;
-    return null;
-  }, [types.data, preferredTypeId, date, startTime, endTime]);
+    if (!matches.length && failure?.status === 'rejected') throw failure.reason;
+    matches.sort((a,b) => Number(a.quote.total) - Number(b.quote.total));
+    return {matches, partial:!!failure};
+  }, [types.data, selectedType, date, startTime, endTime]);
 
-  const ready = !!startTime && !!endTime && !slotError && !unavailableType;
-  const result = useRemote(requested && ready ? branchId : null, findAvailable, JSON.stringify(selection));
-  const match = result.data;
+  const ready = !!startTime && !!endTime && !slotError && !!hoursType;
+  const result = useRemote(requested && ready ? branchId : null, findAvailable, JSON.stringify([selection, selectedType]));
+  const matches = result.data?.matches;
+  const match = matches?.find(row => row.courtTypeId === choice) ?? matches?.[0];
   const checkout = useWrite();
   const [selectionId, setSelectionId] = useState('');
   useEffect(() => {
@@ -364,17 +366,33 @@ function AvailabilitySearch({branchId, preferredTypeId, initial, branchSlot}: {
       setNow(Date.now());
       if (!ready || result.loading) return;
       checkout.reset();
+      setChoice('');
       result.refresh();
       setRequested(true);
     })}>
       <fieldset disabled={checkout.pending} className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-2">
-          {branchSlot({date, startTime, endTime})}
-          <VenueDateInput label="Ngày chơi" min={localDate()} max={through} value={date}
-            onChange={date => change({date, startTime:'', endTime:''})}/>
+          {branchSlot(draft)}
+          <SelectInput label="Loại sân" value={selectedType} disabled={!types.data?.length}
+            options={[
+              {value:'', label:types.loading ? 'Đang tải…' : 'Tất cả loại sân'},
+              ...(types.data ?? []).map(type => ({value:type.courtTypeId, label:type.name})),
+            ]}
+            onChange={event => {
+              const id = event.target.value;
+              setParams(previous => {
+                const next = new URLSearchParams(previous);
+                if (id) next.set('courtTypeId', id);
+                else next.delete('courtTypeId');
+                for (const field of windowFields) next.set(field, draft[field]);
+                return next;
+              }, {replace:true});
+            }}/>
         </div>
-        {preferredType && <p className="text-sm text-ink-secondary">Loại sân đã chọn · {preferredType.name}</p>}
-        {unavailableType && <p role="alert">Chi nhánh này không có loại sân đã chọn. Vui lòng đổi chi nhánh hoặc chọn lại loại sân ở trang chủ.</p>}
+        {preferredTypeId && types.data?.length && !preferredType ?
+          <p role="status" className="text-sm text-state-warning">Loại sân cũ không có tại đây. Đang hiển thị tất cả loại sân.</p> : null}
+        <VenueDateInput label="Ngày chơi" min={localDate()} max={through} value={date}
+          onChange={date => change({date, startTime:'', endTime:''})}/>
         {day.loading && <p role="status" className="text-sm text-ink-secondary">Đang tải giờ hoạt động…</p>}
         <Notice error={day.error} retry={day.refresh} role={role}/>
         {day.data && <div role="status" className="text-sm text-ink-secondary">
@@ -402,20 +420,32 @@ function AvailabilitySearch({branchId, preferredTypeId, initial, branchSlot}: {
       {result.error != null && <div className="px-5 pb-5 sm:px-8 sm:pb-8">
         <Notice error={result.error} retry={result.refresh} role={role}/>
       </div>}
-      {match === null && <div className="px-5 pb-5 sm:px-8 sm:pb-8">
+      {matches?.length === 0 && <div className="px-5 pb-5 sm:px-8 sm:pb-8">
         <InlineBanner tone="warning" title="Hết sân" description="Vui lòng chọn khung giờ khác."/>
       </div>}
       {match?.quote && <section className="border-t border-line bg-brand-soft p-5 sm:p-8 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="flex items-center gap-2 text-lg font-semibold text-brand"><CircleCheck size={21}/>Có sân trống</h2>
-            <p className="mt-1 text-sm text-ink-secondary num-tabular">{startTime} – {endTime} · {durationMinutes} phút</p>
-          </div>
-          <div>
-            <p className="text-sm text-ink-secondary">Tổng tạm tính</p>
-            <strong className="text-2xl text-ink num-tabular">{vnd(match.quote.total)}</strong>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-brand"><CircleCheck size={21}/>Có sân trống</h2>
+          <p className="text-sm text-ink-secondary num-tabular">{startTime} – {endTime} · {durationMinutes} phút</p>
         </div>
+        {result.data?.partial && <p role="alert" className="text-sm text-state-warning">Chưa tải được giá của một số loại sân. Hãy tra cứu lại.</p>}
+        <fieldset className="space-y-2" disabled={checkout.pending}>
+          <legend className="sr-only">Chọn loại sân theo tổng giá cho một sân</legend>
+          {matches?.map(row => {
+            const active = match.courtTypeId === row.courtTypeId;
+            const name = types.data?.find(type => type.courtTypeId === row.courtTypeId)?.name;
+            return <label key={row.courtTypeId} className={`flex flex-wrap items-center gap-3 rounded-control border bg-surface p-3 ${active ? 'border-brand' : 'border-line'} ${matches.length > 1 ? 'cursor-pointer' : ''}`}>
+              {matches.length > 1 && <input type="radio" name="courtQuote" className="accent-brand" checked={active}
+                onChange={() => { checkout.reset(); setChoice(row.courtTypeId); }}/>}
+              <span className="flex-1 min-w-28"><strong>{name}</strong>
+                <span className="block text-sm text-ink-secondary">Còn {row.availableCourtCount} sân</span>
+              </span>
+              <span className="text-right"><strong className="text-lg text-brand num-tabular">{vnd(row.quote.total)}</strong>
+                <span className="block text-xs text-ink-secondary">Tạm tính cho 1 sân</span>
+              </span>
+            </label>;
+          })}
+        </fieldset>
         <Notice error={checkout.error} role={role}/>
         {canBook && <div className="grid gap-3 sm:grid-cols-2">
           <Button size="lg" loading={checkout.pending} rightIcon={<ArrowRight size={16}/>} onClick={() => book('/bookings/new')}>Đặt sân</Button>
@@ -438,7 +468,7 @@ function AvailabilityView() {
       onChange={event => {
         const next = new URLSearchParams(params);
         next.set('branch', event.target.value);
-        for (const key of ['branchId', 'courtCount']) next.delete(key);
+        for (const key of ['branchId', 'courtCount', 'courtTypeId']) next.delete(key);
         if (draft) {
           for (const field of windowFields) next.set(field, draft[field]);
         }
