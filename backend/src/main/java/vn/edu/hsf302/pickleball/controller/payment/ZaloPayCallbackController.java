@@ -7,7 +7,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.ResponseBody;
 import vn.edu.hsf302.pickleball.service.payment.OnlinePaymentService;
 import vn.edu.hsf302.pickleball.service.payment.PaymentSettlement.NoticeResult;
 import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayGateway;
@@ -17,8 +18,9 @@ import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayGateway;
  * A handled notice, including a duplicate, answers return_code 1 so ZaloPay stops retrying. A temporary failure
  * answers 2.
  */
-@RestController
-@RequestMapping("/api/payments/zalopay")
+/* Webhook máy chủ-tới-máy chủ: cổng thanh toán đọc mã phản hồi trong body nên phương thức dùng @ResponseBody. */
+@Controller
+@RequestMapping("/payment/zalopay")
 class ZaloPayCallbackController {
     private static final Logger LOG = LoggerFactory.getLogger(ZaloPayCallbackController.class);
 
@@ -30,6 +32,7 @@ class ZaloPayCallbackController {
         this.payments = payments;
     }
 
+    @ResponseBody
     @PostMapping("/callback")
     ResponseEntity<Map<String, Object>> callback(@RequestBody Map<String, Object> body) {
         String data = body.get("data") instanceof String value ? value : null;

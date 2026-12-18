@@ -44,8 +44,7 @@ import vn.edu.hsf302.pickleball.service.order.OrderService;
         "spring.flyway.locations=classpath:db/migration,classpath:db/devseed",
         "spring.mail.username="
 })
-@ActiveProfiles({"test","legacy-api"})
-@AutoConfigureMockMvc
+@ActiveProfiles("test")
 @Transactional
 @EnabledIfEnvironmentVariable(named = "DB_TEST_URL",
         matches = "(?i)jdbc:sqlserver://[^;]*;(?:(?!database(?:Name)?=)[^;]+;)*"
@@ -58,49 +57,10 @@ class TV1SqlServerTest {
     @Autowired OrderBookingPort bookingOrders;
     @Autowired OrderService orders;
     @Autowired AccountRepository accountRepository;
-    @Autowired MockMvc mvc;
 
     @BeforeEach
     void checkTestDatabase() {
         assertThat(sql.queryForObject("SELECT DB_NAME()", String.class)).isEqualTo("HSF302_Foundation_Test");
-    }
-
-    @Test
-    void adminReassignsStaffAndInvalidatesTheOldBranchSession() throws Exception {
-        long first = addBranch("TV1 branch A", "active");
-        long second = addBranch("TV1 branch B", "active");
-        long inactive = addBranch("TV1 branch closed", "inactive");
-        long adminId = sql.queryForObject("""
-                INSERT dbo.account (role,phone_normalized,password_hash,account_status)
-                OUTPUT INSERTED.account_id VALUES ('admin','0901999910','inert-test-value','active')
-                """, Long.class);
-        long staffId = accounts.createStaff(new CreateStaffRequest(
-                "Staff test", "0901999911", "tv1-assignment@example.test", "Temporary123", first)).id();
-        var admin = principal(adminId);
-        var oldStaff = principal(staffId);
-        String assignment = "/api/v1/admin/staff/" + staffId + "/branch";
-        String firstCourts = "/api/v1/ops/branches/" + first + "/courts";
-        String secondCourts = "/api/v1/ops/branches/" + second + "/courts";
-        mvc.perform(get(firstCourts).with(user(oldStaff))).andExpect(status().isOk());
-        mvc.perform(get(secondCourts).with(user(oldStaff))).andExpect(status().isForbidden());
-        mvc.perform(put(assignment).with(user(oldStaff)).with(csrf())
-                .contentType("application/json").content(branchJson(second))).andExpect(status().isForbidden());
-        mvc.perform(put(assignment).with(user(admin)).with(csrf())
-                .contentType("application/json").content(branchJson(second)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.staffBranchId").value(second));
-
-        entities.flush();
-        entities.clear();
-        assertThat(sql.queryForObject("SELECT staff_branch_id FROM dbo.account WHERE account_id = ?",
-                Long.class, staffId)).isEqualTo(second);
-        mvc.perform(get(firstCourts).with(user(oldStaff))).andExpect(status().isUnauthorized());
-        var currentStaff = principal(staffId);
-        mvc.perform(get(firstCourts).with(user(currentStaff))).andExpect(status().isForbidden());
-        mvc.perform(get(secondCourts).with(user(currentStaff))).andExpect(status().isOk());
-        mvc.perform(put(assignment).with(user(admin)).with(csrf())
-                .contentType("application/json").content(branchJson(inactive))).andExpect(status().isUnprocessableEntity());
-        assertThat(sql.queryForObject("SELECT staff_branch_id FROM dbo.account WHERE account_id = ?",
-                Long.class, staffId)).isEqualTo(second);
     }
 
     private long addBranch(String name, String status) {

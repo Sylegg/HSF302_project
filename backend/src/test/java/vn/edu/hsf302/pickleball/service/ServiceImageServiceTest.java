@@ -31,7 +31,7 @@ class ServiceImageServiceTest {
 
         var result = service.upload(new Actor(9L, "staff", 3L), 3L, 7L, png);
 
-        assertTrue(result.imageUrl().matches("/api/v1/uploads/services/[0-9a-f-]{36}\\.png"));
+        assertTrue(result.imageUrl().matches("/media/services/[0-9a-f-]{36}\\.png"));
         assertTrue(Files.isRegularFile(tempDirectory.resolve("services")
                 .resolve(result.imageUrl().substring(result.imageUrl().lastIndexOf('/') + 1))));
         assertEquals("image/png", service.read(result.imageUrl().substring(result.imageUrl().lastIndexOf('/') + 1))
@@ -79,7 +79,7 @@ class ServiceImageServiceTest {
         var catalog = mock(VenueCatalogService.class);
         when(catalog.updateOfferingImage(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(3L),
                 org.mockito.ArgumentMatchers.eq(7L), org.mockito.ArgumentMatchers.isNull()))
-                .thenReturn("/api/v1/uploads/services/" + filename);
+                .thenReturn("/media/services/" + filename);
         var service = new ServiceImageService(catalog, tempDirectory.toString());
 
         service.reset(new Actor(9L, "staff", 3L), 3L, 7L);

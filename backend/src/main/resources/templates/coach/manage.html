@@ -9,6 +9,7 @@
 <label>Chuyên môn<input type="text" name="specialization"></label>
 <label>Năm kinh nghiệm<input type="number" name="experienceYears" min="0" max="80"></label>
 <label>Tỷ lệ %<input type="number" name="sharePct" min="0" max="100" step="0.01"></label><button>Tạo hồ sơ</button></form></details></section>
+<section th:if="${role == 'admin'}"><form method="post" class="row" th:action="@{/admin/coaches/reminders}"><input type="hidden" name="branchId" th:value="${branchId}"><button class="secondary">Gửi email nhắc lịch ngày mai cho huấn luyện viên</button></form></section>
 <section th:each="c : ${rows.items}" th:with="path=|/admin/coaches/${c.coachId}|">
 <h2 th:text="|${c.name} · ${c.hourlyPrice} đ/giờ|"></h2><p th:text="|${c.coachStatus} · ${c.specialization ?: ''}|"></p>
 <details><summary>Giờ nhận lịch</summary><form method="post" th:action="|/ops/coaches/${c.coachId}/availability|" th:with="slots=${c.slots}"><input type="hidden" name="branchId" th:value="${branchId}"><div class="row" th:each="h,i : ${slots}">

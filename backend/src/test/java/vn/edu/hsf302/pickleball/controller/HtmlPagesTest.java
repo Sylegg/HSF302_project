@@ -24,7 +24,7 @@ import vn.edu.hsf302.pickleball.repository.account.AccountRepository;
 import vn.edu.hsf302.pickleball.service.*;
 import vn.edu.hsf302.pickleball.dto.booking.BookingApi.*;
 
-@WebMvcTest(properties="booking.simulated-payment.enabled=false", controllers={vn.edu.hsf302.pickleball.controller.coach.CoachPages.class,vn.edu.hsf302.pickleball.controller.coach.PayrollPages.class,TournamentPages.class,ChatPages.class,ReportPages.class,LoyaltyPages.class,ManagementPages.class,OrderPages.class,RefundPages.class,PaymentPages.class,vn.edu.hsf302.pickleball.controller.booking.BookingPages.class,vn.edu.hsf302.pickleball.controller.booking.DeskPages.class,vn.edu.hsf302.pickleball.controller.booking.SeriesPages.class,PublicPages.class,AccountPages.class,RulesController.class})
+@WebMvcTest(properties="booking.simulated-payment.enabled=false", controllers={vn.edu.hsf302.pickleball.controller.coach.CoachPages.class,vn.edu.hsf302.pickleball.controller.coach.PayrollPages.class,TournamentPages.class,ChatPages.class,ReportPages.class,LoyaltyPages.class,ManagementPages.class,OrderPages.class,RefundPages.class,PaymentPages.class,vn.edu.hsf302.pickleball.controller.booking.BookingPages.class,vn.edu.hsf302.pickleball.controller.booking.DeskPages.class,vn.edu.hsf302.pickleball.controller.booking.SeriesPages.class,PublicPages.class,AccountPages.class,MediaController.class})
 @Import({SessionLogin.class,vn.edu.hsf302.pickleball.service.booking.BookingRetry.class,vn.edu.hsf302.pickleball.controller.booking.BookingSelections.class,SecurityConfiguration.class,BranchPicker.class})
 class HtmlPagesTest {
     @Autowired MockMvc mvc;
@@ -54,6 +54,7 @@ class HtmlPagesTest {
     @MockitoBean vn.edu.hsf302.pickleball.service.booking.RecurringBookingService series;
     @MockitoBean vn.edu.hsf302.pickleball.service.coach.Coaches coaches;
     @MockitoBean vn.edu.hsf302.pickleball.service.coach.CoachSchedule coachSchedule;
+    @MockitoBean vn.edu.hsf302.pickleball.service.coach.CoachReminderService reminders;
     @Autowired PasswordEncoder encoder;
     @MockitoBean AccountRepository repo;
     @MockitoBean vn.edu.hsf302.pickleball.service.account.AccountService accounts;
@@ -308,12 +309,41 @@ class HtmlPagesTest {
         mvc.perform(get("/css/site.css")).andExpect(status().isOk());
         mvc.perform(get("/js/forms.js")).andExpect(status().isOk());
         mvc.perform(get("/images/logo.png")).andExpect(status().isOk());
-        mvc.perform(get("/api/v1/rules")).andExpect(status().isNotFound());
         for (String path : List.of("/login","/register","/forgot-password","/register/verify")) {
             String html = mvc.perform(get(path)).andReturn().getResponse().getContentAsString();
             org.junit.jupiter.api.Assertions.assertFalse(html.contains("/api/"));
             org.junit.jupiter.api.Assertions.assertTrue(html.contains("name=\"_csrf\""));
         }
+    }
+
+    @Test void restApiIsGoneAndPagesUseMvcRedirects() throws Exception {
+        // Khách chưa đăng nhập vào trang cần quyền: chuyển tới trang đăng nhập, không trả JSON 401.
+        mvc.perform(get("/ops/orders")).andExpect(status().is3xxRedirection()).andExpect(redirectedUrl("/login"));
+        mvc.perform(get("/api/v1/rules")).andExpect(status().is3xxRedirection()).andExpect(redirectedUrl("/login"));
+        // Đã đăng nhập: đường dẫn REST cũ không còn handler.
+        mvc.perform(get("/api/v1/rules").with(as("admin"))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/ops/branches/1/courts").with(as("admin"))).andExpect(status().isNotFound());
+        mvc.perform(get("/orders").with(as("staff"))).andExpect(status().isForbidden());
+    }
+
+    @Test void adminSendsCoachRemindersFromThePage() throws Exception {
+        when(reminders.sendTomorrow()).thenReturn(new vn.edu.hsf302.pickleball.service.coach.CoachReminderService.ReminderRun(
+                LocalDate.of(2030,1,2),3,1,0));
+        mvc.perform(post("/admin/coaches/reminders").with(as("admin")).with(csrf()).param("branchId","1"))
+                .andExpect(status().isSeeOther()).andExpect(redirectedUrl("/admin/coaches?branchId=1"))
+                .andExpect(flash().attribute("notice",containsString("đã gửi 3")));
+        mvc.perform(post("/admin/coaches/reminders").with(as("staff")).with(csrf()).param("branchId","1"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/admin/coaches/reminders").with(as("admin")).param("branchId","1"))
+                .andExpect(status().isForbidden());
+        verify(reminders,times(1)).sendTomorrow();
+    }
+
+    @Test void mediaIsServedFromMediaPaths() throws Exception {
+        when(portal.avatarBytes(5L)).thenReturn(Optional.of(new byte[]{1,2,3}));
+        mvc.perform(get("/media/coach-avatars/5")).andExpect(status().isOk())
+                .andExpect(content().contentType("image/png"));
+        mvc.perform(get("/media/coach-avatars/6")).andExpect(status().isNotFound());
     }
 
     @Test void checkInAndHandOverMustBeSeparate() throws Exception {

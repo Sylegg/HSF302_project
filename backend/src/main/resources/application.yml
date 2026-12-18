@@ -28,9 +28,6 @@ spring:
   jackson:
     deserialization:
       fail-on-unknown-properties: true
-  mvc:
-    problemdetails:
-      enabled: true
   mail:
     host: ${MAIL_HOST:smtp.gmail.com}
     port: ${MAIL_PORT:587}

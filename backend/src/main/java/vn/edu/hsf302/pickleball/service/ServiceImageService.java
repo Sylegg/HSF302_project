@@ -23,7 +23,7 @@ import vn.edu.hsf302.pickleball.exception.ContractException;
 public class ServiceImageService {
     private static final Logger log = LoggerFactory.getLogger(ServiceImageService.class);
     private static final long MAX_IMAGE_SIZE = 2L * 1024 * 1024;
-    private static final String PUBLIC_PATH = "/api/v1/uploads/services/";
+    private static final String PUBLIC_PATH = "/media/services/";
     private final Path servicesDirectory;
     private final VenueCatalogService catalog;
 

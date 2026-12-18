@@ -6,6 +6,7 @@ import static vn.edu.hsf302.pickleball.controller.Pages.*;
 import java.time.*;
 import java.util.*;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -19,6 +20,12 @@ import java.math.BigDecimal;
 @Controller
 @HtmlPage
 public class PayrollPages {
+    // Form của trang lương huấn luyện viên (chuyển từ CoachPayrollController REST cũ).
+    record Request(Long reservation,@Positive @Digits(integer=15,fraction=0) BigDecimal price,@NotBlank @Size(max=500) String reason) {}
+    record Decision(@NotBlank @Pattern(regexp="approved|rejected|resolved") String decision,@NotBlank @Size(max=500) String reply) {}
+    record Review(@NotNull @PositiveOrZero @Digits(integer=16,fraction=0) BigDecimal amount,@NotBlank @Size(max=500) String reason) {}
+    record Payment(@NotBlank @Pattern(regexp="cash|transfer|void") String method,@Size(max=100) String reference,@Size(max=500) String note) {}
+
     private final CoachPayroll payroll;
 
     PayrollPages(CoachPayroll payroll) {
@@ -70,21 +77,21 @@ public class PayrollPages {
     }
 
     @PostMapping("/coach/requests")
-    Object request(@AuthenticationPrincipal AccountPrincipal p,@Valid @ModelAttribute CoachPayrollController.Request form) {
+    Object request(@AuthenticationPrincipal AccountPrincipal p,@Valid @ModelAttribute Request form) {
         payroll.request(p.coachId(),form.reservation(),form.price(),form.reason());
         return go("/coach/income");
     }
 
     @PostMapping("/admin/coach-payroll/{coach}/requests/{id}")
     Object decide(@AuthenticationPrincipal AccountPrincipal p,@PathVariable long coach,@PathVariable long id,
-                  @Valid @ModelAttribute CoachPayrollController.Decision form) {
+                  @Valid @ModelAttribute Decision form) {
         payroll.decide(coach,p.accountId(),id,form.decision(),form.reply());
         return go("/admin/coach-payroll?coach=" + coach);
     }
 
     @PostMapping("/admin/coach-payroll/{coach}/sessions/{id}")
     Object review(@AuthenticationPrincipal AccountPrincipal p,@PathVariable long coach,@PathVariable long id,
-                  @Valid @ModelAttribute CoachPayrollController.Review form) {
+                  @Valid @ModelAttribute Review form) {
         payroll.review(coach,p.accountId(),id,form.amount(),form.reason());
         return go("/admin/coach-payroll?coach=" + coach);
     }
@@ -101,7 +108,7 @@ public class PayrollPages {
 
     @PostMapping("/admin/coach-payroll/{coach}/batches/{id}")
     Object settle(@AuthenticationPrincipal AccountPrincipal p,@PathVariable long coach,@PathVariable long id,
-                  @Valid @ModelAttribute CoachPayrollController.Payment form) {
+                  @Valid @ModelAttribute Payment form) {
         payroll.settle(coach,p.accountId(),id,form.method(),form.reference(),form.note());
         return go("/admin/coach-payroll?coach=" + coach);
     }

@@ -40,7 +40,7 @@ class PublicPages {
 
     @GetMapping("/rules")
     String rules(Model m) {
-        m.addAttribute("book", RulesController.RULES);
+        m.addAttribute("book", PickleballRules.RULES);
         return "rules";
     }
 }

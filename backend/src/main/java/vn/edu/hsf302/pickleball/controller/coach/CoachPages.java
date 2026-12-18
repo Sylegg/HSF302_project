@@ -7,6 +7,7 @@ import java.time.*;
 import org.springframework.web.multipart.MultipartFile;
 import java.util.*;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -22,16 +23,24 @@ import vn.edu.hsf302.pickleball.dto.account.AccountApi.RegisterRequest;
 @Controller
 @HtmlPage
 public class CoachPages {
+    // Form của cổng huấn luyện viên (chuyển từ CoachPortalController REST cũ).
+    record Profile(@NotBlank @Size(min=2,max=100) String displayName,@Size(max=1000) String bio,
+                   @Size(max=160) String specialization,@Min(0) @Max(80) Integer experienceYears) {}
+    record Availability(List<Coaches.Hour> slots) {}
+
     private final BranchPicker picker;
     private final Coaches coaches;
     private final CoachPortal portal;
     private final AccountService accounts;
+    private final CoachReminderService reminders;
 
-    CoachPages(BranchPicker picker, Coaches coaches, CoachPortal portal, AccountService accounts) {
+    CoachPages(BranchPicker picker, Coaches coaches, CoachPortal portal, AccountService accounts,
+               CoachReminderService reminders) {
         this.picker = picker;
         this.coaches = coaches;
         this.portal = portal;
         this.accounts = accounts;
+        this.reminders = reminders;
     }
 
     @GetMapping({"/admin/coaches","/ops/coaches"})
@@ -46,6 +55,16 @@ public class CoachPages {
     Object save(@AuthenticationPrincipal AccountPrincipal p,@RequestParam long branchId,@RequestParam(required=false) Long coachId,
                 @Valid @ModelAttribute Coaches.Profile form) {
         coaches.save(p.actor(),branchId,coachId,form);
+        return go("/admin/coaches?branchId=" + branchId);
+    }
+
+    // Thay cho endpoint REST cũ POST /api/v1/admin/coaches/reminders/send-tomorrow.
+    @PostMapping("/admin/coaches/reminders")
+    Object sendReminders(@RequestParam long branchId,
+                         org.springframework.web.servlet.mvc.support.RedirectAttributes flash) {
+        var run = reminders.sendTomorrow();
+        flash.addFlashAttribute("notice", "Nhắc lịch ngày " + run.date() + ": đã gửi " + run.sent()
+                + ", bỏ qua " + run.skipped() + ", lỗi " + run.failed() + ".");
         return go("/admin/coaches?branchId=" + branchId);
     }
 
@@ -76,7 +95,7 @@ public class CoachPages {
 
     @PostMapping("/ops/coaches/{coachId}/availability")
     Object hours(@AuthenticationPrincipal AccountPrincipal p,@PathVariable long coachId,@RequestParam long branchId,
-                 @ModelAttribute CoachPortalController.Availability form) {
+                 @ModelAttribute Availability form) {
         coaches.availability(p.actor(),branch(p,branchId),coachId,form.slots());
         return go("/ops/coaches?branchId=" + branchId);
     }
@@ -108,7 +127,7 @@ public class CoachPages {
     }
 
     @PostMapping("/coach/profile")
-    Object update(@AuthenticationPrincipal AccountPrincipal p,@Valid @ModelAttribute CoachPortalController.Profile form) {
+    Object update(@AuthenticationPrincipal AccountPrincipal p,@Valid @ModelAttribute Profile form) {
         portal.updateProfile(p.accountId(),p.coachId(),form.displayName(),form.bio(),form.specialization(),form.experienceYears());
         return go("/coach/profile");
     }
@@ -120,7 +139,7 @@ public class CoachPages {
     }
 
     @PostMapping("/coach/availability")
-    Object ownHours(@AuthenticationPrincipal AccountPrincipal p,@ModelAttribute CoachPortalController.Availability form) {
+    Object ownHours(@AuthenticationPrincipal AccountPrincipal p,@ModelAttribute Availability form) {
         coaches.updateOwnAvailability(p.accountId(),p.coachId(),form.slots());
         return go("/coach/availability");
     }

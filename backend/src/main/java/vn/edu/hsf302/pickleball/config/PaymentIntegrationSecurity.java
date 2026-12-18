@@ -18,7 +18,7 @@ class PaymentIntegrationSecurity {
     @Order(1)
     SecurityFilterChain paymentCallbackSecurity(HttpSecurity http) throws Exception {
         return http
-                .securityMatcher("/api/v1/integrations/payments/*/callback", "/api/payments/zalopay/callback")
+                .securityMatcher("/payment/callback/*", "/payment/zalopay/callback")
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(AbstractHttpConfigurer::disable)

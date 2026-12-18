@@ -2,13 +2,11 @@ package vn.edu.hsf302.pickleball.controller;
 
 import java.util.List;
 import java.util.Map;
-import org.springframework.http.MediaType;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RestController;
 
-@org.springframework.context.annotation.Profile("legacy-api")
-@RestController
-public class RulesController {
+/** Nội dung luật chơi hiển thị ở trang /rules (dữ liệu tĩnh cho view Thymeleaf). */
+final class PickleballRules {
+    private PickleballRules() {}
+
     static final RulesView RULES = new RulesView(
             "https://usapickleball.org/docs/rules/USAP-Official-Rulebook.pdf",
             "2026",
@@ -54,11 +52,6 @@ public class RulesController {
                             "service_even", new RuleNote("Ô giao bên phải (ô chẵn)", "Khi đánh đơn, giao từ bên phải nếu điểm người giao là chẵn. Trong đánh đôi, người mở giao của đội ở ô phải khi điểm đội chẵn và ô trái khi điểm đội lẻ."),
                             "service_odd", new RuleNote("Ô giao bên trái (ô lẻ)", "Khi đánh đơn, giao từ bên trái nếu điểm người giao là lẻ. Cú giao hướng chéo đến ô đối diện."),
                             "baseline", new RuleNote("Vạch cuối sân", "Khi đánh cú giao, ít nhất một chân chạm đất sau vạch. Không được giẫm lên vạch hoặc chạm trong sân tại thời điểm đánh."))));
-
-    @GetMapping(path = "/api/v1/rules", produces = MediaType.APPLICATION_JSON_VALUE)
-    RulesView rules() {
-        return RULES;
-    }
 
     record RulesView(String source, String edition, RulesContent content) {}
     record RulesContent(List<String> highlights, List<Section> sections, Map<String, RuleNote> courtZones) {}
