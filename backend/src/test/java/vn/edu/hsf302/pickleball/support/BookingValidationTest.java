@@ -53,10 +53,11 @@ class BookingValidationTest {
     }
 
     @Test
-    void phoneIsNormalisedToTenDigits() {
-        assertThat(BookingValidation.phone("+84 912 345 678")).isEqualTo("0912345678");
-        assertThat(BookingValidation.phone("0912-345-678")).isEqualTo("0912345678");
-        assertThat(statusOf(() -> BookingValidation.phone("12345"))).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+    void phoneRejectsNonDigitsInsteadOfSilentlyRewritingThem() {
+        assertThat(BookingValidation.phone("0912345678")).isEqualTo("0912345678");
+        for (String invalid : java.util.List.of("+84912345678", "0912-345-678", "0912 345678", "12345", "091234567a")) {
+            assertThat(statusOf(() -> BookingValidation.phone(invalid))).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        }
     }
 
     @Test

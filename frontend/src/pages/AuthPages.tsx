@@ -1,3 +1,4 @@
+import { phoneHint, validPhone } from '../utils/inputValidation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAccountSession } from '../context/foundationSessionContext';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -322,7 +323,6 @@ export const RegisterPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setSubmitError(null);
-    const normalizedPhone = phone.replace(/\s+/g, '');
     const normalizedEmail = email.trim().toLowerCase();
     const nextErr: Record<string, string> = {};
 
@@ -330,8 +330,8 @@ export const RegisterPage: React.FC = () => {
     if (normalizedName.length < 2 || normalizedName.length > 100) {
       nextErr.name = 'Họ và tên phải dài từ 2 đến 100 ký tự.';
     }
-    if (!/^(?:0\d{9}|\+[1-9]\d{1,14})$/.test(normalizedPhone)) {
-      nextErr.phone = 'Nhập SĐT Việt Nam 10 số hoặc số E.164 hợp lệ.';
+    if (!validPhone(phone)) {
+      nextErr.phone = phoneHint;
     }
     if (normalizedEmail.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       nextErr.email = 'Email bắt buộc, đúng định dạng và tối đa 150 ký tự.';
@@ -354,7 +354,7 @@ export const RegisterPage: React.FC = () => {
     try {
       const challenge = await api<OtpChallengeView>('/auth/register', 'POST', {
         name: normalizedName,
-        phone: normalizedPhone,
+        phone,
         email: normalizedEmail,
         password,
       });
@@ -408,7 +408,7 @@ export const RegisterPage: React.FC = () => {
                 required
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="0908 112 233"
+                placeholder="0908112233"
                 error={errors.phone}
             />
             <TextInput

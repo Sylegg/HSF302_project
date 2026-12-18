@@ -23,7 +23,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
-import org.springframework.jdbc.core.JdbcTemplate;
+import vn.edu.hsf302.pickleball.repository.booking.BookingOperationsRepository;
+import vn.edu.hsf302.pickleball.repository.booking.BookingReadRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.hsf302.pickleball.dto.Actor;
@@ -81,14 +82,14 @@ public class RecurringBookingService {
     private final Pricing pricing;
     private final OrderBookingPort orders;
     private final VenueStore store;
-    private final JdbcTemplate sql;
-    private final BookingViews views;
+    private final BookingOperationsRepository operations;
+    private final BookingReadRepository reads;
 
     RecurringBookingService(RecurringSeriesRepository seriesRepository, RecurringSlotRepository slots,
                             RecurringOccurrenceRepository occurrences, BookingRepository bookings,
                             BookingService bookingService, BookingRequestGuard guard, CourtSchedule schedule,
-                            Pricing pricing, OrderBookingPort orders, VenueStore store, JdbcTemplate sql,
-                            BookingViews views) {
+                            Pricing pricing, OrderBookingPort orders, VenueStore store, BookingOperationsRepository operations,
+                            BookingReadRepository reads) {
         this.seriesRepository = seriesRepository;
         this.slots = slots;
         this.occurrences = occurrences;
@@ -99,8 +100,8 @@ public class RecurringBookingService {
         this.pricing = pricing;
         this.orders = orders;
         this.store = store;
-        this.sql = sql;
-        this.views = views;
+        this.operations = operations;
+        this.reads = reads;
     }
 
     // =============================================================================================
@@ -312,7 +313,7 @@ public class RecurringBookingService {
         var firstId = derived(seriesRequest, kept.getFirst().session());
         var existing = bookings.findByBookingRequestId(actor.accountId(), firstId.toString());
         if (existing.isPresent() && existing.get().getOccurrenceId() != null) {
-            long seriesId = seriesIdOf(existing.get().getOccurrenceId());
+            long seriesId = operations.seriesIdOf(existing.get().getOccurrenceId());
             return view(actor, seriesRepository.findById(seriesId).orElseThrow());
         }
 
@@ -465,8 +466,8 @@ public class RecurringBookingService {
                     booking == null ? null : BookingViews.money(booking.getConfirmedTotal()), orderId, paid));
         }
         return new SeriesView(Long.toString(series.getId()), Long.toString(series.getBranchId()),
-                views.name("branch", series.getBranchId()), Long.toString(series.getCourtTypeId()),
-                views.name("court_type", series.getCourtTypeId()), series.getCourtQuantity(), series.getPeriodStart(),
+                reads.branchName(series.getBranchId()), Long.toString(series.getCourtTypeId()),
+                reads.courtTypeName(series.getCourtTypeId()), series.getCourtQuantity(), series.getPeriodStart(),
                 series.getPeriodEnd(), series.getStatus().code(), BookingViews.id(series.getRequestedByAccountId()),
                 slotList.stream().map(s -> new WeeklySlot(s.getWeekday(), s.getStartsAt().format(HH_MM),
                         s.getEndsAt().format(HH_MM))).toList(), rows, BookingViews.money(total), "VND");
@@ -499,16 +500,9 @@ public class RecurringBookingService {
     }
 
     private void requireType(long typeId) {
-        if (sql.queryForList("SELECT 1 FROM dbo.court_type WHERE court_type_id = ?", Integer.class, typeId).isEmpty()) {
+        if (!operations.courtTypeExists(typeId)) {
             throw ContractException.notFound();
         }
-    }
-
-    private long seriesIdOf(long occurrenceId) {
-        return sql.queryForObject("""
-                SELECT s.series_id FROM dbo.recurring_occurrence o JOIN dbo.recurring_slot s ON s.slot_id = o.slot_id
-                WHERE o.occurrence_id = ?
-                """, Long.class, occurrenceId);
     }
 
     /** Deterministic per-session request id so a resubmitted series maps to the same Bookings. */

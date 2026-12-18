@@ -12,6 +12,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.CreateStaffRequest;
+import vn.edu.hsf302.pickleball.dto.account.AccountApi.CoachInviteRequest;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.RegisterRequest;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.CreateStandaloneOrderRequest;
 import vn.edu.hsf302.pickleball.dto.order.OrderApi.RecordRentalReturnRequest;
@@ -33,18 +34,31 @@ class AccountAndOrderValidationTest {
     }
 
     @Test
-    void registrationTrimsFieldsAndAcceptsVietnameseAndE164Phones() {
+    void registrationTrimsNameAndEmailButRequiresAnUnformattedPhone() {
         RegisterRequest vietnamese = new RegisterRequest(
-                "  Nguyễn An  ", " 0908 112 233 ", " User@Example.com ", "ValidPass123"
+                "  Nguyễn An  ", "0908112233", " User@Example.com ", "ValidPass123"
         );
         RegisterRequest international = new RegisterRequest(
                 "Customer", "+12025550101", "customer@example.com", "ValidPass123"
         );
 
         assertTrue(validator.validate(vietnamese).isEmpty());
-        assertTrue(validator.validate(international).isEmpty());
+        assertFalse(validator.validate(international).isEmpty());
         assertEquals("0908112233", vietnamese.phone());
         assertEquals("user@example.com", vietnamese.email());
+    }
+
+    @Test
+    void rejectsInvalidPhonesOnAllWriteFormsAndAllowsOmittedGuestPhone() {
+        var lines = List.of(new ServiceLineRequest(1L, BigDecimal.ONE));
+        assertTrue(validator.validate(new CreateStandaloneOrderRequest(null, "Guest", null, lines)).isEmpty());
+        for (String phone : List.of(" 0908112233", "0908 112233", "+84908112233", "0908112233a", "０９０８１１２２３３", "09081122334")) {
+            var email = "test@example.com";
+            assertFalse(validator.validate(new RegisterRequest("An", phone, email, "Password1")).isEmpty());
+            assertFalse(validator.validate(new CreateStaffRequest("An", phone, email, "Password1", 1L)).isEmpty());
+            assertFalse(validator.validate(new CoachInviteRequest("An", phone, email)).isEmpty());
+            assertFalse(validator.validate(new CreateStandaloneOrderRequest(null, "Guest", phone, lines)).isEmpty());
+        }
     }
 
     @Test

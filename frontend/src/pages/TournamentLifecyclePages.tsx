@@ -1,3 +1,5 @@
+import { useVenueClock } from '../utils/useVenueClock';
+import { futureSlot } from '../utils/inputValidation';
 import { Time24Input } from '../components/ui/Time24Input';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -73,7 +75,8 @@ function toInput(value?: string | null) {
 }
 
 function registrationInstant(value: string) {
-  return value ? new Date(value.slice(0, 19) + '+07:00').toISOString().replace('.000Z', 'Z') : null;
+  const instant = Date.parse(value + '+07:00');
+  return Number.isFinite(instant) ? new Date(instant).toISOString().replace('.000Z', 'Z') : null;
 }
 
 function initialDraft(initial?: Tournament): Draft {
@@ -81,14 +84,17 @@ function initialDraft(initial?: Tournament): Draft {
     end: toInput(initial?.registrationEnd), prize: initial?.prizeDescription ?? '' };
 }
 
-function RegistrationDateTime({ label, value, onChange }: {
+function RegistrationDateTime({ label, value, onChange, min, original }: {
+  min: string; original: string;
   label: string; value: string; onChange: (value: string) => void;
 }) {
   const [date, time = ''] = value.split('T');
+  const retained = value === original && date && date < min;
   return <div className="min-w-0 space-y-2">
-    <TextInput label={label} type="date" max="9999-12-31" value={date}
+    <TextInput label={label} type="date" min={min} max="9999-12-31" value={retained ? '' : date}
+      hint={retained ? 'Đang giữ mốc cũ ' + value.replace('T', ' ') : undefined}
       onChange={event => onChange(event.target.value ? event.target.value + 'T' + time : '')}/>
-    <Time24Input compact seconds disabled={!date} label={label} value={time}
+    <Time24Input compact seconds disabled={!date || !!retained} label={label} value={time}
       onChange={next => onChange(date + 'T' + next)}/>
   </div>;
 }
@@ -96,6 +102,8 @@ function RegistrationDateTime({ label, value, onChange }: {
 function DraftForm({ initial, onSave, onCancel, busy }: {
   initial?: Tournament; onSave: (payload: DraftRequest) => Promise<void>; onCancel: () => void; busy: boolean;
 }) {
+  const {today} = useVenueClock();
+  const original = initialDraft(initial);
   const [draft, setDraft] = useState<Draft>(() => initialDraft(initial));
   const [error, setError] = useState('');
   const set = (field: keyof Draft, value: string) => {
@@ -110,10 +118,20 @@ function DraftForm({ initial, onSave, onCancel, busy }: {
       setError('Số đội tối đa phải là số nguyên từ 2 đến 2.147.483.647.');
       return;
     }
-    const registrationStart = registrationInstant(draft.start);
-    const registrationEnd = registrationInstant(draft.end);
+    // The editor shows seconds. Keep stored milliseconds for unchanged timestamps.
+    const registrationStart = draft.start === original.start ? initial?.registrationStart ?? null : registrationInstant(draft.start);
+    const registrationEnd = draft.end === original.end ? initial?.registrationEnd ?? null : registrationInstant(draft.end);
+    if ((draft.start && !registrationStart) || (draft.end && !registrationEnd)) {
+      setError('Nhập đủ ngày và giờ đăng ký.');
+      return;
+    }
+    if ((registrationStart && draft.start !== original.start && Date.parse(registrationStart) <= Date.now())
+        || (registrationEnd && draft.end !== original.end && Date.parse(registrationEnd) <= Date.now())) {
+      setError('Mốc đăng ký mới phải sau thời điểm hiện tại.');
+      return;
+    }
     if (Boolean(registrationStart) !== Boolean(registrationEnd) ||
-        (registrationStart && registrationEnd && registrationStart >= registrationEnd)) {
+        (registrationStart && registrationEnd && Date.parse(registrationStart) >= Date.parse(registrationEnd))) {
       setError('Nhập đủ hai mốc đăng ký và chọn mốc mở trước mốc đóng.');
       return;
     }
@@ -123,8 +141,8 @@ function DraftForm({ initial, onSave, onCancel, busy }: {
     <h2 className="font-semibold text-ink">{initial ? `Cấu hình giải #${initial.tournamentId}` : 'Tạo bản nháp'}</h2>
     <div className="grid gap-4 sm:grid-cols-3">
       <TextInput label="Số đội tối đa" type="number" min={2} max={2147483647} hint="Tối thiểu 2 đội." required value={draft.maxTeams} onChange={e => set('maxTeams', e.target.value)} />
-      <RegistrationDateTime label="Mở đăng ký (UTC+7)" value={draft.start} onChange={value => set('start', value)} />
-      <RegistrationDateTime label="Đóng đăng ký (UTC+7)" value={draft.end} onChange={value => set('end', value)} />
+      <RegistrationDateTime label="Mở đăng ký (UTC+7)" value={draft.start} min={today} original={original.start} onChange={value => set('start', value)} />
+      <RegistrationDateTime label="Đóng đăng ký (UTC+7)" value={draft.end} min={draft.start.slice(0, 10) > today ? draft.start.slice(0, 10) : today} original={original.end} onChange={value => set('end', value)} />
     </div>
     <label className="block space-y-1">
       <span className="text-sm font-semibold text-ink">Mô tả giải thưởng</span>
@@ -279,6 +297,7 @@ function TournamentFacts({ tournament }: { tournament: Tournament }) {
 
 /** Đọc nhánh từ REST và làm mới dữ liệu sau mỗi thao tác vận hành. */
 function ManagedBracket({ tournament, onChange }: { tournament: Tournament; onChange: () => void }) {
+  const {today} = useVenueClock();
   const ops = scope('ops', tournament.branchId);
   const base = `${ops}/${tournament.tournamentId}`;
   const detail = useJson<Tournament>(base);
@@ -298,7 +317,7 @@ function ManagedBracket({ tournament, onChange }: { tournament: Tournament; onCh
     </div>
     {error != null && <div role="alert"><InlineBanner tone="danger" title={apiMessage(error)} /></div>}
     <DataPanel {...detail}>
-      <BracketRounds matches={event.matches} renderMatch={match => <MatchCard match={match}
+      <BracketRounds matches={event.matches} renderMatch={match => <MatchCard match={match} today={today}
         courts={(courts.data ?? []).filter(court => court.courtStatus === 'active')}
         pending={pending} submit={submit} />} />
     </DataPanel>
@@ -323,14 +342,21 @@ function BracketRounds({ matches, renderMatch }: { matches: Match[]; renderMatch
 }
 
 /** Hiện trận, kết quả và các thao tác hợp lệ theo trạng thái máy chủ. */
-function MatchCard({ match, courts = [], pending, submit }: { match: Match; courts?: Court[]; pending?: boolean;
+function MatchCard({ match, courts = [], pending, submit, today }: { match: Match; today?: string; courts?: Court[]; pending?: boolean;
   submit?: (path: string, payload: unknown) => void }) {
+  const [scheduleError, setScheduleError] = useState('');
   const path = `/matches/${match.matchNo}`;
 
   /** Đọc khung giờ địa phương và sân từ biểu mẫu xếp lịch. */
   function schedule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const start = String(form.get('startTime'));
+    if (!futureSlot(String(form.get('date')), start) || start >= String(form.get('endTime'))) {
+      setScheduleError('Chọn giờ bắt đầu trong tương lai và giờ kết thúc sau giờ bắt đầu.');
+      return;
+    }
+    setScheduleError('');
     submit?.(path + '/schedule', Object.fromEntries(form));
   }
 
@@ -356,9 +382,10 @@ function MatchCard({ match, courts = [], pending, submit }: { match: Match; cour
         <label className="grid gap-1">Sân<select name="courtId" required defaultValue="">
           <option value="" disabled>Chọn sân</option>{courts.map(court => <option key={court.courtId} value={court.courtId}>{court.courtCode}</option>)}
         </select></label>
-        <label className="grid gap-1">Ngày<input type="date" name="date" required /></label>
+        <label className="grid gap-1">Ngày<input type="date" name="date" min={today} required /></label>
         <div className="min-w-28 flex-1"><Time24Input label="Bắt đầu" name="startTime" /></div>
         <div className="min-w-28 flex-1"><Time24Input label="Kết thúc" name="endTime" /></div>
+        {scheduleError && <p role="alert" className="text-sm text-state-danger">{scheduleError}</p>}
         <Button type="submit" disabled={pending}>{match.status === 'scheduled' ? 'Đổi lịch' : 'Xếp lịch'}</Button>
       </form>}
     {submit && (match.status !== 'scheduled' || (match.startsAt && Date.parse(match.startsAt)<=Date.now())) && ['scheduled', 'in_play', 'result_recorded', 'finalized'].includes(match.status) &&

@@ -1,3 +1,5 @@
+import { useVenueClock } from '../utils/useVenueClock';
+import { futureSlot, phoneHint, validPhone } from '../utils/inputValidation';
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -80,7 +82,7 @@ export const AdminBranchesPage: React.FC = () => {
       setEditingBranch(b);
       setFormName(b.name);
       setFormAddress(b.address);
-      setFormPhone(b.phone);
+      setFormPhone(b.phone.replace(/[^0-9]/g, ''));
       setFormActive(b.isActive);
     } else {
       setEditingBranch(null);
@@ -93,6 +95,10 @@ export const AdminBranchesPage: React.FC = () => {
   };
 
   const handleSaveBranch = () => {
+    if (formPhone && !validPhone(formPhone)) {
+      addToast(phoneHint, 'warning');
+      return;
+    }
     if (formName.trim().length < 3) {
       addToast('Vui lòng nhập tên chi nhánh', 'warning');
       return;
@@ -114,7 +120,7 @@ export const AdminBranchesPage: React.FC = () => {
         name: formName,
         district: formName.replace('Chi nhánh ', ''),
         address: formAddress || 'TP. Hồ Chí Minh',
-        phone: formPhone || '0909 000 111',
+        phone: formPhone,
         isActive: formActive,
         openTime: '06:00',
         closeTime: '22:00',
@@ -400,7 +406,7 @@ export const AdminBranchesPage: React.FC = () => {
         >
           <TextInput label="Tên chi nhánh" required value={formName} onChange={(e) => setFormName(e.target.value)} />
           <TextInput label="Địa chỉ" required value={formAddress} onChange={(e) => setFormAddress(e.target.value)} />
-          <TextInput label="Số điện thoại hotline" value={formPhone} onChange={(e) => setFormPhone(e.target.value)} />
+          <TextInput label="Số điện thoại hotline" type="tel" value={formPhone} onChange={(e) => setFormPhone(e.target.value)} />
           <SwitchToggle
             checked={formActive}
             onChange={setFormActive}
@@ -752,7 +758,8 @@ export const AdminPricesPage: React.FC = () => {
   const [ruleStart, setRuleStart] = useState('16:00');
   const [ruleEnd, setRuleEnd] = useState('18:00');
   const [rulePrice, setRulePrice] = useState('120000');
-  const [ruleEffDate, setRuleEffDate] = useState('2026-12-07');
+  const {today} = useVenueClock();
+  const [ruleEffDate, setRuleEffDate] = useState(today);
   const [overlapError, setOverlapError] = useState<string | undefined>();
 
   // Quick Quote Tester state
@@ -794,6 +801,14 @@ export const AdminPricesPage: React.FC = () => {
   }, [branchRules, courtTypes]);
 
   const handleSavePriceRule = () => {
+    if (!ruleEffDate || (ruleEffDate < today && ruleEffDate !== editingRule?.effectiveFrom)) {
+      setOverlapError('Chọn ngày có hiệu lực từ hôm nay.');
+      return;
+    }
+    if (!Number.isSafeInteger(Number(rulePrice)) || Number(rulePrice) <= 0) {
+      setOverlapError('Đơn giá phải là số nguyên dương.');
+      return;
+    }
     const sMin = timeToMinutes(ruleStart);
     const eMin = timeToMinutes(ruleEnd);
     if (eMin <= sMin) {
@@ -830,7 +845,7 @@ export const AdminPricesPage: React.FC = () => {
                 dayGroup: ruleDayGroup,
                 startTime: ruleStart,
                 endTime: ruleEnd,
-                pricePerHour: Number(rulePrice) || 90000,
+                pricePerHour: Number(rulePrice),
                 effectiveFrom: ruleEffDate,
               }
             : r
@@ -847,7 +862,7 @@ export const AdminPricesPage: React.FC = () => {
           dayGroup: ruleDayGroup,
           startTime: ruleStart,
           endTime: ruleEnd,
-          pricePerHour: Number(rulePrice) || 90000,
+          pricePerHour: Number(rulePrice),
           effectiveFrom: ruleEffDate,
         },
       ]);
@@ -871,6 +886,7 @@ export const AdminPricesPage: React.FC = () => {
             leftIcon={<Plus className="w-4 h-4" />}
             onClick={() => {
               setEditingRule(null);
+              setRuleEffDate(today);
               setOverlapError(undefined);
               setRuleStart('16:00');
               setRuleEnd('18:00');
@@ -1050,7 +1066,7 @@ export const AdminPricesPage: React.FC = () => {
           </div>
           <TextInput
             label="Đơn giá mỗi giờ (VND)"
-            type="number"
+            type="number" min={1} step={1} required
             value={rulePrice}
             onChange={(e) => setRulePrice(e.target.value)}
           />
@@ -1060,7 +1076,7 @@ export const AdminPricesPage: React.FC = () => {
             </label>
             <input
               id="eff-date"
-              type="date"
+              type="date" min={today}
               value={ruleEffDate}
               onChange={(e) => setRuleEffDate(e.target.value)}
               className="w-full h-10 rounded-control border border-line px-3 text-sm num-tabular bg-surface"
@@ -1186,11 +1202,12 @@ export const AdminServicesPage: React.FC = () => {
                       </label>
                       <input
                         id={`price-${sv.id}`}
-                        type="number"
+                        type="number" min={0}
                         disabled={!cfg.enabled}
                         value={cfg.price}
                         onChange={(e) => {
-                          const val = Number(e.target.value) || 0;
+                          const val = Number(e.target.value);
+                          if (!Number.isFinite(val) || val < 0) return;
                           setServices((prev) =>
                             prev.map((item) =>
                               item.id === sv.id
@@ -1237,7 +1254,8 @@ export const OpsMaintenancePage: React.FC = () => {
   } = useApp();
 
   const [pickedCourts, setPickedCourts] = useState<string[]>(['c-q1-04']);
-  const [mntDate, setMntDate] = useState(TODAY_STR);
+  const {today} = useVenueClock();
+  const [mntDate, setMntDate] = useState(today);
   const [mntStart, setMntStart] = useState('18:00');
   const [mntEnd, setMntEnd] = useState('19:30');
   const [reason, setReason] = useState('Kiểm tra định kỳ hệ thống đèn chiếu sáng & sơn vạch');
@@ -1258,6 +1276,14 @@ export const OpsMaintenancePage: React.FC = () => {
     e.preventDefault();
     if (pickedCourts.length === 0) {
       addToast('Vui lòng chọn ít nhất 1 sân cần bảo trì', 'warning');
+      return;
+    }
+    if (!reason.trim()) {
+      addToast('Nhập lý do bảo trì.', 'warning');
+      return;
+    }
+    if (!futureSlot(mntDate, mntStart)) {
+      addToast('Chọn ngày và giờ bảo trì chưa qua.', 'warning');
       return;
     }
     const sMin = timeToMinutes(mntStart);
@@ -1291,7 +1317,7 @@ export const OpsMaintenancePage: React.FC = () => {
       date: mntDate,
       startTime: mntStart,
       endTime: mntEnd,
-      reason,
+      reason: reason.trim(),
       createdBy: role === 'Admin' ? 'Trương Hải Đăng (Admin)' : 'Phan Thanh Tùng (Staff)',
     };
     setMaintenanceBlocks((prev) => [newBlock, ...prev]);
@@ -1344,7 +1370,7 @@ export const OpsMaintenancePage: React.FC = () => {
               </label>
               <input
                 id="mnt-date"
-                type="date"
+                type="date" min={today}
                 value={mntDate}
                 onChange={(e) => {
                   setMntDate(e.target.value);

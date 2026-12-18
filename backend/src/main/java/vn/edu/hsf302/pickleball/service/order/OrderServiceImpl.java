@@ -1,5 +1,6 @@
 package vn.edu.hsf302.pickleball.service.order;
 
+import vn.edu.hsf302.pickleball.support.PhoneValidation;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -239,7 +240,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
         ensureBranchExists(branchId);
 
         String guestName = normalizeNullable(request.guestName());
-        String guestPhone = normalizeNullable(request.guestPhone());
+        String guestPhone = request.guestPhone() == null ? null : PhoneValidation.requireValid(request.guestPhone());
 
         Order order = orderRepository.save(Order.standalone(
                 branchId,

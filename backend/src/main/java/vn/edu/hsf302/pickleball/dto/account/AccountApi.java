@@ -9,6 +9,7 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
 import java.util.Locale;
+import vn.edu.hsf302.pickleball.support.PhoneValidation;
 
 public final class AccountApi {
 
@@ -16,7 +17,7 @@ public final class AccountApi {
 
     public record CoachInviteRequest(
             @NotBlank @Size(min = 2, max = 100) String name,
-            @NotBlank @Size(max = 32) String phone,
+            @NotBlank @Pattern(regexp = PhoneValidation.FORMAT, message = PhoneValidation.MESSAGE) String phone,
             @NotBlank @Email @Size(max = 150) String email
     ) {}
 
@@ -24,8 +25,7 @@ public final class AccountApi {
             @NotBlank(message = "Họ và tên là bắt buộc.")
             @Size(min = 2, max = 100, message = "Họ và tên phải dài từ 2 đến 100 ký tự.") String name,
             @NotBlank(message = "Số điện thoại là bắt buộc.")
-            @Pattern(regexp = "(?:0\\d{9}|\\+[1-9]\\d{1,14})",
-                    message = "Số điện thoại phải là số Việt Nam hợp lệ hoặc số E.164.") @Size(max = 32) String phone,
+            @Pattern(regexp = PhoneValidation.FORMAT, message = PhoneValidation.MESSAGE) String phone,
             @NotBlank(message = "Email là bắt buộc.")
             @Email(message = "Email không đúng định dạng.")
             @Size(max = 150, message = "Email không được vượt quá 150 ký tự.") String email,
@@ -36,7 +36,6 @@ public final class AccountApi {
     ) {
         public RegisterRequest {
             name = trim(name);
-            phone = normalizePhone(phone);
             email = normalizeEmail(email);
         }
     }
@@ -93,8 +92,7 @@ public final class AccountApi {
             @NotBlank(message = "Họ và tên là bắt buộc.")
             @Size(min = 2, max = 100, message = "Họ và tên phải dài từ 2 đến 100 ký tự.") String name,
             @NotBlank(message = "Số điện thoại là bắt buộc.")
-            @Pattern(regexp = "(?:0\\d{9}|\\+[1-9]\\d{1,14})",
-                    message = "Số điện thoại phải là số Việt Nam hợp lệ hoặc số E.164.") @Size(max = 32) String phone,
+            @Pattern(regexp = PhoneValidation.FORMAT, message = PhoneValidation.MESSAGE) String phone,
             @NotBlank(message = "Email là bắt buộc.") @Email(message = "Email không đúng định dạng.")
             @Size(max = 150, message = "Email không được vượt quá 150 ký tự.") String email,
             @NotBlank(message = "Mật khẩu là bắt buộc.")
@@ -106,7 +104,6 @@ public final class AccountApi {
     ) {
         public CreateStaffRequest {
             name = trim(name);
-            phone = normalizePhone(phone);
             email = normalizeEmail(email);
         }
     }
@@ -141,10 +138,6 @@ public final class AccountApi {
 
     private static String trim(String value) {
         return value == null ? null : value.trim();
-    }
-
-    private static String normalizePhone(String value) {
-        return value == null ? null : value.replaceAll("\\s+", "");
     }
 
     private static String normalizeEmail(String value) {

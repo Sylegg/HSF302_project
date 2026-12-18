@@ -27,20 +27,16 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
     Page<Booking> findByBranchIdAndStartsAtGreaterThanEqualAndStartsAtLessThan(long branchId, java.time.Instant fromUtc,
                                                                               java.time.Instant toUtc, Pageable pageable);
 
-    @Query(value = """
-            SELECT * FROM dbo.booking
-            WHERE created_by_account_id = :actor AND booking_request_id = CONVERT(uniqueidentifier, :requestId)
-            """, nativeQuery = true)
+    @Query("select b from Booking b where b.createdByAccountId = :actor and b.bookingRequestId = :requestId")
     Optional<Booking> findByBookingRequestId(@Param("actor") long createdByAccountId, @Param("requestId") String requestId);
 
     /** Held bookings whose earliest court hold has passed (input for the expiry job). */
-    @Query(value = """
-            SELECT b.booking_id FROM dbo.booking b
-            WHERE b.booking_status = 'held' AND EXISTS (
-                SELECT 1 FROM dbo.court_allocation a
-                WHERE a.booking_id = b.booking_id AND a.allocation_status = 'held' AND a.hold_expires_at <= SYSUTCDATETIME())
-            ORDER BY b.booking_id
-            """, nativeQuery = true)
+    @Query("""
+            select b.id from Booking b where b.status = HELD and exists (
+                select 1 from CourtAllocation a where a.bookingId = b.id and a.status = 'held'
+                  and a.holdExpiresAt <= cast(function('sysutcdatetime') as Instant))
+            order by b.id
+            """)
     List<Long> findExpiredHeld();
 
     Optional<Booking> findByOccurrenceId(Long occurrenceId);

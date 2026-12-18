@@ -90,6 +90,10 @@ public class Booking {
     @Column(name = "booking_request_id", insertable = false, updatable = false, columnDefinition = "uniqueidentifier")
     private String bookingRequestId;
 
+    @Column(name = "booking_request_fingerprint", insertable = false, updatable = false, columnDefinition = "binary(32)")
+    @JdbcTypeCode(SqlTypes.BINARY)
+    private byte[] bookingRequestFingerprint;
+
     protected Booking() {}
 
     public Booking(long branchId, long courtTypeId, SourceKind sourceKind, CollectionMode collectionMode,

@@ -117,3 +117,237 @@ function Coaches({ branch, admin }: { branch: string; admin: boolean }) {
     </DataPanel>
   </div>;
 }
+
+const avatarLimit = 1024 * 1024;
+
+async function prepareAvatar(file: File): Promise<File> {
+  if (!file.size) throw new Error('Tệp ảnh trống. Hãy chọn ảnh khác.');
+  // Check the file signature because some file pickers omit or misreport the MIME type.
+  const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const signature = String.fromCharCode(...header);
+  const png = signature.startsWith('\x89PNG\r\n\x1a\n');
+  const jpeg = signature.startsWith('\xff\xd8\xff');
+  const webp = signature.startsWith('RIFF') && signature.slice(8) === 'WEBP';
+  if (!png && !jpeg && !webp) throw new Error('Định dạng chưa hỗ trợ. Hãy chọn PNG, JPEG hoặc WebP.');
+
+  const image = await createImageBitmap(file);
+  try {
+    const longest = Math.max(image.width, image.height);
+    if (!webp && file.size <= avatarLimit && longest <= 1600) {
+      const type = png ? 'image/png' : 'image/jpeg';
+      return file.type === type ? file : new File([file], png ? 'avatar.png' : 'avatar.jpg', { type });
+    }
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Trình duyệt không thể xử lý ảnh này.');
+    for (const size of [1600, 1200, 900, 640]) {
+      const scale = Math.min(1, size / longest);
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.88));
+      if (blob && blob.size > 0 && blob.size <= avatarLimit && blob.type === 'image/jpeg') {
+        return new File([blob], 'avatar.jpg', { type: blob.type });
+      }
+    }
+    throw new Error('Không thể nén ảnh xuống 1 MB. Hãy chọn ảnh nhỏ hơn.');
+  } finally {
+    image.close();
+  }
+}
+
+function TransferCoach({ coach, path, close, done }: {
+  coach: Profile; path: string; close: () => void; done: (name: string) => void;
+}) {
+  const { catalog, branchId, nameOf } = useBranchScope();
+  const save = useWrite();
+  const [target, setTarget] = useState('');
+  const choices = (catalog.data ?? []).filter(b => b.branchId !== branchId && b.operatingStatus === 'active');
+  const destination = choices.find(b => b.branchId === target);
+  const conflicts = destination ? coach.slots.filter(slot => {
+    let until = slot.openTime.slice(0, 5);
+    const hours = destination.slots.filter(h => h.isoWeekday === slot.isoWeekday)
+      .sort((a, b) => a.openTime.localeCompare(b.openTime));
+    for (const h of hours) {
+      if (h.openTime.slice(0, 5) <= until && h.closeTime.slice(0, 5) > until) until = h.closeTime.slice(0, 5);
+    }
+    return until < slot.closeTime.slice(0, 5);
+  }) : [];
+  return <Modal open title="Chuyển chi nhánh" onClose={() => { if (!save.pending) close(); }}
+    footer={<>
+      <Button variant="secondary" disabled={save.pending} onClick={close}>Hủy</Button>
+      <Button loading={save.pending} disabled={!destination || !!conflicts.length || save.pending}
+        onClick={() => destination && void save.write(() => api(path + '/' + coach.coachId + '/transfer', 'POST',
+          { destinationId: destination.branchId }), () => done(destination.name))}>Xác nhận chuyển</Button>
+    </>}>
+    <div className="space-y-4 text-sm">
+      <div className="flex items-center gap-3 rounded-xl bg-surface-muted p-4">
+        <Portrait coach={coach}/><div><strong>{coach.name}</strong><p>Hiện tại · {nameOf(branchId)}</p></div>
+      </div>
+      {choices.length ? <SelectInput label="Chi nhánh nhận" required disabled={save.pending} value={target}
+        options={[{value:'',label:'Chọn chi nhánh'}, ...choices.map(b => ({value:b.branchId,label:b.name}))]}
+        onChange={event => { save.reset(); setTarget(event.target.value); }}/>
+        : <p>Không có chi nhánh khác đang hoạt động.</p>}
+      {conflicts.length > 0 ? <div role="alert" className="rounded-lg bg-amber-50 p-3 text-amber-900">
+        <strong>Hãy chỉnh lịch rảnh trước khi chuyển.</strong>
+        <p>Các khung giờ sau nằm ngoài giờ mở cửa của {destination?.name}.</p>
+        {conflicts.map(s => <p key={s.isoWeekday + s.openTime}>{weekdays[s.isoWeekday-1]} · {s.openTime.slice(0,5)} – {s.closeTime.slice(0,5)}</p>)}
+      </div> : destination && <p className="rounded-lg bg-brand-soft p-3 text-brand-deep">
+        Chuyển ngay sang {destination.name}. Giữ tài khoản, lịch rảnh, giá và tỷ lệ hưởng.
+      </p>}
+      <p className="text-ink-secondary">Lịch sử giữ ở chi nhánh cũ. Chỉ chuyển khi hết lịch dạy và giữ chỗ.</p>
+      <Notice error={save.error}/>
+    </div>
+  </Modal>;
+}
+
+function ProfileForm({ coach, path, close, finish }: {
+  coach?: Profile; path: string; close: () => void; finish: (id: string, message: string) => void;
+}) {
+  const save = useWrite();
+  const [savedId, setSavedId] = useState('');
+  const [photo, setPhoto] = useState<File>();
+  const [preview, setPreview] = useState('');
+  const [problem, setProblem] = useState('');
+  const [checking, setChecking] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const [share, setShare] = useState(String(coach?.sharePct ?? 70));
+  const [price, setPrice] = useState(coach?.hourlyPrice.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') ?? '');
+
+  useEffect(() => {
+    if (!photo) { setPreview(''); return; }
+    const url = URL.createObjectURL(photo);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photo]);
+
+  async function choose(file?: File) {
+    save.reset();
+    setProblem('');
+    setPhoto(undefined);
+    if (!file) return;
+    setChecking(true);
+    try {
+      setPhoto(await prepareAvatar(file));
+    } catch (error) {
+      setProblem(error instanceof Error && !(error instanceof DOMException)
+        ? error.message : 'Không đọc được ảnh. Hãy chọn tệp khác.');
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (checking || problem || (savedId && !photo)) return;
+    const payload = Object.fromEntries(new FormData(event.currentTarget));
+    if (payload.experienceYears === '') delete payload.experienceYears;
+    let id = savedId;
+    void save.write(async () => {
+      // Once the profile is persisted, a retry must only upload the image.
+      if (!id) {
+        const result = await api<Profile>(coach ? path + '/' + coach.coachId : path, coach ? 'PUT' : 'POST', payload);
+        id = result.coachId;
+        setSavedId(id);
+      }
+      if (photo) {
+        const data = new FormData();
+        data.append('file', photo);
+        await api('/admin/coaches/' + id + '/avatar', 'PUT', data);
+      }
+    }, () => finish(id, coach ? 'Đã cập nhật hồ sơ.' : 'Đã tạo hồ sơ. Bạn có thể thiết lập lịch rảnh và cấp tài khoản cho HLV.'));
+  }
+
+  function cancel() {
+    if (save.pending) return;
+    if (savedId) finish(savedId, 'Đã lưu hồ sơ. Ảnh chưa được cập nhật.');
+    else close();
+  }
+
+  return <Modal open size="lg" title={savedId ? 'Cập nhật ảnh đại diện' : coach ? 'Sửa hồ sơ' : 'Thêm huấn luyện viên'}
+    description={!coach && !savedId ? 'Lưu hồ sơ trước khi cấp tài khoản và xếp lịch.' : undefined}
+    onClose={cancel} footer={<>
+      <Button variant="secondary" disabled={save.pending} onClick={cancel}>{savedId ? 'Để sau' : 'Hủy'}</Button>
+      <Button type="submit" form="coach-profile" loading={save.pending} disabled={checking || !!problem || (!!savedId && !photo)}>
+        {savedId ? 'Tải lại ảnh' : coach ? 'Lưu thay đổi' : 'Tạo hồ sơ'}
+      </Button>
+    </>}>
+    <form id="coach-profile" className="space-y-5" onSubmit={submit}>
+      {savedId && !save.pending && <p role="status" className="text-sm text-brand">Hồ sơ đã lưu. Chỉ cần tải lại ảnh hoặc chọn ảnh khác.</p>}
+      <div className="flex flex-wrap items-center gap-4 rounded-xl bg-surface-muted p-4">
+        <Portrait coach={coach} preview={preview} large/>
+        <div className="min-w-0 flex-1 basis-48 space-y-2">
+          <p className="text-sm font-semibold">Ảnh đại diện</p>
+          <input hidden ref={picker} type="file" accept="image/png,image/jpeg,image/webp,.jpg,.jpeg,.png,.webp" onChange={event => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) void choose(file);
+          }}/>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" leftIcon={<Camera size={16}/>} disabled={checking || save.pending}
+              onClick={() => picker.current?.click()}>{checking ? 'Đang kiểm tra…' : preview ? 'Chọn ảnh khác' : 'Chọn ảnh'}</Button>
+            {(photo || problem) && <Button size="sm" variant="ghost" disabled={save.pending} onClick={() => void choose()}>Bỏ chọn</Button>}
+          </div>
+          <p className="text-xs leading-5 text-ink-secondary">PNG, JPEG, WebP · Tự nén còn tối đa 1 MB, 1.600 × 1.600 px.</p>
+          {photo && <p className="text-xs text-brand" role="status">Ảnh đã sẵn sàng · {Math.ceil(photo.size / 1024)} KB</p>}
+          {problem && <p className="text-sm text-state-danger" role="alert">{problem}</p>}
+        </div>
+      </div>
+      {!savedId && <fieldset disabled={save.pending} className="grid min-w-0 gap-4 sm:grid-cols-2">
+        <TextInput label="Họ và tên" name="name" autoFocus required pattern=".*\S.*" maxLength={160} defaultValue={coach?.name} />
+        <SelectInput label="Trạng thái" name="coachStatus" defaultValue={coach?.coachStatus ?? 'active'}
+          options={[{value:'active', label:'Hoạt động'}, {value:'inactive', label:'Ngừng hoạt động'}]}/>
+        <TextInput label="Giá mỗi giờ (VNĐ)" type="number" min={0} step="0.0001" required name="hourlyPrice"
+          value={price} onChange={e => setPrice(e.target.value)} hint={/^\d+(\.\d+)?$/.test(price) ? vnd(price) + '/giờ' : undefined}/>
+        <TextInput label="Tỷ lệ HLV nhận (%)" name="sharePct" type="number" min={0} max={100} step="0.01" required value={share} onChange={e => setShare(e.target.value)}/>
+        <div className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900 sm:col-span-2">
+          <strong>HLV nhận {vnd(String(Math.round(+price * +share / 100)))}/giờ</strong> · Sân nhận {vnd(String(Math.round(+price) - Math.round(+price * +share / 100)))}/giờ
+          <p className="mt-1 text-xs">Giá và tỷ lệ mới chỉ áp dụng cho lượt đặt mới.</p>
+        </div>
+        <TextInput label="Kinh nghiệm (năm)" type="number" min={0} max={80} name="experienceYears" defaultValue={coach?.experienceYears ?? ''}/>
+        <div className="sm:col-span-2"><TextInput label="Chuyên môn" name="specialization" maxLength={160}
+          placeholder="Ví dụ: kỹ thuật cơ bản, chiến thuật đánh đôi" defaultValue={coach?.specialization ?? ''}/></div>
+        <label className="text-sm font-medium sm:col-span-2">Giới thiệu
+          <textarea name="bio" maxLength={1000} rows={3} defaultValue={coach?.bio ?? ''}
+            className="mt-1.5 block w-full resize-y rounded-control border border-line p-3 font-normal focus:border-brand"
+            placeholder="Phong cách huấn luyện, bằng cấp hoặc thành tích…"/>
+        </label>
+      </fieldset>}
+      <Notice error={save.error}/>
+    </form>
+  </Modal>;
+}
+
+function AccountForm({ coach, close, done }: { coach: Profile; close: () => void; done: (email: string) => void }) {
+  const save = useWrite();
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const payload = Object.fromEntries(new FormData(event.currentTarget));
+    let accountEmail = '';
+    void save.write(async () => {
+      const result = await api<{ email: string; status: string }>(
+        '/admin/coaches/' + coach.coachId + '/account', 'POST', payload);
+      if (result.status !== 'active') throw new Error('Tài khoản HLV chưa ở trạng thái hoạt động.');
+      accountEmail = result.email;
+    }, () => done(accountEmail));
+  }
+  return <Modal open title="Cấp tài khoản HLV" description={'Tài khoản của ' + coach.name + ' sẽ hoạt động ngay sau khi tạo.'}
+    onClose={() => { if (!save.pending) close(); }} footer={<>
+      <Button variant="secondary" disabled={save.pending} onClick={close}>Hủy</Button>
+      <Button form="coach-account" type="submit" loading={save.pending}>Tạo tài khoản hoạt động ngay</Button>
+    </>}>
+    <form id="coach-account" onSubmit={submit}>
+      <fieldset disabled={save.pending} className="min-w-0 space-y-4">
+        <TextInput label="Tên hiển thị" name="name" autoFocus defaultValue={coach.name.slice(0,100)} minLength={2} maxLength={100} required/>
+        <TextInput label="Điện thoại" name="phone" type="tel" required/>
+        <TextInput label="Gmail của HLV" name="email" type="email" maxLength={150} required
+          hint="Dùng để nhận thông báo nhắc lịch dạy trước 1 ngày."/>
+        <TextInput label="Mật khẩu ban đầu" name="password" type="password" autoComplete="new-password"
+          pattern="(?=.*[0-9])(?=.*[A-Za-zÀ-ỹ]).{8,72}" minLength={8} maxLength={72} required/>
+        <Notice error={save.error}/>
+      </fieldset>
+    </form>
+  </Modal>;
+}
