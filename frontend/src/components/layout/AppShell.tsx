@@ -157,7 +157,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         { to: '/ops/orders', label: 'Mượn/Trả vợt & Order', icon: CreditCard, roles: ['Staff', 'Admin'] },
         { to: '/ops/service-offerings', label: 'Dịch vụ chi nhánh', icon: Sparkles, roles: ['Staff', 'Admin'] },
         { to: '/ops/maintenance', label: 'Lịch bảo trì sân', icon: Wrench, roles: ['Staff', 'Admin'] },
-        { to: '/ops/tournaments', label: 'Vận hành giải đấu', icon: Trophy, roles: ['Staff', 'Admin'] },
+        { to: '/ops/tournaments', label: 'Vận hành giải đấu', icon: Trophy, roles: ['Staff'] },
       ],
     },
     {

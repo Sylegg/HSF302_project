@@ -310,7 +310,7 @@ export const App: React.FC = () => {
                   />
                   <Route
                       path="/ops/tournaments"
-                      element={<RequireRole allow={['Staff', 'Admin']}><BranchPage><ManageTournamentLifecyclePage /></BranchPage></RequireRole>}
+                      element={<RequireRole allow={['Staff']}><BranchPage><ManageTournamentLifecyclePage /></BranchPage></RequireRole>}
                   />
                   <Route
                       path="/admin/coach-payroll" element={<RequireRole allow={['Admin']}><AdminPayroll /></RequireRole>} />
