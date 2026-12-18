@@ -41,19 +41,6 @@ WHERE NOT EXISTS (
         AND p.day_group = groups.day_group
 );
 
-INSERT dbo.service (name, service_kind, unit_label)
-SELECT source.name, source.kind, source.unit_label
-FROM (VALUES (N'Vợt Demo', 'rental', N'chiếc/buổi'), (N'Nước Demo', 'sale', N'chai'))
-    source(name, kind, unit_label)
-WHERE NOT EXISTS (SELECT 1 FROM dbo.service s WHERE s.name = source.name);
-
-INSERT dbo.branch_service_offering (branch_id, service_id, unit_price, availability_status)
-SELECT @branch, s.service_id, CASE s.service_kind WHEN 'rental' THEN 20000 ELSE 10000 END, 'available'
-FROM dbo.service s
-WHERE s.name IN (N'Vợt Demo', N'Nước Demo')
-    AND NOT EXISTS (SELECT 1 FROM dbo.branch_service_offering o
-                    WHERE o.branch_id = @branch AND o.service_id = s.service_id);
-
 IF NOT EXISTS (SELECT 1 FROM dbo.coach WHERE branch_id = @branch AND name = N'HLV Demo')
     INSERT dbo.coach (branch_id, name, coach_status, current_hourly_price)
     VALUES (@branch, N'HLV Demo', 'active', 200000);

@@ -232,9 +232,15 @@ public class Coaches {
     private CoachView read(long branch, long coach, Actor actor) {
         var slots = readHours(coach);
         return jdbc.query("""
-                SELECT name, current_hourly_price, coach_status,bio,specialization,experience_years,(SELECT account_status FROM dbo.account a WHERE a.coach_id=coach.coach_id) linked,share_pct FROM dbo.coach WHERE branch_id = ? AND coach_id = ?
+                SELECT name, current_hourly_price, coach_status,bio,specialization,experience_years,
+                    (SELECT account_status FROM dbo.account a WHERE a.coach_id=coach.coach_id) linked,
+                    (SELECT email_normalized FROM dbo.account a WHERE a.coach_id=coach.coach_id) linked_email,
+                    share_pct
+                FROM dbo.coach WHERE branch_id = ? AND coach_id = ?
                 """, (row, index) -> new CoachView(Long.toString(coach), Long.toString(branch), row.getString(1),
-                row.getBigDecimal(2).toPlainString(), row.getString(3), slots,row.getString(4),row.getString(5),row.getObject(6,Integer.class),row.getString(7),"admin".equals(actor.role()) ? row.getBigDecimal(8) : null), branch, coach)
+                row.getBigDecimal(2).toPlainString(), row.getString(3), slots,row.getString(4),row.getString(5),
+                row.getObject(6,Integer.class),row.getString(7),row.getString(8),
+                "admin".equals(actor.role()) ? row.getBigDecimal(9) : null), branch, coach)
                 .stream().findFirst().orElseThrow(ContractException::notFound);
     }
 
@@ -252,5 +258,7 @@ public class Coaches {
     public record Profile(String name, BigDecimal hourlyPrice, String coachStatus,@jakarta.validation.constraints.Size(max=1000) String bio,@jakarta.validation.constraints.Size(max=160) String specialization,@jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(80) Integer experienceYears, @jakarta.validation.constraints.DecimalMin("0") @jakarta.validation.constraints.DecimalMax("100") @jakarta.validation.constraints.Digits(integer=3,fraction=2) BigDecimal sharePct) {}
     public record Hour(int isoWeekday, LocalTime openTime, LocalTime closeTime) {}
     public record CoachOption(String coachId, String name,String bio,String specialization,Integer experienceYears,String hourlyPrice) {}
-    public record CoachView(String coachId, String branchId, String name, String hourlyPrice, String coachStatus, List<Hour> slots,String bio,String specialization,Integer experienceYears,String linkedStatus, BigDecimal sharePct) {}
+    public record CoachView(String coachId, String branchId, String name, String hourlyPrice, String coachStatus,
+                            List<Hour> slots,String bio,String specialization,Integer experienceYears,
+                            String linkedStatus,String linkedEmail,BigDecimal sharePct) {}
 }

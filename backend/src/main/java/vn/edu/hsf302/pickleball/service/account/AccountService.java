@@ -32,6 +32,10 @@ public interface AccountService {
 
     AccountView createStaff(CreateStaffRequest request);
 
+    AccountView provisionCoach(long coachId, RegisterRequest request);
+
+    void reissueCoachPassword(long coachId);
+
     AccountView assignStaffBranch(Long accountId, Long branchId);
 
     AccountView lockAccount(Long accountId);

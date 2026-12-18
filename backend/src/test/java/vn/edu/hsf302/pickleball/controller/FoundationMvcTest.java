@@ -31,15 +31,23 @@ import org.springframework.test.web.servlet.MockMvc;
 import vn.edu.hsf302.pickleball.config.AccountPrincipal;
 import vn.edu.hsf302.pickleball.config.SecurityConfiguration;
 import vn.edu.hsf302.pickleball.controller.account.AccountController;
+import vn.edu.hsf302.pickleball.controller.coach.CoachPortalController;
+import vn.edu.hsf302.pickleball.controller.coach.CoachReminderAdminController;
+import vn.edu.hsf302.pickleball.dto.account.AccountApi.AccountView;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.OtpChallengeView;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.RegisterRequest;
 import vn.edu.hsf302.pickleball.entity.account.Account;
 import vn.edu.hsf302.pickleball.repository.account.AccountRepository;
 import vn.edu.hsf302.pickleball.service.account.AccountService;
+import vn.edu.hsf302.pickleball.service.coach.CoachPortal;
+import vn.edu.hsf302.pickleball.service.coach.Coaches;
+import vn.edu.hsf302.pickleball.service.coach.CoachReminderService;
 import vn.edu.hsf302.pickleball.service.VenueSummary;
 
 @ActiveProfiles("dev")
-@WebMvcTest({vn.edu.hsf302.pickleball.controller.coach.CoachPayrollController.class,AccountController.class, AuthController.class, HomeController.class, RulesController.class})
+@WebMvcTest({AccountController.class, AuthController.class, HomeController.class, RulesController.class,
+        CoachReminderAdminController.class, CoachPortalController.class,
+        vn.edu.hsf302.pickleball.controller.coach.CoachPayrollController.class})
 @Import(SecurityConfiguration.class)
 class FoundationMvcTest {
     private static final String API = "/api/v1";
@@ -52,6 +60,9 @@ class FoundationMvcTest {
     @Autowired PasswordEncoder passwords;
     @MockitoBean AccountRepository accounts;
     @MockitoBean AccountService accountService;
+    @MockitoBean CoachPortal coachPortal;
+    @MockitoBean vn.edu.hsf302.pickleball.service.coach.Coaches coaches;
+    @MockitoBean CoachReminderService coachReminders;
     @MockitoBean VenueSummary branches;
     @MockitoBean JdbcTemplate jdbc;
     @MockitoBean vn.edu.hsf302.pickleball.service.coach.CoachPayroll payroll;
@@ -236,6 +247,70 @@ class FoundationMvcTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("ACCOUNT_LOCKED"))
                 .andExpect(jsonPath("$.detail").value(containsString("đã bị khóa")));
+    }
+
+    @Test
+    void activeCoachAccountCanLoginImmediately() throws Exception {
+        var account = mock(Account.class);
+        when(account.getId()).thenReturn(84L);
+        when(account.getCoachId()).thenReturn(701L);
+        when(account.getPhone()).thenReturn("0907654321");
+        when(account.getDisplayName()).thenReturn("Huấn luyện viên");
+        when(account.getEmail()).thenReturn("coach@gmail.com");
+        when(account.getRole()).thenReturn("coach");
+        when(account.getStatus()).thenReturn("active");
+        when(account.getPasswordHash()).thenReturn(passwords.encode("CoachPass123"));
+        when(account.isActive()).thenReturn(true);
+        when(accounts.findByPhone("0907654321")).thenReturn(Optional.of(account));
+        when(accounts.findById(84L)).thenReturn(Optional.of(account));
+        when(accounts.activeCoach(701L)).thenReturn(1);
+
+        mvc.perform(post(API + "/auth/login").with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {"identifier":"0907654321","password":"CoachPass123"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("coach"))
+                .andExpect(jsonPath("$.email").value("coach@gmail.com"))
+                .andExpect(jsonPath("$.displayName").value("Huấn luyện viên"));
+    }
+
+    @Test
+    void adminCoachProvisioningAcceptsPasswordAndReturnsActiveAccountWithoutOtp() throws Exception {
+        when(accountService.provisionCoach(
+                org.mockito.ArgumentMatchers.eq(701L), any(RegisterRequest.class)))
+                .thenReturn(new AccountView(84L, "Huấn luyện viên", "coach", null,
+                        "0907654321", "coach@gmail.com", "active", null, null, null));
+
+        mvc.perform(post(API + "/admin/coaches/701/account").with(user("admin").roles("ADMIN")).with(csrf())
+                        .contentType("application/json")
+                        .content("""
+                                {"name":"Huấn luyện viên","phone":"0907654321",
+                                 "email":"Coach@Gmail.com","password":"CoachPass123"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("coach"))
+                .andExpect(jsonPath("$.status").value("active"))
+                .andExpect(jsonPath("$.email").value("coach@gmail.com"));
+        verify(accountService).provisionCoach(
+                org.mockito.ArgumentMatchers.eq(701L), any(RegisterRequest.class));
+    }
+
+    @Test
+    void manualCoachReminderEndpointIsAdminOnly() throws Exception {
+        when(coachReminders.sendTomorrow()).thenReturn(
+                new CoachReminderService.ReminderRun(java.time.LocalDate.of(2026, 12, 17), 1, 0, 0)
+        );
+
+        mvc.perform(post(API + "/admin/coaches/reminders/send-tomorrow")
+                        .with(user("staff").roles("STAFF")).with(csrf()))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(API + "/admin/coaches/reminders/send-tomorrow")
+                        .with(user("admin").roles("ADMIN")).with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sent").value(1))
+                .andExpect(jsonPath("$.date").value("2026-12-17"));
     }
 
     @Test

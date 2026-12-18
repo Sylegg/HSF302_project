@@ -29,7 +29,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.HtmlUtils;
 import vn.edu.hsf302.pickleball.config.AccountPrincipal;
-import vn.edu.hsf302.pickleball.dto.account.AccountApi.CoachInviteRequest;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.AccountView;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.CreateStaffRequest;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.ForgotPasswordRequest;
@@ -169,22 +168,30 @@ public class AccountServiceImpl implements AccountService {
         return toChallengeView(email, PURPOSE_REGISTRATION, expiresAt, otp);
     }
 
+    @Override
     @Transactional
-    public void provisionCoach(long coachId, CoachInviteRequest request) {
+    public AccountView provisionCoach(long coachId, RegisterRequest request) {
         if (accountRepository.activeCoach(coachId) != 1) throw ContractException.notFound();
+        String name = normalizeName(request.name());
         String phone = PhoneValidation.requireValid(request.phone());
         String email = normalizeEmail(request.email());
-        String temporary = temporaryPassword();
-        var coach = Account.pendingCoach(normalizeName(request.name()), phone, email,
-                passwordEncoder.encode(temporary), coachId);
+        validatePassword(request.password());
+        if (accountRepository.findByPhone(phone).isPresent()) {
+            throw ContractException.stateConflict("Số điện thoại đã được đăng ký.");
+        }
+        if (accountRepository.findByEmail(email).isPresent()) {
+            throw ContractException.stateConflict("Email đã được đăng ký.");
+        }
+        var coach = Account.coach(name, phone, email, passwordEncoder.encode(request.password()), coachId);
         try {
             accountRepository.saveAndFlush(coach);
         } catch (org.springframework.dao.DataIntegrityViolationException collision) {
             throw ContractException.stateConflict("HLV hoặc thông tin đăng nhập đã được liên kết.");
         }
-        inviteCoach(coach, temporary);
+        return toView(coach);
     }
 
+    @Override
     @Transactional
     public void reissueCoachPassword(long coachId) {
         var account = accountRepository.findByCoachId(coachId)
@@ -511,7 +518,7 @@ public class AccountServiceImpl implements AccountService {
         if ("admin".equals(account.getRole())) {
             throw ContractException.stateConflict("Không thể thay đổi trạng thái tài khoản Admin tại đây.");
         }
-        if (("customer".equals(account.getRole()) || "coach".equals(account.getRole()))
+        if ("customer".equals(account.getRole())
                 && ("pending_verification".equals(account.getStatus()) || account.getEmailVerifiedAt() == null)) {
             throw ContractException.stateConflict("Customer phải xác minh email trước khi mở khóa.");
         }
