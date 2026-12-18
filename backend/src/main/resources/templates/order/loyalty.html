@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Ưu đãi', ~{::main})}">
+<body><main>
+<h1>Ưu đãi</h1><section th:if="${role == 'admin'}">
+<form class="row" th:action="@{/admin/voucher-offers}" method="post"><label>Tên ưu đãi<input type="text" name="title" required></label>
+<label>Điểm đổi<input type="number" name="pointsCost" required min="1"></label>
+<label>Mức giảm<input type="number" name="discountAmount" required min="1"></label>
+<label>Đơn tối thiểu<input type="number" name="minOrderAmount" required min="0"></label><input type="hidden" name="active" value="true"><button>Tạo ưu đãi</button></form>
+<form class="row" th:each="o : ${rows.items}" th:action="@{/admin/voucher-offers}" method="post">
+<input type="hidden" name="offerId" th:value="${o.voucherOfferId}"><label>Tên ưu đãi<input type="text" name="title" required th:value="${o.title}"></label>
+<label>Điểm đổi<input type="number" name="pointsCost" required min="1" th:value="${o.pointsCost}"></label>
+<label>Mức giảm<input type="number" name="discountAmount" required min="1" th:value="${o.discountAmount}"></label>
+<label>Đơn tối thiểu<input type="number" name="minOrderAmount" required min="0" th:value="${o.minOrderAmount}"></label>
+<label>Trạng thái<select name="active"><option value="true">Mở</option><option value="false" th:selected="${!o.active}">Tạm ngưng</option></select></label><button>Lưu</button></form></section>
+<th:block th:if="${wallet != null}"><section><h2 th:text="|${wallet.pointsBalance} điểm|"></h2>
+<p th:each="v : ${wallet.vouchers}" th:text="|#${v.voucherId} · Giảm ${v.discountAmount} đ · ${v.status} · ${v.expiresAt}|"></p>
+<details><summary>Lịch sử điểm</summary><p th:each="e : ${wallet.ledger}" th:text="|${e.recordedAt} · ${e.kind} · ${e.points}|"></p></details></section>
+<div class="grid"><form class="panel" th:each="o : ${rows.items}" th:action="@{/loyalty}" method="post" data-confirm="Đổi điểm lấy voucher này?">
+<input type="hidden" name="redemptionRequestId" th:value="${requestKey}"><h2 th:text="${o.title}"></h2><p th:text="|Giảm ${o.discountAmount} đ từ ${o.minOrderAmount} đ|"></p>
+<button name="voucherOfferId" th:value="${o.voucherOfferId}" th:disabled="${wallet.pointsBalance < o.pointsCost}" th:text="|Đổi ${o.pointsCost} điểm|"></button></form></div></th:block>
+<th:block th:replace="~{fragments :: pager(${rows})}"/>
+</main></body></html>

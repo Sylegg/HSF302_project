@@ -20,6 +20,7 @@ import vn.edu.hsf302.pickleball.dto.loyalty.LoyaltyApi.VoucherView;
 import vn.edu.hsf302.pickleball.service.loyalty.LoyaltyService;
 
 /** Customer loyalty endpoints (UC-030). Ownership comes from the session, never from the payload. */
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1")
 class LoyaltyController {

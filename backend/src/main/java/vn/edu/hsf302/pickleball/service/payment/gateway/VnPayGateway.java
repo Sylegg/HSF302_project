@@ -44,7 +44,7 @@ public class VnPayGateway implements PaymentGateway {
                         @Value("${vnpay.hash-secret:${VNPAY_HASH_SECRET:}}") String hashSecret,
                         @Value("${vnpay.pay-url:${VNPAY_PAY_URL:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}}") String payUrl,
                         @Value("${vnpay.api-url:${VNPAY_API_URL:https://sandbox.vnpayment.vn/merchant_webapi/api/transaction}}") String apiUrl,
-                        @Value("${vnpay.return-url:${VNPAY_RETURN_URL:http://localhost:5173/payment/result}}") String returnUrl) {
+                        @Value("${vnpay.return-url:${VNPAY_RETURN_URL:http://localhost:8080/payment/result}}") String returnUrl) {
         this.tmnCode = tmnCode == null ? "" : tmnCode.strip();
         this.hashSecret = hashSecret == null ? "" : hashSecret.strip();
         this.payUrl = payUrl;

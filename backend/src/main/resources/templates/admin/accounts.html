@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Tài khoản', ~{::main})}">
+<body><main>
+<h1>Quản lý tài khoản</h1>
+<section><details><summary>Tạo nhân viên</summary><form class="row" method="post" th:action="@{/admin/accounts}">
+<label>Họ tên<input type="text" name="name" required></label>
+<label>Số điện thoại<input type="tel" name="phone" required pattern="0[0-9]{9}" maxlength="10"></label>
+<label>Email<input type="email" name="email" required></label>
+<label>Mật khẩu<input type="password" name="password" required minlength="8" maxlength="72"></label>
+<label th:replace="~{fragments :: branch}"/><button>Tạo nhân viên</button></form></details></section>
+<section><table><thead><tr><th>Người dùng</th><th>Vai trò</th><th>Điện thoại</th><th>Trạng thái</th><th>Chi nhánh</th></tr></thead>
+<tbody><tr th:each="a : ${users}"><td><b th:text="${a.name}"></b><br><small th:text="${a.email}"></small></td>
+<td th:text="${a.role}"></td><td th:text="${a.phone}"></td><td><span th:text="${a.status}"></span>
+<form th:if="${a.role == 'staff' or a.role == 'customer'}" method="post" th:action="|/admin/accounts/${a.id}/${a.status == 'locked' ? 'unlock' : 'lock'}|" data-confirm="Thay đổi trạng thái tài khoản này?">
+<button class="secondary" th:text="${a.status == 'locked' ? 'Mở khóa' : 'Khóa'}"></button></form></td>
+<td><form class="row" th:if="${a.role == 'staff'}" th:with="branchId=${a.staffBranchId}" method="post" th:action="|/admin/accounts/${a.id}/branch|"><label th:replace="~{fragments :: branch}"/><button>Chuyển</button></form></td></tr></tbody></table></section>
+</main></body></html>

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Bảo trì', ~{::main})}">
+<body><main>
+<h1>Bảo trì sân</h1><form class="panel row" method="get"><label th:replace="~{fragments :: branch}"/><label>Ngày<input type="date" name="date" required th:value="${date}"></label><button>Xem lịch</button><time data-clock></time></form>
+<section><form method="post" th:action="@{/ops/maintenance}">
+<input type="hidden" name="branchId" th:value="${branchId}">
+<div class="actions"><label th:each="c : ${schedule.courts}"><input type="checkbox" name="courtIds" th:value="${c.courtId}"><span th:text="${c.courtCode}"></span></label></div>
+<div class="row"><label>Ngày<input type="date" name="date" required th:min="${today}"></label><th:block th:replace="~{fragments :: time}"/>
+<label>Lý do<input name="reason" required maxlength="250"></label><button>Lập lịch bảo trì</button></div></form></section>
+<section><h2>Lịch bảo trì</h2><p th:each="r : ${rows.items}" th:text="|Sân ${r.courtIds} · ${r.startsAt} – ${r.endsAt} · ${r.status}|"></p>
+<th:block th:replace="~{fragments :: pager(${rows})}"/></section>
+</main></body></html>

@@ -20,6 +20,7 @@ import vn.edu.hsf302.pickleball.service.booking.BookingRetry;
 import vn.edu.hsf302.pickleball.service.booking.RecurringBookingService;
 
 /** Weekly recurring bookings (UC-017): preview, confirm, read, cancel one session or the whole series. */
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1/recurring-series")
 class RecurringBookingController {

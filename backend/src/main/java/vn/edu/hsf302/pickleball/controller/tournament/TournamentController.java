@@ -29,6 +29,7 @@ import vn.edu.hsf302.pickleball.exception.ContractException;
 import vn.edu.hsf302.pickleball.service.tournament.TournamentMatches;
 import vn.edu.hsf302.pickleball.service.tournament.TournamentService;
 
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1")
 public class TournamentController {

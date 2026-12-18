@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Thanh toán', ~{::main})}">
+<body><main>
+<section class="narrow"><h1 th:text="|Đơn #${o.id} · ${o.amountDue} ${o.currency}|"></h1>
+<p th:text="|Trạng thái thu tiền · ${state.collectionStatus}|"></p>
+<th:block th:if="${role == 'customer'}">
+<form method="post" th:action="|/orders/${o.id}/payment|" th:if="${o.collection == null and (zalo or vnpay)}">
+<input type="hidden" name="requestReference" th:value="${requestKey}">
+<label th:if="${vnpay}">Thẻ VNPay<select name="bankCode"><option value="">Chọn tại cổng thanh toán</option><option>NCB</option><option>VNBANK</option><option>INTCARD</option></select></label>
+<button th:if="${vnpay}" name="provider" value="vnpay">Thanh toán VNPay</button>
+<button th:if="${zalo}" name="provider" value="zalopay">Thanh toán ZaloPay</button>
+</form><p th:if="${!zalo and !vnpay and o.collection == null}">Cổng thanh toán trực tuyến chưa được bật.</p>
+<form method="post" th:action="|/orders/${o.id}/sync|"><button class="secondary">Cập nhật trạng thái</button></form>
+<a th:href="|/orders/${o.id}|">Quay lại đơn hàng</a></th:block>
+<form method="post" th:if="${role != 'customer' and o.collection == null}" th:action="|/ops/orders/${o.id}/collections|" data-confirm="Đã nhận đủ tiền và kiểm tra giao dịch?"><input type="hidden" name="branchId" th:value="${branchId}">
+<input type="hidden" name="currency" th:value="${o.currency}"><input type="hidden" name="requestReference" th:value="${requestKey}">
+<label>Đã nhận<input type="number" name="observedAmount" required min="0" step="any" th:value="${o.amountDue}"></label>
+<label>Phương thức<select name="channel" required><option value="cash">Tiền mặt</option><option value="bank_transfer">Chuyển khoản</option></select></label>
+<label>Mã giao dịch<input type="text" name="evidenceRef"></label><button>Xác nhận thu tiền</button></form></section>
+</main></body></html>

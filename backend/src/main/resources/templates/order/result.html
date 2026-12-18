@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Kết quả thanh toán', ~{::main})}">
+<body><main>
+<section class="narrow"><h1>Kết quả thanh toán</h1>
+<p th:if="${state != null}" th:text="|Đơn #${paymentOrder} · ${state.collectionStatus}|"></p>
+<form th:if="${state != null}" method="post" th:action="|/orders/${paymentOrder}/sync|"><button>Kiểm tra lại giao dịch</button></form>
+<p th:unless="${state != null}">Đăng nhập bằng tài khoản đặt sân để kiểm tra giao dịch trong đơn hàng.</p>
+<a href="/orders">Xem đơn hàng</a></section>
+</main></body></html>

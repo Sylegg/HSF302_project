@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Hoàn tiền', ~{::main})}">
+<body><main>
+<h1>Hoàn tiền</h1><a th:if="${role == 'admin'}" href="/admin/reconciliation">Đối soát giao dịch →</a>
+<p th:if="${recipient != null}" th:text="|${recipient.bank} · ${recipient.account} · ${recipient.holder}|"></p>
+<form class="panel" th:if="${role != 'staff'}" method="post" th:action="${role == 'admin' ? '/admin/refunds' : '/orders/' + orderId + '/refunds'}">
+<div class="row" th:if="${role == 'admin'}"><label>Mã đơn<input type="number" name="order" required min="1"></label>
+<label>Số tiền<input type="number" name="requestedAmount" required min="1"></label></div>
+<label>Lý do<input name="reason" required maxlength="500"></label><div class="row"><label>Hình thức<select name="method" required><option value="cash">Nhận tại quầy</option><option value="transfer">Chuyển khoản</option></select></label>
+<label>Ngân hàng<select name="bank"><option value="">Chọn ngân hàng</option><option th:each="bank : ${banks}" th:text="${bank}"></option></select></label>
+<label>Số tài khoản<input type="text" name="account" inputmode="numeric" maxlength="24"></label>
+<label>Chủ tài khoản<input type="text" name="holder"></label></div><button>Gửi yêu cầu hoàn</button></form>
+<section th:each="r : ${items}"><h2 th:text="|Hoàn #${r.refundId} · Đơn #${r.orderId} · ${r.requestedAmount} ${r.currency}|"></h2>
+<p th:text="|${r.reason} · ${r.outcome} · ${r.payout?.method ?: ''}|"></p>
+<form th:if="${role == 'customer'}" method="post" th:action="|/orders/${orderId}/refunds/${r.refundId}|"><div class="row"><label>Hình thức<select name="method" required><option value="cash">Nhận tại quầy</option><option value="transfer">Chuyển khoản</option></select></label>
+<label>Ngân hàng<select name="bank"><option value="">Chọn ngân hàng</option><option th:each="bank : ${banks}" th:text="${bank}"></option></select></label>
+<label>Số tài khoản<input type="text" name="account" inputmode="numeric" maxlength="24"></label>
+<label>Chủ tài khoản<input type="text" name="holder"></label></div><button>Chọn nơi nhận</button></form>
+<form method="post" th:if="${role == 'admin'}" th:action="|/admin/refunds/${r.refundId}|" data-confirm="Xác nhận xử lý khoản hoàn này?">
+<a th:if="${r.payout?.method == 'transfer'}" th:href="@{/admin/refunds(recipient=${r.refundId})}">Kiểm tra người nhận</a>
+<label>Mã chứng từ hoặc lý do từ chối<input name="evidenceRef"></label>
+<label><input type="checkbox" name="cashPaid" value="true">Đã trả tiền mặt</label>
+<div class="actions"><button name="action" value="approve">Duyệt</button><button class="secondary" name="action" value="record">Ghi kết quả</button><button class="danger" name="action" value="reject">Từ chối</button></div>
+<details><summary>Chuyển hoàn thủ công</summary><div class="row"><label>Hình thức<select name="method" required><option value="cash">Nhận tại quầy</option><option value="transfer">Chuyển khoản</option></select></label>
+<label>Ngân hàng<select name="bank"><option value="">Chọn ngân hàng</option><option th:each="bank : ${banks}" th:text="${bank}"></option></select></label>
+<label>Số tài khoản<input type="text" name="account" inputmode="numeric" maxlength="24"></label>
+<label>Chủ tài khoản<input type="text" name="holder"></label></div><label><input type="checkbox" name="confirmedClosedUnpaid" value="true">Đã đóng giao dịch và chưa hoàn</label><button name="action" value="convert">Chuyển thủ công</button></details></form>
+<form th:if="${role == 'staff'}" class="row" method="post" th:action="|/ops/refunds/${r.refundId}|" data-confirm="Xác nhận xử lý tại quầy?"><input type="hidden" name="branchId" th:value="${branchId}">
+<label>Lý do từ chối<input name="evidenceRef"></label><button name="action" value="cash">Đã trả tiền mặt</button><button class="danger" name="action" value="reject">Từ chối</button></form></section>
+<th:block th:if="${rows != null}"><th:block th:replace="~{fragments :: pager(${rows})}"/></th:block>
+</main></body></html>

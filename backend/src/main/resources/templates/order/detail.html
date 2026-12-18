@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Chi tiết đơn hàng', ~{::main})}">
+<body><main>
+<section th:with="customer=${role == 'customer'}">
+<h1 th:text="|Đơn #${o.id} · ${o.orderStatus}|"></h1>
+<p th:text="|${o.customerName ?: (o.serviceGuestName ?: 'Khách lẻ')} · ${o.customerPhone ?: (o.serviceGuestPhone ?: '')}|"></p>
+<table><thead><tr><th>Mặt hàng</th><th>SL</th><th>Đơn giá</th><th>Thành tiền</th><th>Trạng thái</th><th th:unless="${customer}">Phục vụ</th></tr></thead>
+<tbody><tr th:each="i : ${o.items}"><td th:text="${i.serviceName ?: i.itemKind}"></td><td th:text="${i.quantity}"></td><td th:text="${i.unitPrice}"></td><td th:text="${i.lineAmount}"></td><td th:text="${i.fulfillmentStatus}"></td>
+<td th:unless="${customer}" th:with="path=|/ops/orders/${o.id}/items/${i.id}|">
+<form th:if="${i.branchServiceOfferingId != null}" class="actions" method="post" th:action="|${path}/confirm|"><input type="hidden" name="branchId" th:value="${branchId}">
+<button class="secondary">Xác nhận có hàng</button><button th:formaction="|${path}/fulfill|">Đã giao</button></form>
+<form class="row" method="post" th:if="${i.itemKind == 'rental'}" th:action="|${path}/return|"><input type="hidden" name="branchId" th:value="${branchId}">
+<label>Tổng số đã trả<input type="number" name="returnedQuantity" min="1" th:max="${i.quantity}" required></label><button>Nhận trả</button></form>
+</td></tr></tbody></table>
+<p th:text="|Giảm giá ${o.voucherDiscount} đ|"></p><h2 th:text="|Tổng cộng ${o.amountDue} ${o.currency}|"></h2>
+<div class="actions" th:if="${customer}"><a class="btn" th:href="|/orders/${o.id}/payment|">Thanh toán và trạng thái</a><a th:href="|/orders/${o.id}/refunds|">Hoàn tiền</a></div>
+<div class="actions" th:unless="${customer}"><a class="btn" th:href="|/ops/orders/${o.id}/collections?branchId=${branchId}|">Thu tiền</a>
+<form method="post" th:action="|/ops/orders/${o.id}/cancel|" data-confirm="Hủy đơn hàng này?"><input type="hidden" name="branchId" th:value="${branchId}"><button class="danger">Hủy đơn</button></form></div>
+<form th:if="${o.collection == null}" method="post" class="row" th:action="|${customer ? '' : '/ops'}/orders/${o.id}/voucher|">
+<th:block th:unless="${customer}"><input type="hidden" name="branchId" th:value="${branchId}"><label>Mã voucher<input name="voucherId" required></label></th:block>
+<label th:if="${customer}">Voucher<select name="voucherId" required><option value="">Chọn voucher</option><option th:each="v : ${wallet.vouchers}" th:if="${v.status == 'available'}" th:value="${v.voucherId}" th:text="|#${v.voucherId} · Giảm ${v.discountAmount} đ|"></option></select></label>
+<button>Áp dụng voucher</button></form>
+<form th:if="${customer and o.canRequestServices}" method="post" th:action="|/orders/${o.id}/additional|"><h2>Đặt thêm dịch vụ</h2><div class="row"><label>Dịch vụ<select name="items[0].branchServiceOfferingId" required>
+<option th:each="s : ${offers}" th:if="${s.availabilityStatus == 'available'}" th:value="${s.offeringId}" th:text="|${s.serviceName} · ${s.unitPrice} đ|"></option>
+</select></label><label>Số lượng<input name="items[0].quantity" type="number" min="1" max="999" value="1" required></label></div>
+<button type="button" data-copy class="secondary">Thêm dịch vụ</button><button>Xác nhận đơn</button></form></section>
+</main></body></html>

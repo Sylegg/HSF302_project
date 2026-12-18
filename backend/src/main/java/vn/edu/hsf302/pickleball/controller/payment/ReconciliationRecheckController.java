@@ -10,6 +10,7 @@ import vn.edu.hsf302.pickleball.dto.payment.PaymentApi.ReconciliationView;
 import vn.edu.hsf302.pickleball.service.payment.OnlinePaymentService;
 
 /** UC-027 recheck of a receipt waiting in reconciliation against the provider (Admin). */
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1/admin/reconciliation")
 class ReconciliationRecheckController {

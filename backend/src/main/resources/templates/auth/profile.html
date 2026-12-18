@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Tài khoản', ~{::main})}">
+<body><main>
+<section class="narrow"><h1 th:text="${displayName}"></h1>
+<p th:if="${customerCode != null}" th:text="|Mã khách hàng của bạn · ${customerCode}|"></p><p th:text="${email}"></p><p th:text="${phone}"></p><p th:if="${branchId}" th:text="|Chi nhánh #${branchId}|"></p>
+<a href="/forgot-password">Đổi mật khẩu qua email</a></section>
+</main></body></html>

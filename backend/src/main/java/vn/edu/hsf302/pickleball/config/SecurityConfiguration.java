@@ -92,6 +92,18 @@ public class SecurityConfiguration {
                 .csrf(csrf -> csrf.csrfTokenRepository(csrfTokens))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/", "/login", "/register", "/register/verify",
+                                "/forgot-password", "/rules", "/availability", "/tournaments", "/tournaments/*",
+                                "/payment/result", "/chat", "/css/**", "/js/**", "/images/**", "/favicon.ico").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/login", "/register", "/register/verify",
+                                "/register/resend", "/forgot-password", "/forgot-password/confirm",
+                                "/availability/select", "/chat").permitAll()
+                        .requestMatchers("/admin/services").hasAnyRole("ADMIN", "STAFF")
+                        .requestMatchers("/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/ops/**").hasAnyRole("ADMIN", "STAFF")
+                        .requestMatchers("/coach", "/coach/**").hasRole("COACH")
+                        .requestMatchers("/bookings/**", "/recurring/**", "/orders/**", "/loyalty/**",
+                                "/tournaments/*/teams").hasRole("CUSTOMER")
                         .requestMatchers(HttpMethod.GET, "/api/v1/auth/csrf", "/api/v1/foundation/summary",
                                 "/api/v1/coach-avatars/*", "/api/v1/rules", "/api/v1/branches", "/api/v1/branches/*/court-types",
                                 "/api/v1/branches/*/bookable-coaches", "/api/v1/booking-offers",
@@ -120,16 +132,26 @@ public class SecurityConfiguration {
                         .requestMatchers("/api/v1/auth/me").authenticated()
                         .requestMatchers("/api/v1/coach/**").hasRole("COACH")
                         .anyRequest().hasAnyRole("ADMIN", "STAFF", "CUSTOMER"))
-                .logout(logout -> logout.logoutUrl("/api/v1/auth/logout")
-                        .logoutSuccessHandler((request, response, authentication) ->
-                                response.setStatus(HttpStatus.NO_CONTENT.value())))
+                .logout(logout -> logout.logoutRequestMatcher(new org.springframework.security.web.util.matcher.OrRequestMatcher(
+                                routes.matcher(HttpMethod.POST, "/logout"), routes.matcher(HttpMethod.POST, "/api/v1/auth/logout")))
+                        .logoutSuccessHandler((request, response, authentication) -> {
+                            if (request.getServletPath().equals("/logout") || request.getRequestURI().equals("/logout"))
+                                response.sendRedirect(request.getContextPath() + "/");
+                            else response.setStatus(HttpStatus.NO_CONTENT.value());
+                        }))
                 .exceptionHandling(errors -> errors
-                        .authenticationEntryPoint((request, response, failure) ->
+                        .authenticationEntryPoint((request, response, failure) -> {
+                            if (routes.matcher("/api/**").matches(request))
                                 ProblemResponses.write(json, response, HttpStatus.UNAUTHORIZED,
-                                        "AUTH_REQUIRED", "Bạn cần đăng nhập."))
-                        .accessDeniedHandler((request, response, failure) ->
+                                        "AUTH_REQUIRED", "Bạn cần đăng nhập.");
+                            else response.sendRedirect(request.getContextPath() + "/login");
+                        })
+                        .accessDeniedHandler((request, response, failure) -> {
+                            if (routes.matcher("/api/**").matches(request))
                                 ProblemResponses.write(json, response, HttpStatus.FORBIDDEN,
-                                        "FORBIDDEN", "Yêu cầu không được phép.")))
+                                        "FORBIDDEN", "Yêu cầu không được phép.");
+                            else response.sendError(HttpStatus.FORBIDDEN.value());
+                        }))
                 .addFilterBefore(new CurrentAccountFilter(accounts, json), LogoutFilter.class)
                 .build();
     }

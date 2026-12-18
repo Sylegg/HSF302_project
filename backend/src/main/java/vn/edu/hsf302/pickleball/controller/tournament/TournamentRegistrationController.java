@@ -18,6 +18,7 @@ import vn.edu.hsf302.pickleball.dto.tournament.TeamRequest;
 import vn.edu.hsf302.pickleball.service.tournament.TournamentRegistrationService;
 import vn.edu.hsf302.pickleball.service.tournament.TournamentService;
 
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1/tournaments/{tournamentId}")
 class TournamentRegistrationController {

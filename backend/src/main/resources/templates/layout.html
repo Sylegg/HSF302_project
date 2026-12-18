@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:fragment="page(title,content)">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title th:text="|${title} · CourtLine|">CourtLine</title>
+<link rel="icon" th:href="@{/images/logo.png}"><link rel="stylesheet" th:href="@{/css/site.css}">
+<script defer th:src="@{/js/forms.js}"></script>
+</head>
+<body>
+<header><div class="bar">
+<a class="brand" th:href="@{/}"><img alt="" th:src="@{/images/logo.png}">CourtLine</a>
+<nav>
+<th:block th:if="${role != 'coach'}">
+<a href="/availability">Đặt sân</a><a href="/tournaments">Giải đấu</a><a href="/rules">Luật chơi</a>
+</th:block>
+<th:block th:if="${role == 'customer'}">
+<a href="/bookings">Lịch của tôi</a><a href="/orders">Đơn hàng</a><a href="/loyalty">Điểm thưởng</a>
+</th:block>
+<th:block th:if="${role == 'staff' or role == 'admin'}">
+<a href="/ops/dashboard">Tổng quan</a><a href="/ops/schedule">Lịch sân</a><a href="/ops/bookings">Booking</a><a href="/ops/orders">Đơn hàng</a>
+<details><summary>Vận hành</summary><div>
+<a href="/ops/maintenance">Bảo trì</a><a href="/admin/services">Dịch vụ</a><a href="/ops/coaches">Huấn luyện viên</a>
+<a href="/ops/tournaments">Vận hành giải</a><a href="/ops/reports">Báo cáo chi nhánh</a>
+<a th:if="${role == 'staff'}" href="/ops/refunds">Hoàn tiền</a>
+</div></details></th:block>
+<details th:if="${role == 'admin'}"><summary>Quản trị</summary><div>
+<a href="/admin/accounts">Tài khoản</a><a href="/admin/branches">Chi nhánh</a><a href="/admin/courts">Sân và loại sân</a>
+<a href="/admin/prices">Bảng giá</a><a href="/admin/coaches">Hồ sơ HLV</a><a href="/admin/coach-payroll">Lương HLV</a>
+<a href="/admin/tournaments">Giải đấu</a><a href="/admin/voucher-offers">Ưu đãi</a><a href="/admin/refunds">Hoàn tiền</a><a href="/admin/reports">Báo cáo</a>
+</div></details>
+<th:block th:if="${role == 'coach'}">
+<a href="/coach">Tổng quan</a><a href="/coach/schedule">Lịch dạy</a><a href="/coach/availability">Giờ rảnh</a>
+<a href="/coach/income">Thu nhập</a><a href="/coach/stats">Thống kê</a>
+</th:block>
+</nav>
+<div class="actions" th:if="${role == 'guest'}"><a href="/login">Đăng nhập</a><a href="/register" class="btn">Đăng ký</a></div>
+<div class="actions" th:if="${role != null and role != 'guest'}"><a th:href="${role == 'coach' ? '/coach/profile' : '/profile'}" th:text="${displayName}"></a>
+<form th:action="@{/logout}" method="post"><button class="secondary">Đăng xuất</button></form></div>
+</div></header>
+<div class="wrap">
+<p class="notice" role="status" th:if="${notice}" th:text="${notice}"></p>
+<main th:replace="${content}"></main>
+</div>
+<footer>CourtLine · Pickleball <a href="/chat">Hỗ trợ</a> <span>Giờ Việt Nam (UTC+7)</span></footer>
+</body></html>

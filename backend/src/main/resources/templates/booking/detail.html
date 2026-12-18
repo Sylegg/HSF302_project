@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Chi tiết lịch chơi', ~{::main})}">
+<body><main>
+<section>
+<h1 th:text="|Booking #${b.bookingId} · ${b.branchName}|"></h1>
+<h2 th:text="|${b.slot.date} · ${b.slot.startTime} – ${b.slot.endTime} · ${b.courtTypeName} × ${b.courtCount}|"></h2>
+<p th:text="|${b.status} · ${#strings.listJoin(b.courtCodes, ', ')} · ${b.paid ? 'Đã thu' : 'Chưa thu'}|"></p>
+<p th:each="r : ${b.priceBlocks}" th:text="|${r.localTime} · ${r.courtQuantity} sân × ${r.unitPrice} đ|"></p>
+<h2 th:text="|Tổng tiền ${b.total} đ|"></h2>
+<div class="actions" th:if="${role == 'customer'}">
+<a th:if="${b.orderId != null}" th:href="@{/orders/{id}(id=${b.orderId})}">Đơn hàng và voucher</a>
+<a class="btn" th:if="${b.status == 'held' and b.orderId != null}" th:href="@{/orders/{id}/payment(id=${b.orderId})}">Thanh toán ngay</a>
+<form th:if="${simulated and b.status == 'held'}" method="post" th:action="@{/bookings/{id}/pay(id=${b.bookingId})}"><button>Thanh toán mô phỏng</button></form>
+</div>
+<a th:unless="${role == 'customer'}" th:href="@{/ops/bookings(branchId=${b.branchId},date=${b.slot.date})}">Thao tác tại quầy</a>
+<div th:if="${role == 'customer' and (b.status == 'held' or b.status == 'confirmed')}" th:attr="data-until=${b.startsAt}">
+<form class="row" method="post" th:action="@{/bookings/{id}/reschedule(id=${b.bookingId})}">
+<th:block th:replace="~{fragments :: date}"/><th:block th:replace="~{fragments :: time}"/><button>Đổi lịch</button></form>
+<form class="row" method="post" th:action="@{/bookings/{id}/cancel(id=${b.bookingId})}" data-confirm="Xác nhận hủy lịch?">
+<label>Lý do hủy<input name="reason" maxlength="250" required></label><button class="danger">Hủy lịch</button></form>
+</div></section>
+<section th:if="${!options.empty or !#lists.isEmpty(b.coachSessions)}" th:with="prefix=${role == 'customer' ? '' : '/ops'}"><h2>Huấn luyện viên</h2>
+<div th:each="c : ${b.coachSessions}"><p th:text="|${c.name} · ${c.status} · ${c.fee} đ|"></p>
+<form class="row" th:if="${!options.empty and c.status == 'confirmed'}" method="post" th:action="|${prefix}/bookings/${b.bookingId}/coach|">
+<input type="hidden" name="reservationId" th:value="${c.reservationId}"><input type="hidden" name="previousCoachId" th:value="${c.coachId}"><input type="hidden" name="hourlyPrice" th:value="${c.hourlyPrice}"><label th:replace="~{fragments :: coach}"/><button>Đổi HLV</button></form>
+<form th:if="${role != 'customer' and b.status == 'checked_in' and c.status == 'confirmed'}" method="post" th:action="|/ops/bookings/${b.bookingId}/end-coach|"><input type="hidden" name="branchId" th:value="${b.branchId}"><button name="reservationId" th:value="${c.reservationId}">Kết thúc lượt HLV</button></form></div>
+<form class="row" th:if="${!options.empty}" method="post" th:action="|${prefix}/bookings/${b.bookingId}/coach|"><label th:replace="~{fragments :: coach}"/><th:block th:replace="~{fragments :: time}"/><button>Thêm HLV</button></form></section>
+<section><h2>Lịch sử</h2><p th:each="h : ${b.history}" th:text="|${h.happenedAt} · ${h.eventKind} · ${h.reason ?: ''}|"></p></section>
+</main></body></html>

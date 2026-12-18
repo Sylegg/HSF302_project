@@ -17,6 +17,7 @@ import vn.edu.hsf302.pickleball.config.AccountPrincipal;
 import vn.edu.hsf302.pickleball.service.ServiceImageService;
 import vn.edu.hsf302.pickleball.service.ServiceImageService.ImageUrlView;
 
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1")
 public class ServiceImageController {

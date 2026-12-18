@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Trang chủ', ~{::main})}">
+<body><main>
+<section class="hero"><div><b>COURTLINE &nbsp; / &nbsp; PICKLEBALL</b>
+<h1>Đặt sân Pickleball nhanh chóng, minh bạch.</h1>
+<p>Đặt theo khung 30 phút · Tích điểm đổi voucher</p>
+<a class="btn secondary" href="/tournaments">Xem giải đấu →</a></div>
+<form class="panel quick" th:unless="${branches.empty}" action="/availability" method="get">
+<h2>Tra cứu sân trống và báo giá nhanh</h2>
+<label th:replace="~{fragments :: branch}"/>
+<div class="row"><label th:replace="~{fragments :: type}"/><th:block th:replace="~{fragments :: date}"/></div>
+<div class="row"><label>Giờ bắt đầu<select name="startTime">
+<option value="">Cả ngày</option>
+<option th:each="n : ${#numbers.sequence(0,45)}" th:text="|${#numbers.formatInteger(n / 2,2)}:${n % 2 == 0 ? '00' : '30'}|"></option></select></label>
+<label>Thời lượng<select name="durationMinutes"><option th:each="n : ${#numbers.sequence(60,240,30)}" th:value="${n}" th:selected="${n == 90}" th:text="|${n} phút|"></option></select></label></div>
+<button th:disabled="${types.empty}">Xem khung sân trống và báo giá →</button>
+<small th:if="${types.empty}">Chi nhánh chưa có loại sân khả dụng.</small></form></section>
+<h2>Chọn chi nhánh</h2><div class="grid">
+<a class="card" th:each="b,i : ${branches}" th:href="@{/availability(branchId=${b.branchId})}">
+<img class="cover" alt="" th:src="${b.name.contains('Thủ Đức') ? '/images/branch-td.png' : (b.name.contains('Bình Thạnh') ? '/images/branch-bt.png' : '/images/hero.png')}">
+<h3 th:text="${b.name}"></h3>Xem lịch sân →</a></div>
+<p th:if="${#lists.isEmpty(branches)}">Chưa có chi nhánh nhận đặt sân.</p>
+</main></body></html>

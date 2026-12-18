@@ -12,6 +12,7 @@ import vn.edu.hsf302.pickleball.service.report.Reports;
 import vn.edu.hsf302.pickleball.service.report.Reports.DashboardView;
 import vn.edu.hsf302.pickleball.service.report.Reports.ReportView;
 
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 class ReportController {
     private static final String BRANCH = "/api/v1/ops/branches/{branchId}";

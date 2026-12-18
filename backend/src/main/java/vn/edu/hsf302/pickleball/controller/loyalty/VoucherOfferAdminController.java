@@ -21,6 +21,7 @@ import vn.edu.hsf302.pickleball.dto.loyalty.LoyaltyApi.VoucherOfferView;
 import vn.edu.hsf302.pickleball.service.loyalty.LoyaltyService;
 
 /** Voucher offer management (UC-029, Admin). */
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1/admin/voucher-offers")
 class VoucherOfferAdminController {

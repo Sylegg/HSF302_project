@@ -14,6 +14,7 @@ import java.time.LocalDate;
 import java.util.List;
 import vn.edu.hsf302.pickleball.service.coach.Coaches;
 
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1")
 public class CoachPortalController {

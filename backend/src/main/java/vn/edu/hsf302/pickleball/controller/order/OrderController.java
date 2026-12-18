@@ -23,6 +23,7 @@ import vn.edu.hsf302.pickleball.dto.order.OrderApi.RecordRentalReturnRequest;
 import vn.edu.hsf302.pickleball.service.order.OrderService;
 import vn.edu.hsf302.pickleball.service.VenueCatalogService;
 
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1")
 public class OrderController {

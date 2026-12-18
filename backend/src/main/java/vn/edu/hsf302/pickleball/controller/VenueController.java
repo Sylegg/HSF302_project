@@ -27,6 +27,7 @@ import vn.edu.hsf302.pickleball.service.VenueCatalogService;
 import vn.edu.hsf302.pickleball.service.VenueConfigurationService;
 import vn.edu.hsf302.pickleball.service.VenueOperationsService;
 
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1")
 class VenueController {

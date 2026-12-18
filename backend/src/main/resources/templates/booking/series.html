@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Chi tiết chuỗi', ~{::main})}">
+<body><main>
+<section th:with="prefix=${role == 'customer' ? '' : '/ops'}">
+<h1 th:text="|Lịch định kỳ #${s.seriesId} · ${s.branchName}|"></h1>
+<p th:text="|${s.periodStart} – ${s.periodEnd} · ${s.status} · ${s.total} đ|"></p>
+<form method="post" th:action="|${prefix}/recurring/${s.seriesId}/cancel|" data-confirm="Xác nhận hủy lịch đã chọn?">
+<label>Lý do hủy<input name="reason" required maxlength="250"></label>
+<div class="actions" th:each="o : ${s.occurrences}" th:with="slot=${o.actualSlot ?: o.originalSlot}">
+<span th:text="|${slot.date} · ${slot.startTime} – ${slot.endTime} · ${o.status}|"></span>
+<a th:if="${o.bookingId}" th:href="|${prefix}/bookings/${o.bookingId}|">Chi tiết</a><button class="secondary" name="occurrenceId" th:value="${o.occurrenceId}">Hủy buổi</button></div>
+<button class="danger">Hủy cả chuỗi</button></form></section>
+</main></body></html>

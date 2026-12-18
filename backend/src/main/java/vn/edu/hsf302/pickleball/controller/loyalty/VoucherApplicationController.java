@@ -13,6 +13,7 @@ import vn.edu.hsf302.pickleball.service.loyalty.VoucherApplicationService;
 import vn.edu.hsf302.pickleball.service.order.OrderService;
 
 /** UC-031 apply a voucher to an Order. The updated Order is read after the voucher transaction commits. */
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1")
 class VoucherApplicationController {

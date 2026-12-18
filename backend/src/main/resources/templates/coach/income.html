@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Thu nhập', ~{::main})}">
+<body><main>
+<h1 th:text="${role == 'admin' ? 'Bảng lương huấn luyện viên' : 'Thu nhập của tôi'}"></h1>
+<section th:if="${roster != null}"><form method="get" class="row"><label>Tháng<input type="month" name="month" th:value="${month}" required></label><button>Tổng hợp</button></form>
+<table><thead><tr><th>HLV</th><th>Chi nhánh</th><th>Phút dạy</th><th>Thu nhập</th><th>Đã trả</th><th>Yêu cầu</th></tr></thead><tbody>
+<tr th:each="c : ${roster}"><td><a th:href="@{/admin/coach-payroll(coach=${c.id},month=${month})}" th:text="${c.name}"></a></td>
+<td th:text="${c.branch}"></td><td th:text="${c.minutes}"></td><td th:text="${c.earned}"></td><td th:text="${c.paid}"></td><td th:text="${c.requests}"></td></tr></tbody></table></section>
+<th:block th:if="${statement != null}" th:with="admin=${role == 'admin'},path=|/admin/coach-payroll/${coach}|">
+<form method="get" class="panel row"><input type="hidden" name="coach" th:if="${admin}" th:value="${coach}"><input type="hidden" name="month" th:value="${month}"><label>Từ ngày<input type="date" name="fromDate" th:value="${from}" required></label>
+<label>Đến ngày<input type="date" name="toDate" th:value="${to}" required></label><button>Xem thu nhập</button></form>
+<section><h2 th:text="|${statement.rate.price} đ/giờ · Tỷ lệ ${statement.rate.pct}%|"></h2>
+<form th:unless="${admin}" class="row" th:action="@{/coach/requests}" method="post"><label>Giá giờ đề xuất<input type="number" name="price" required min="1"></label>
+<label>Lý do<input type="text" name="reason" required></label><button>Gửi đề xuất</button></form>
+<details th:each="s : ${statement.sessions}"><summary th:text="|${s.starts} · BK-${s.booking} · ${s.branchName} · ${s.sessionState}|"></summary>
+<p th:text="|${s.minutes} phút · Thu nhập ${s.earned ?: 'chờ đối soát'} · Đã trả ${s.paid} đ|"></p>
+<form class="row" th:if="${admin}" method="post" th:action="|${path}/sessions/${s.id}|"><label>Số tiền<input type="number" name="amount" required min="0"></label>
+<label>Lý do<input type="text" name="reason" required></label><button>Lưu đối soát</button></form>
+<form class="row" th:unless="${admin}" method="post" th:action="@{/coach/requests}"><input type="hidden" name="reservation" th:value="${s.id}"><label>Lý do<input type="text" name="reason" required></label><button>Yêu cầu kiểm tra</button></form></details></section>
+<section th:if="${admin}"><h2>Chốt tiền theo ngày</h2>
+<form class="row" th:each="d : ${days}" th:action="|${path}/close|" method="post" data-confirm="Xác nhận chốt số tiền trong ngày?">
+<input type="hidden" name="day" th:value="${d.date}"><input type="hidden" name="expected" th:value="${d.total}">
+<input type="hidden" th:each="line : ${d.lines}" th:name="|lines[${line.key}]|" th:value="${line.value}"><button th:text="|Chốt ${d.date} · ${d.total} đ|"></button></form></section>
+<section><h2>Yêu cầu</h2><div th:each="r : ${statement.requests}"><strong th:text="|${r.reason} · ${r.price ?: r.reservation}|"></strong><p th:text="${r.reply}"></p>
+<form th:if="${admin and r.decision == null}" class="row" th:action="|${path}/requests/${r.id}|" method="post"><label>Phản hồi<input type="text" name="reply" required></label>
+<label>Xử lý<select name="decision" required><option value="approved">Duyệt</option><option value="rejected">Từ chối</option><option value="resolved">Đã kiểm tra</option></select></label><button>Phản hồi</button></form></div></section>
+<section><h2>Đợt thanh toán</h2><div th:each="b : ${statement.batches}"><strong th:text="|#${b.id} · ${b.workDay} · ${b.amount} đ|"></strong><p th:text="${b.paid ?: b.voided}"></p>
+<form th:if="${admin and b.paid == null and b.voided == null}" class="row" method="post" th:action="|${path}/batches/${b.id}|" data-confirm="Xác nhận cập nhật đợt thanh toán?">
+<label>Thao tác<select name="method" required><option value="cash">Đã trả tiền mặt</option><option value="transfer">Đã chuyển khoản</option><option value="void">Hủy đợt</option></select></label>
+<label>Chứng từ<input type="text" name="reference"></label>
+<label>Ghi chú<input type="text" name="note"></label><button>Ghi nhận</button></form></div></section></th:block>
+</main></body></html>
