@@ -13,7 +13,9 @@ import java.util.List;
 public final class VenueApi {
     private VenueApi() {}
 
-    public record BranchRequest(String name, String operatingStatus) {}
+    public record BranchRequest(String name, String operatingStatus, String address) {
+        public BranchRequest(String name, String operatingStatus) { this(name, operatingStatus, null); }
+    }
     public record HoursRequest(List<Hour> slots) {}
     public record Hour(int isoWeekday, String openTime, String closeTime) {}
     public record CourtTypeRequest(String name, String description) {}
@@ -49,7 +51,7 @@ public final class VenueApi {
     }
 
     public record BranchOption(String branchId, String name) {}
-    public record BranchView(String branchId, String name, String operatingStatus, List<Hour> slots) {}
+    public record BranchView(String branchId, String name, String operatingStatus, List<Hour> slots, String address) {}
     public record CourtTypeView(String courtTypeId, String name, String description) {}
     public record CourtView(String courtId, String branchId, String courtTypeId, String courtCode, String courtStatus) {}
     public record PriceView(String priceId, String branchId, PriceRequest rule) {}
@@ -78,5 +80,6 @@ public final class VenueApi {
     public record StartOption(String startTime, String endTime, int availableCourtCount, String status, String pricePerCourt) {}
     public record ServiceView(String serviceId, String name, String kind, String unitLabel) {}
     public record OfferingView(String offeringId, String branchId, String serviceId, String unitPrice,
-                               String availabilityStatus, String serviceName, String serviceKind, String unitLabel) {}
+                               String availabilityStatus, String serviceName, String serviceKind, String unitLabel,
+                               String imageUrl) {}
 }

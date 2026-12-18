@@ -13,10 +13,10 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import vn.edu.hsf302.pickleball.dto.Actor;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundRequest;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundResultRequest;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundView;
 import vn.edu.hsf302.pickleball.exception.ContractException;
-import vn.edu.hsf302.pickleball.service.payment.RefundLedger.Approval;
 import vn.edu.hsf302.pickleball.service.payment.RefundLedger.GatewayLookup;
 import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway;
 import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.Outcome;
@@ -35,11 +35,26 @@ class RefundServiceTest {
     private final RefundService service = new RefundService(ledger, gateway);
 
     @Test
-    void providerRefundIsSentOnlyByTheFirstApproval() {
+    void customerCannotSetAmountOrApprove() {
+        Actor customer = new Actor(9, "customer", null);
+        assertThatThrownBy(() -> service.requestMine(customer, 10, new RefundRequest("Thu sai", "1")))
+                .isInstanceOf(ContractException.class);
+        assertThatThrownBy(() -> service.requestMine(customer, 10, new RefundRequest(" ", null)))
+                .isInstanceOf(ContractException.class);
+        assertThatThrownBy(() -> service.approve(customer, 200))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        service.requestMine(customer, 10, new RefundRequest(" Thu sai ", null));
+        verify(ledger).request(10, null, "Thu sai", 9L, null);
+        verify(gateway, never()).refund(any());
+    }
+
+    @Test
+    void manualApprovalNeverCallsGateway() {
         when(gateway.enabled()).thenReturn(true);
-        when(ledger.approve(eq(200L), eq(1L), any())).thenReturn(new Approval(view("approved"), null));
+        when(ledger.approve(200, 1)).thenReturn(view("approved"));
 
         service.approve(ADMIN, 200);
+        verify(ledger).approve(200, 1);
 
         verify(gateway, never()).refund(any());
     }
@@ -58,6 +73,20 @@ class RefundServiceTest {
     }
 
     @Test
+    void unverifiedLookupReportsProblemWithoutResendingOrChangingTheRefund() {
+        when(gateway.enabled()).thenReturn(true);
+        when(ledger.read(200)).thenReturn(view("reconciliation"));
+        when(ledger.gatewayLookup(200)).thenReturn(new GatewayLookup(DESCRIPTOR, true));
+        when(gateway.queryRefund(DESCRIPTOR))
+                .thenReturn(new RefundResult(Outcome.UNKNOWN, null, null, null, "Thiếu chữ ký"));
+        var result = service.recordResult(ADMIN, 200, null);
+        org.assertj.core.api.Assertions.assertThat(result.notice()).isEqualTo("Thiếu chữ ký");
+        org.assertj.core.api.Assertions.assertThat(result.outcome()).isEqualTo("reconciliation");
+        verify(gateway, never()).refund(any());
+        verify(ledger, never()).complete(anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
     void attributableLookupCompletesWithTheProviderAmount() {
         when(gateway.enabled()).thenReturn(true);
         when(gateway.scope()).thenReturn("vnpay");
@@ -72,23 +101,18 @@ class RefundServiceTest {
     }
 
     @Test
-    void approvedGatewayRefundIsRejectedOnlyWhenThePaymentIsConfirmedUnrefunded() {
-        when(gateway.enabled()).thenReturn(true);
-        when(ledger.read(200)).thenReturn(view("reconciliation"));
-        when(ledger.gatewayLookup(200)).thenReturn(new GatewayLookup(DESCRIPTOR, true));
-        when(gateway.query(any())).thenReturn(notice(Outcome.UNKNOWN));
-
-        assertThatThrownBy(() -> service.reject(ADMIN, 200, new RefundResultRequest("ticket-1")))
-                .isInstanceOf(ContractException.class);
-        verify(ledger, never()).reject(anyLong(), any());
-
-        when(gateway.query(any())).thenReturn(notice(Outcome.SUCCEEDED));
-        service.reject(ADMIN, 200, new RefundResultRequest("ticket-1"));
-        verify(ledger).reject(200, "ticket-1");
+    void manualPaymentRequiresProofAndAdministrator() {
+        assertThatThrownBy(() -> service.recordResult(ADMIN, 200, null)).isInstanceOf(ContractException.class);
+        assertThatThrownBy(() -> service.recipient(new Actor(9, "customer", null), 200))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        service.recordResult(ADMIN, 200, new RefundResultRequest(" slip-1 "));
+        verify(ledger).paid(200, 1, "slip-1", false);
+        verify(gateway, never()).refund(any());
+        verify(gateway, never()).queryRefund(any());
     }
 
     private static RefundView view(String outcome) {
-        return new RefundView("200", "10", "150000", null, "VND", outcome);
+        return new RefundView("200", "10", "150000", null, "VND", outcome, null, null, null, null, null);
     }
 
     private static VerifiedPaymentNotice notice(Outcome outcome) {

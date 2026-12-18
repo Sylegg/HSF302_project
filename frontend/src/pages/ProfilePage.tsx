@@ -5,9 +5,12 @@ import { useApp } from '../context/AppContext';
 import { useBranchScope } from '../context/BranchScope';
 import { initialsOf, useSignOut } from '../components/layout/ProfileMenu';
 import { Button } from '../components/ui/Primitives';
+import type { LoyaltyView } from '../api/finance';
+import type { Page } from '../api/tv2';
+import { Notice, useJson } from './tv2/Shared';
 import { formatNumber } from '../utils/format';
 
-const ROLE_LABEL = { Admin: 'Quản trị viên', Staff: 'Nhân viên chi nhánh', Customer: 'Khách hàng' } as const;
+const ROLE_LABEL = { Coach: 'Huấn luyện viên', Admin: 'Quản trị viên', Staff: 'Nhân viên chi nhánh', Customer: 'Khách hàng' } as const;
 
 const InfoRow: React.FC<{ icon: React.ReactNode; label: string; value: string }> = ({ icon, label, value }) => (
   <div className="flex items-center gap-3 py-3 border-b border-line last:border-b-0">
@@ -23,6 +26,9 @@ export const ProfilePage: React.FC = () => {
   const { role, currentUser, branches, staffAssignedBranchId } = useApp();
   const { nameOf } = useBranchScope();
   const { signOut, pending } = useSignOut();
+  const customer = role === 'Customer' && currentUser?.source === 'backend';
+  const loyalty = useJson<LoyaltyView>(customer ? '/loyalty' : null);
+  const bookings = useJson<Page<unknown>>(customer ? '/bookings?page=0&size=1' : null);
 
   if (role === 'Guest' || !currentUser) return <Navigate to="/login" replace />;
 
@@ -57,6 +63,14 @@ export const ProfilePage: React.FC = () => {
           {role === 'Staff' && (
             <InfoRow icon={<MapPin className="w-4 h-4" />} label="Chi nhánh phân công" value={branchName ?? '—'} />
           )}
+          {customer && <>
+            <InfoRow icon={<Ticket className="w-4 h-4" />} label="Điểm hiện có"
+              value={loyalty.data ? `${formatNumber(loyalty.data.pointsBalance)} điểm` : loyalty.loading ? 'Đang tải…' : '—'} />
+            <InfoRow icon={<CalendarCheck className="w-4 h-4" />} label="Tổng lượt đặt sân"
+              value={bookings.data ? `${formatNumber(bookings.data.totalItems)} lượt` : bookings.loading ? 'Đang tải…' : '—'} />
+            <Notice error={loyalty.error} retry={loyalty.refresh} />
+            <Notice error={bookings.error} retry={bookings.refresh} />
+          </>}
           {role === 'Customer' && currentUser.source === 'mock' && (
             <>
               <InfoRow icon={<Ticket className="w-4 h-4" />} label="Điểm thưởng" value={`${formatNumber(currentUser.loyaltyPoints)} điểm`} />

@@ -52,20 +52,20 @@ public class ReportRepository {
     /** Đọc phân bổ sân giao với kỳ báo cáo và bỏ qua lượt giữ đã hết hạn. */
     public List<ScheduleSlot> schedule(Long branch, LocalDateTime from, LocalDateTime to) {
         return jdbc.query("""
-                SELECT c.branch_id, a.court_id, a.booking_id, a.starts_at, a.ends_at, a.allocation_status
+                SELECT c.branch_id, a.court_id, c.court_code, a.booking_id, a.starts_at, a.ends_at, a.allocation_status
                 FROM dbo.court_allocation a
                 JOIN dbo.court c ON c.court_id = a.court_id
                 WHERE a.starts_at < ? AND a.ends_at > ? AND (? IS NULL OR c.branch_id = ?)
                     AND (a.allocation_status <> 'held' OR a.hold_expires_at > SYSUTCDATETIME())
                 ORDER BY a.starts_at, a.court_id, a.allocation_id
                 """, (row, index) -> new ScheduleSlot(row.getLong("branch_id"), row.getLong("court_id"),
-                row.getObject("booking_id", Long.class), row.getTimestamp("starts_at").toLocalDateTime(),
+                row.getString("court_code"), row.getObject("booking_id", Long.class), row.getTimestamp("starts_at").toLocalDateTime(),
                 row.getTimestamp("ends_at").toLocalDateTime(), row.getString("allocation_status")),
                 to, from, branch, branch);
     }
 
     public record Cash(long branchId, String currency, BigDecimal credited, BigDecimal refunded) {}
     public record BookingCount(long branchId, String status, long total) {}
-    public record ScheduleSlot(long branchId, long courtId, Long bookingId, LocalDateTime start,
+    public record ScheduleSlot(long branchId, long courtId, String courtCode, Long bookingId, LocalDateTime start,
                                LocalDateTime end, String allocationStatus) {}
 }

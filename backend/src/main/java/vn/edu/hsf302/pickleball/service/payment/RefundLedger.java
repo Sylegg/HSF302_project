@@ -1,9 +1,10 @@
 package vn.edu.hsf302.pickleball.service.payment;
 
 import java.math.BigDecimal;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneOffset;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Payout;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.PayoutSummary;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Pickup;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -26,20 +27,92 @@ import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.RefundDes
 @Service
 public class RefundLedger {
     private static final Logger LOG = LoggerFactory.getLogger(RefundLedger.class);
-    static final Duration REJECT_SETTLE_TIME = Duration.ofMinutes(15);
+    private final PayoutCipher cipher;
 
     private final PaymentLedgerStore ledger;
     private final VoucherPaymentPort voucherPayments;
     private final LoyaltyEffects loyalty;
 
-    public RefundLedger(PaymentLedgerStore ledger, VoucherPaymentPort voucherPayments, LoyaltyEffects loyalty) {
+    public RefundLedger(PaymentLedgerStore ledger, VoucherPaymentPort voucherPayments, LoyaltyEffects loyalty, PayoutCipher cipher) {
+        this.cipher = cipher;
         this.ledger = ledger;
         this.voucherPayments = voucherPayments;
         this.loyalty = loyalty;
     }
 
-    /** Result of the approval step; descriptor is set only for the first approval of a gateway receipt. */
-    public record Approval(RefundView view, RefundDescriptor gatewayRefund) {}
+    public Pickup pickup(long orderId, Long customerId) {
+        var order = ledger.findOrder(orderId).filter(o -> customerId == null || customerId.equals(o.customerAccountId()))
+                .orElseThrow(ContractException::notFound);
+        return ledger.pickup(order.branchId(), cipher.enabled());
+    }
+
+    public Payout recipient(long refundId) {
+        var row = refundRow(refundId);
+        if (!"transfer".equals(row.payout().method()) || row.completed() || row.rejected()) {
+            throw ContractException.notFound();
+        }
+        return cipher.decrypt(refundId, ledger.recipient(refundId));
+    }
+
+    @Transactional
+    public RefundView choose(long orderId, long refundId, long customerId, Payout payout) {
+        ledger.lockOrder(orderId).filter(o -> Long.valueOf(customerId).equals(o.customerAccountId()))
+                .orElseThrow(ContractException::notFound);
+        var row = ledger.lockTransaction(refundId).orElseThrow(ContractException::notFound);
+        if (!row.refund() || !Long.valueOf(orderId).equals(row.contextOrderId())
+                || "admin".equals(row.refundSource())) throw ContractException.notFound();
+        setPayout(refundId, payout);
+        return view(refundRow(refundId), false);
+    }
+
+    @Transactional
+    public RefundView convert(long id, long actor, String reference, Payout payout) {
+        var refund = refundRow(id);
+        long orderId = orderOf(refund);
+        ledger.lockOrder(orderId).orElseThrow(ContractException::notFound);
+        var row = ledger.lockTransaction(id).orElseThrow(ContractException::notFound);
+        if (!"legacy_gateway".equals(row.payout().method()) || !"pending".equals(row.reconciliationStatus())
+                || row.completed() || row.rejected() || row.approvedAt() == null) {
+            throw ContractException.stateConflict("Chỉ chuyển được yêu cầu VNPay cũ đang đối soát.");
+        }
+        long receipt = ledger.collectionOf(orderId).orElseThrow(ContractException::notFound);
+        var original = ledger.lockTransaction(receipt).orElseThrow(ContractException::notFound);
+        if (!Long.valueOf(receipt).equals(row.originalCollectionId()) || !"vnpay".equals(original.providerScope())
+                || ledger.openRefunds(receipt) != 1 || ledger.committedRefunds(receipt).compareTo(original.amountObserved()) > 0) {
+            throw ContractException.stateConflict("Cần kiểm tra lại biên nhận và các khoản hoàn trên đơn.");
+        }
+        var target = destination(id, payout);
+        if (!ledger.convertLegacy(id, actor, reference, payout.method(), target.recipient(), target.suffix())) {
+            throw ContractException.stateConflict("Trạng thái khoản hoàn đã thay đổi. Hãy đối soát lại trước khi chi tiền.");
+        }
+        return view(refundRow(id));
+    }
+
+    private record Destination(byte[] recipient, String suffix) {}
+
+    private Destination destination(long id, Payout payout) {
+        boolean transfer = payout != null && "transfer".equals(payout.method());
+        if (payout == null || (!transfer && !"cash".equals(payout.method()))) {
+            throw ContractException.validation("Chọn phương thức nhận tiền.");
+        }
+        if (transfer && (payout.account() == null || !payout.account().matches("[0-9]{6,24}")
+                || !validName(payout.bank()) || !validName(payout.holder()))) {
+            throw ContractException.validation("Kiểm tra ngân hàng, số tài khoản và tên người nhận.");
+        }
+        return transfer ? new Destination(cipher.encrypt(id, payout), payout.account().substring(payout.account().length() - 4))
+                : new Destination(null, null);
+    }
+
+    private void setPayout(long id, Payout payout) {
+        var target = destination(id, payout);
+        if (!ledger.setPayout(id, payout.method(), target.recipient(), target.suffix())) {
+            throw ContractException.stateConflict("Chỉ được chọn cách nhận tiền trước khi duyệt.");
+        }
+    }
+
+    private static boolean validName(String name) {
+        return name != null && !name.isBlank() && name.length() <= 120 && name.chars().noneMatch(Character::isISOControl);
+    }
 
     @Transactional(readOnly = true)
     public PageView<RefundView> list(PageQuery page) {
@@ -47,40 +120,44 @@ public class RefundLedger {
         return new PageView<>(items, page.page(), page.size(), ledger.countRefunds());
     }
 
+    @Transactional(readOnly = true)
+    public List<RefundView> mine(long orderId, long customerId) {
+        ledger.findOrder(orderId).filter(o -> Long.valueOf(customerId).equals(o.customerAccountId()))
+                .orElseThrow(ContractException::notFound);
+        return ledger.refundsForOrder(orderId).stream().map(row -> view(row, false)).toList();
+    }
+
     @Transactional
-    public RefundView request(long orderId, BigDecimal requestedAmount) {
-        ledger.lockOrder(orderId).orElseThrow(ContractException::notFound);
+    public RefundView request(long orderId, BigDecimal requestedAmount, String reason, Long customerId, Payout payout) {
+        ledger.lockOrder(orderId).filter(o -> customerId == null || customerId.equals(o.customerAccountId()))
+                .orElseThrow(ContractException::notFound);
         long receiptId = ledger.collectionOf(orderId)
                 .orElseThrow(() -> ContractException.stateConflict("Order chưa có khoản thu hợp lệ để hoàn."));
         TransactionRow receipt = ledger.lockTransaction(receiptId).orElseThrow(ContractException::notFound);
         BigDecimal remaining = receipt.amountObserved().subtract(ledger.committedRefunds(receiptId));
+        if (customerId != null && ledger.openRefunds(receiptId) > 0) {
+            throw ContractException.stateConflict("Đơn này đã có yêu cầu hoàn tiền đang xử lý.");
+        }
         BigDecimal amount = requestedAmount == null ? remaining : requestedAmount;
         if (remaining.signum() <= 0) throw ContractException.stateConflict("Order không còn số tiền đủ điều kiện hoàn.");
         if (amount.signum() <= 0 || amount.compareTo(remaining) > 0) {
             throw ContractException.validation("Số tiền hoàn phải dương và không vượt " + remaining.toPlainString()
                     + " " + receipt.currency() + ".");
         }
-        long refundId = ledger.insertRefund(receiptId, orderId, amount, receipt.currency());
+        long refundId = ledger.insertRefund(receiptId, orderId, amount, receipt.currency(),
+                customerId == null ? "admin" : "customer", reason);
+        if (payout != null) setPayout(refundId, payout);
         return view(ledger.findTransaction(refundId).orElseThrow());
     }
 
-    /**
-     * Called from the Booking cancellation transaction (BR full refund before 24 hours). A principal Order marked
-     * collected without a receipt (legacy front-desk flow) cannot carry a refund row and is only logged.
-     */
+    /** Missing payment data must roll back cancellation instead of silently losing a refund. */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void requestForBooking(long bookingId, BigDecimal amount) {
-        Long orderId = ledger.principalOrderOfBooking(bookingId).orElse(null);
-        if (orderId == null) {
-            LOG.warn("Refund for booking {} skipped: no principal order", bookingId);
-            return;
-        }
-        ledger.lockOrder(orderId);
-        Long receiptId = ledger.collectionOf(orderId).orElse(null);
-        if (receiptId == null) {
-            LOG.warn("Refund for booking {} needs manual handling: order {} has no recorded receipt", bookingId, orderId);
-            return;
-        }
+    public void requestForBooking(long bookingId, BigDecimal amount, String reason) {
+        long orderId = ledger.principalOrderOfBooking(bookingId).orElseThrow(() ->
+                ContractException.stateConflict("Chưa tìm thấy đơn đã thu. Vui lòng liên hệ quầy trước khi hủy."));
+        ledger.lockOrder(orderId).orElseThrow(ContractException::notFound);
+        long receiptId = ledger.collectionOf(orderId).orElseThrow(() ->
+                ContractException.stateConflict("Chưa xác minh được biên nhận. Vui lòng liên hệ quầy trước khi hủy."));
         TransactionRow receipt = ledger.lockTransaction(receiptId).orElseThrow(ContractException::notFound);
         BigDecimal remaining = receipt.amountObserved().subtract(ledger.committedRefunds(receiptId));
         BigDecimal requested = amount == null ? remaining : amount.min(remaining);
@@ -88,27 +165,28 @@ public class RefundLedger {
             LOG.info("Refund for booking {} skipped: nothing left to refund on order {}", bookingId, orderId);
             return;
         }
-        ledger.insertRefund(receiptId, orderId, requested, receipt.currency());
+        ledger.insertRefund(receiptId, orderId, requested, receipt.currency(), "booking",
+                reason == null || reason.isBlank() ? "Hủy lịch đủ điều kiện hoàn tiền" : reason.strip());
     }
 
     @Transactional
-    public Approval approve(long refundId, long adminAccountId, String adminLabel) {
-        TransactionRow refund = refundRow(refundId);
-        long orderId = orderOf(refund);
-        ledger.lockOrder(orderId);
-        refund = ledger.lockTransaction(refundId).orElseThrow(ContractException::notFound);
-        if (refund.rejected()) throw ContractException.stateConflict("Yêu cầu hoàn đã bị từ chối.");
-        boolean first = ledger.approveRefund(refundId, adminAccountId);
-        TransactionRow receipt = ledger.findTransaction(refund.originalCollectionId()).orElseThrow();
-        RefundDescriptor descriptor = null;
-        if (first && receipt.providerScope() != null && receipt.attemptId() != null) {
-            var attempt = ledger.findAttemptById(receipt.attemptId()).orElseThrow();
-            boolean full = refund.requestedRefundAmount().compareTo(receipt.amountObserved()) == 0
-                    && ledger.completedRefunds(receipt.transactionId()).signum() == 0;
-            descriptor = new RefundDescriptor(refundId, attempt.providerReference(), receipt.externalReference(),
-                    refund.requestedRefundAmount(), full, attempt.requestedAt(), adminLabel);
+    public RefundView approve(long refundId, long adminAccountId) {
+        var row = lockManual(refundId);
+        if (row.approvedAt() != null) throw ContractException.stateConflict("Yêu cầu đã được duyệt. Hãy tải lại.");
+        if ("transfer".equals(row.payout().method())) recipient(refundId);
+        if (!ledger.approveRefund(refundId, adminAccountId)) throw ContractException.stateConflict("Không thể duyệt.");
+        return view(refundRow(refundId));
+    }
+
+    private TransactionRow lockManual(long refundId) {
+        var refund = refundRow(refundId);
+        ledger.lockOrder(orderOf(refund)).orElseThrow(ContractException::notFound);
+        var row = ledger.lockTransaction(refundId).orElseThrow(ContractException::notFound);
+        if (row.completed() || row.rejected() || "pending".equals(row.reconciliationStatus())
+                || !List.of("cash", "transfer").contains(row.payout().method())) {
+            throw ContractException.stateConflict("Yêu cầu đã kết thúc hoặc cần đối soát riêng.");
         }
-        return new Approval(view(ledger.findTransaction(refundId).orElseThrow()), descriptor);
+        return row;
     }
 
     /**
@@ -121,6 +199,7 @@ public class RefundLedger {
     @Transactional(readOnly = true)
     public GatewayLookup gatewayLookup(long refundId) {
         TransactionRow refund = refundRow(refundId);
+        if (!"legacy_gateway".equals(refund.payout().method())) return null;
         TransactionRow receipt = ledger.findTransaction(refund.originalCollectionId()).orElseThrow();
         if (receipt.providerScope() == null || receipt.attemptId() == null) return null;
         var attempt = ledger.findAttemptById(receipt.attemptId()).orElseThrow();
@@ -132,29 +211,35 @@ public class RefundLedger {
                 attributable);
     }
 
-    /**
-     * Admin declines a refund that was not paid out. Completed refunds cannot be rejected. An approved gateway refund
-     * may be rejected only after it settled into reconciliation and stayed there for REJECT_SETTLE_TIME, so a call to
-     * the provider that is still in flight cannot race with the rejection.
-     */
     @Transactional
-    public RefundView reject(long refundId, String evidence) {
-        TransactionRow refund = refundRow(refundId);
-        ledger.lockOrder(orderOf(refund));
-        refund = ledger.lockTransaction(refundId).orElseThrow(ContractException::notFound);
-        if (refund.completed()) throw ContractException.stateConflict("Khoản hoàn đã hoàn tất, không thể từ chối.");
-        if (refund.rejected()) return view(refund);
-        TransactionRow receipt = ledger.findTransaction(refund.originalCollectionId()).orElseThrow();
-        if (refund.approvedAt() != null && receipt.providerScope() != null) {
-            Instant now = ledger.nowUtc().toInstant(ZoneOffset.UTC);
-            boolean settled = "pending".equals(refund.reconciliationStatus())
-                    && refund.approvedAt().plus(REJECT_SETTLE_TIME).isBefore(now);
-            if (!settled) {
-                throw ContractException.stateConflict("Lệnh hoàn qua cổng có thể còn đang xử lý. Vui lòng thử lại sau.");
-            }
+    public RefundView reject(long refundId, String reason, long adminId) {
+        var row = lockManual(refundId);
+        if (row.approvedAt() != null || !ledger.recordOperator(refundId, adminId, null, reason)) {
+            throw ContractException.stateConflict("Chỉ từ chối được yêu cầu đang chờ duyệt.");
         }
-        ledger.markRefundRejected(refundId, evidence);
-        return view(ledger.findTransaction(refundId).orElseThrow());
+        ledger.markRefundRejected(refundId, reason);
+        return view(refundRow(refundId));
+    }
+
+    @Transactional
+    public RefundView paid(long id, long adminId, String proof, boolean cashPaid) {
+        var row = lockManual(id);
+        if (row.approvedAt() == null) throw ContractException.stateConflict("Cần duyệt trước khi trả tiền.");
+        // Derive the voucher number from the locked refund, never from client input or a row count.
+        if ("cash".equals(row.payout().method())) {
+            if (!cashPaid || proof != null) {
+                throw ContractException.validation("Hãy xác nhận đã trả tiền mặt. Hệ thống sẽ tự tạo số phiếu chi.");
+            }
+            proof = String.format(java.util.Locale.ROOT, "PC-HT-%06d", id);
+        } else if (cashPaid || proof == null || proof.isBlank() || proof.length() > 160 || proof.length() < 3) {
+            throw ContractException.validation("Nhập mã giao dịch ngân hàng từ 3 đến 160 ký tự.");
+        }
+        try {
+            if (!ledger.recordOperator(id, adminId, proof, null)) throw ContractException.stateConflict("Đã ghi nhận.");
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            throw ContractException.stateConflict("Mã chứng từ đã dùng cho yêu cầu khác.");
+        }
+        return complete(id, null, proof, null, null);
     }
 
     /**
@@ -170,6 +255,10 @@ public class RefundLedger {
         ledger.lockOrder(orderId);
         refund = ledger.lockTransaction(refundId).orElseThrow(ContractException::notFound);
         if (refund.completed()) return view(refund);
+        if (providerScope != null && refund.payout() != null && !"legacy_gateway".equals(refund.payout().method())) {
+            if (refund.payout().convertedAt() != null) ledger.markRefundPendingReconciliation(refundId, evidence);
+            return view(refundRow(refundId));
+        }
         if (refund.approvedAt() == null) throw ContractException.stateConflict("Yêu cầu hoàn chưa được Admin duyệt.");
         if (refund.rejected()) {
             ledger.markRefundPendingReconciliation(refundId, evidence);
@@ -183,7 +272,9 @@ public class RefundLedger {
                     refund.requestedRefundAmount());
             return view(ledger.findTransaction(refundId).orElseThrow());
         }
-        ledger.completeRefund(refundId, completed, evidence, providerScope, externalReference);
+        if (!ledger.completeRefund(refundId, completed, evidence, providerScope, externalReference)) {
+            throw ContractException.stateConflict("Không thể ghi nhận hoàn tiền. Vui lòng tải lại đơn.");
+        }
         TransactionRow receipt = ledger.findTransaction(refund.originalCollectionId()).orElseThrow();
         loyalty.adjustForRefund(orderId, refundId);
         if (completed.compareTo(receipt.amountObserved()) == 0) {
@@ -196,6 +287,8 @@ public class RefundLedger {
     public RefundView markGatewayResult(long refundId, boolean rejected, String evidence) {
         TransactionRow refund = refundRow(refundId);
         ledger.lockOrder(orderOf(refund));
+        refund = ledger.lockTransaction(refundId).orElseThrow(ContractException::notFound);
+        if (refund.completed() || !"legacy_gateway".equals(refund.payout().method())) return view(refund);
         if (rejected) ledger.markRefundRejected(refundId, evidence);
         else ledger.markRefundPendingReconciliation(refundId, evidence);
         return view(ledger.findTransaction(refundId).orElseThrow());
@@ -227,10 +320,22 @@ public class RefundLedger {
     }
 
     static RefundView view(TransactionRow refund) {
+        return view(refund, true);
+    }
+
+    private static RefundView view(TransactionRow refund, boolean showReason) {
         return new RefundView(Long.toString(refund.transactionId()),
                 refund.contextOrderId() == null ? null : refund.contextOrderId().toString(),
                 refund.requestedRefundAmount() == null ? null : refund.requestedRefundAmount().toPlainString(),
                 refund.completed() && refund.amountObserved() != null ? refund.amountObserved().toPlainString() : null,
-                refund.currency(), outcome(refund));
+                refund.currency(), outcome(refund), refund.refundSource(), showReason || "customer".equals(refund.refundSource()) ? refund.refundReason() : null,
+                refund.recordedAt(), null, summary(refund, showReason));
+    }
+
+    private static PayoutSummary summary(TransactionRow row, boolean admin) {
+        var p = row.payout();
+        if (p == null || admin) return p;
+        return new PayoutSummary(p.method(), p.suffix(), p.rejectionReason(), p.processedAt(), null, null,
+                p.approvedAt(), null, null, null, null);
     }
 }

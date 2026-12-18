@@ -26,7 +26,70 @@ class RefundLedgerTest {
     private final PaymentLedgerStore store = mock(PaymentLedgerStore.class);
     private final VoucherPaymentPort vouchers = mock(VoucherPaymentPort.class);
     private final LoyaltyEffects loyalty = mock(LoyaltyEffects.class);
-    private final RefundLedger ledger = new RefundLedger(store, vouchers, loyalty);
+    private final RefundLedger ledger = new RefundLedger(store, vouchers, loyalty, new PayoutCipher(""));
+
+    @Test
+    void encryptedRecipientIsBoundToItsRefund() {
+        var cipher = new PayoutCipher(java.util.Base64.getEncoder().encodeToString(new byte[32]));
+        var data = new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Payout(
+                "transfer", "Test Bank", "001234567", "Nguyễn Văn A");
+        var bytes = cipher.encrypt(7, data);
+        assertThat(cipher.decrypt(7, bytes)).isEqualTo(data);
+        assertThatThrownBy(() -> cipher.decrypt(8, bytes)).isInstanceOf(ContractException.class);
+        assertThatThrownBy(() -> new PayoutCipher("").encrypt(7, data)).isInstanceOf(ContractException.class);
+    }
+
+    @Test
+    void customerHistoryHidesInternalNotesAndIncludesOwnReason() {
+        when(store.findOrder(10)).thenReturn(Optional.of(order()));
+        var internal = mock(TransactionRow.class);
+        when(internal.refundSource()).thenReturn("admin");
+        when(internal.refundReason()).thenReturn("Internal");
+        var own = mock(TransactionRow.class);
+        when(own.refundSource()).thenReturn("customer");
+        when(own.refundReason()).thenReturn("Thu sai");
+        when(store.refundsForOrder(10)).thenReturn(java.util.List.of(internal, own));
+        var rows = ledger.mine(10, 9);
+        assertThat(rows.get(0).reason()).isNull();
+        assertThat(rows.get(1).reason()).isEqualTo("Thu sai");
+        assertThat(RefundLedger.view(internal).reason()).isEqualTo("Internal");
+    }
+
+    @Test
+    void anotherCustomerCannotReadOrRequest() {
+        when(store.findOrder(10)).thenReturn(Optional.of(order()));
+        when(store.lockOrder(10)).thenReturn(Optional.of(order()));
+        assertThatThrownBy(() -> ledger.mine(10, 8)).isInstanceOf(ContractException.class);
+        assertThatThrownBy(() -> ledger.request(10, null, "Thu sai", 8L, null)).isInstanceOf(ContractException.class);
+        verify(store, never()).refundsForOrder(10);
+        verify(store, never()).collectionOf(10);
+    }
+
+    @Test
+    void customerRequestsOnlyRemainingBalanceOnce() {
+        when(store.lockOrder(10)).thenReturn(Optional.of(order()));
+        when(store.collectionOf(10)).thenReturn(Optional.of(100L));
+        when(store.lockTransaction(100)).thenReturn(Optional.of(receipt()));
+        when(store.committedRefunds(100)).thenReturn(new BigDecimal("150000"));
+        when(store.openRefunds(100)).thenReturn(0, 1);
+        when(store.insertRefund(100, 10, new BigDecimal("150000"), "VND", "customer", "Thu sai")).thenReturn(200L);
+        when(store.findTransaction(200)).thenReturn(Optional.of(refund(null, null, "unverified", "not_required")));
+        assertThat(ledger.request(10, null, "Thu sai", 9L, null).outcome()).isEqualTo("requested");
+        assertThatThrownBy(() -> ledger.request(10, null, "Thu sai", 9L, null)).isInstanceOf(ContractException.class);
+        verify(store).insertRefund(100, 10, new BigDecimal("150000"), "VND", "customer", "Thu sai");
+    }
+
+    @Test
+    void cancellationRequiresReceiptAndPreservesReason() {
+        when(store.principalOrderOfBooking(3)).thenReturn(Optional.of(10L));
+        when(store.lockOrder(10)).thenReturn(Optional.of(order()));
+        assertThatThrownBy(() -> ledger.requestForBooking(3, null, "Bận")).isInstanceOf(ContractException.class);
+        when(store.collectionOf(10)).thenReturn(Optional.of(100L));
+        when(store.lockTransaction(100)).thenReturn(Optional.of(gatewayReceipt()));
+        when(store.committedRefunds(100)).thenReturn(BigDecimal.ZERO);
+        ledger.requestForBooking(3, null, "Bận");
+        verify(store).insertRefund(100, 10, new BigDecimal("300000"), "VND", "booking", "Bận");
+    }
 
     @Test
     void outcomeFollowsApprovalCompletionAndReconciliation() {
@@ -44,21 +107,21 @@ class RefundLedgerTest {
         when(store.lockTransaction(100)).thenReturn(Optional.of(receipt()));
         when(store.committedRefunds(100)).thenReturn(new BigDecimal("150000"));
 
-        assertThatThrownBy(() -> ledger.request(10, new BigDecimal("150001")))
+        assertThatThrownBy(() -> ledger.request(10, new BigDecimal("150001"), "Thu sai", null, null))
                 .isInstanceOf(ContractException.class).hasMessageContaining("150000");
-        verify(store, never()).insertRefund(anyLong(), anyLong(), any(), any());
+        verify(store, never()).insertRefund(anyLong(), anyLong(), any(), any(), any(), any());
 
-        when(store.insertRefund(100, 10, new BigDecimal("150000"), "VND")).thenReturn(200L);
+        when(store.insertRefund(100, 10, new BigDecimal("150000"), "VND", "admin", "Thu sai")).thenReturn(200L);
         when(store.findTransaction(200)).thenReturn(Optional.of(refund(null, null, "unverified", "not_required")));
-        assertThat(ledger.request(10, null).outcome()).isEqualTo("requested");
-        verify(store).insertRefund(100, 10, new BigDecimal("150000"), "VND");
+        assertThat(ledger.request(10, null, "Thu sai", null, null).outcome()).isEqualTo("requested");
+        verify(store).insertRefund(100, 10, new BigDecimal("150000"), "VND", "admin", "Thu sai");
     }
 
     @Test
     void requestWithoutReceiptIsAStateConflict() {
         when(store.lockOrder(10)).thenReturn(Optional.of(order()));
         when(store.collectionOf(10)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> ledger.request(10, null))
+        assertThatThrownBy(() -> ledger.request(10, null, "Thu sai", null, null))
                 .isInstanceOfSatisfying(ContractException.class, error -> assertThat(error.code()).isEqualTo("STATE_CONFLICT"));
     }
 
@@ -89,29 +152,24 @@ class RefundLedgerTest {
     }
 
     @Test
-    void gatewayRefundCannotBeRejectedWhileItMayStillBeInFlight() {
-        var approved = new TransactionRow(200, null, 10L, 100L, 1L, null, null, "refund", new BigDecimal("150000"),
-                null, "VND", "unverified", "not_required", null, T, T, null);
-        when(store.findTransaction(200)).thenReturn(Optional.of(approved));
+    void legacyGatewayRefundCannotBeManuallyPaidOrRejected() {
+        var row = mock(TransactionRow.class);
+        when(row.refund()).thenReturn(true);
+        when(row.contextOrderId()).thenReturn(10L);
+        when(row.payout()).thenReturn(new vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.PayoutSummary(
+                "legacy_gateway", null, null, null, null, null, T, 1L, null, null, null));
+        when(store.findTransaction(200)).thenReturn(Optional.of(row));
         when(store.lockOrder(10)).thenReturn(Optional.of(order()));
-        when(store.lockTransaction(200)).thenReturn(Optional.of(approved));
-        when(store.findTransaction(100)).thenReturn(Optional.of(gatewayReceipt()));
-        when(store.nowUtc()).thenReturn(java.time.LocalDateTime.ofInstant(T.plusSeconds(3600), java.time.ZoneOffset.UTC));
-
-        assertThatThrownBy(() -> ledger.reject(200, "ticket-1")).isInstanceOf(ContractException.class);
-        verify(store, never()).markRefundRejected(anyLong(), any());
-
-        var settled = new TransactionRow(200, null, 10L, 100L, 1L, null, null, "refund", new BigDecimal("150000"),
-                null, "VND", "unverified", "pending", null, T, T, null);
-        when(store.lockTransaction(200)).thenReturn(Optional.of(settled));
-        ledger.reject(200, "ticket-1");
-        verify(store).markRefundRejected(200, "ticket-1");
+        when(store.lockTransaction(200)).thenReturn(Optional.of(row));
+        assertThatThrownBy(() -> ledger.reject(200, "ticket-1", 1)).isInstanceOf(ContractException.class);
+        assertThatThrownBy(() -> ledger.paid(200, 1, "slip-1", false)).isInstanceOf(ContractException.class);
+        verify(store, never()).recordOperator(anyLong(), anyLong(), any(), any());
     }
 
     @Test
     void providerSuccessForARejectedRefundGoesToReconciliation() {
         var rejected = new TransactionRow(200, null, 10L, 100L, 1L, null, null, "refund", new BigDecimal("150000"),
-                null, "VND", "rejected", "reconciled", null, T, T, null);
+                null, "VND", "rejected", "reconciled", null, T, T, null, null, null, null);
         when(store.findTransaction(200)).thenReturn(Optional.of(rejected));
         when(store.lockOrder(10)).thenReturn(Optional.of(order()));
         when(store.lockTransaction(200)).thenReturn(Optional.of(rejected));
@@ -124,17 +182,18 @@ class RefundLedgerTest {
 
     private static TransactionRow gatewayReceipt() {
         return new TransactionRow(100, 50L, 10L, null, null, "vnpay", "TX1", "receipt", null, new BigDecimal("300000"),
-                "VND", "verified", "not_required", null, T, null, null);
+                "VND", "verified", "not_required", null, T, null, null, null, null, null);
     }
 
     private void stubCompletion(BigDecimal completedTotal) {
         var approved = new TransactionRow(200, null, 10L, 100L, 1L, null, null, "refund", completedTotal, null,
-                "VND", "unverified", "not_required", null, T, T, null);
+                "VND", "unverified", "not_required", null, T, T, null, null, null, null);
         when(store.findTransaction(200)).thenReturn(Optional.of(approved));
         when(store.lockOrder(10)).thenReturn(Optional.of(order()));
         when(store.lockTransaction(200)).thenReturn(Optional.of(approved));
         when(store.findTransaction(100)).thenReturn(Optional.of(receipt()));
         when(store.completedRefunds(100)).thenReturn(completedTotal);
+        when(store.completeRefund(anyLong(), any(), any(), any(), any())).thenReturn(true);
     }
 
     private static OrderRow order() {
@@ -143,13 +202,13 @@ class RefundLedgerTest {
 
     private static TransactionRow receipt() {
         return new TransactionRow(100, 50L, 10L, null, null, null, null, "receipt", null, new BigDecimal("300000"),
-                "VND", "verified", "not_required", null, T, null, null);
+                "VND", "verified", "not_required", null, T, null, null, null, null, null);
     }
 
     private static TransactionRow refund(Instant approvedAt, Instant completedAt, String verification,
                                          String reconciliation) {
         return new TransactionRow(200, null, 10L, 100L, approvedAt == null ? null : 1L, null, null, "refund",
                 new BigDecimal("150000"), completedAt == null ? null : new BigDecimal("150000"), "VND", verification,
-                reconciliation, null, T, approvedAt, completedAt);
+                reconciliation, null, T, approvedAt, completedAt, null, null, null);
     }
 }

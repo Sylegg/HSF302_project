@@ -57,11 +57,12 @@ class BookingTest {
     }
 
     @Test
-    void checkInWindowIsFifteenMinutesEachSide() {
+    void checkInAllowsEarlyArrivalUntilTheNoShowDeadline() {
         var b = booking(BookingStatus.CONFIRMED);
-        assertThat(b.isWithinCheckInWindow(START.minusMinutes(16))).isFalse();
+        assertThat(b.isWithinCheckInWindow(START.minusHours(2))).isTrue();
         assertThat(b.isWithinCheckInWindow(START.minusMinutes(15))).isTrue();
         assertThat(b.isWithinCheckInWindow(START.plusMinutes(15))).isTrue();
+        assertThat(b.isWithinCheckInWindow(START.plusMinutes(16))).isFalse();
         assertThat(b.isPastNoShowDeadline(START.plusMinutes(15))).isFalse();
         assertThat(b.isPastNoShowDeadline(START.plusMinutes(16))).isTrue();
     }

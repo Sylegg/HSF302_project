@@ -456,7 +456,12 @@ class VenueSqlServerTest {
                         .param("courtTypeId", Long.toString(type)).param("date", nearDay.toString())
                         .param("startTime", "08:00").param("endTime", "09:00").param("courtCount", "1")
                         .param("coachId", "1").param("coachStartTime", "08:00").param("coachEndTime", "09:00"))
-                .andExpect(status().isServiceUnavailable());
+                // The coach reader is installed. Maintenance leaves no court to quote.
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(false))
+                .andExpect(jsonPath("$.availableCourtCount").value(0))
+                .andExpect(jsonPath("$.quote").doesNotExist())
+                .andExpect(jsonPath("$.coachAvailable").doesNotExist());
         var group = nearDay.getDayOfWeek().getValue() <= 5 ? "weekday" : "weekend";
         config.savePrice(branch, null, new PriceRequest(Long.toString(type), group, "09:00", "10:00",
                 nearDay, null, "10.5"));

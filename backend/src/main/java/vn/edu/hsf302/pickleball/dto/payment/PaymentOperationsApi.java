@@ -12,15 +12,31 @@ public final class PaymentOperationsApi {
     public record PaymentStartView(String attemptId, String orderId, String attemptStatus, String redirectUrl) {}
 
     public record PaymentStatusView(String orderId, String orderStatus, String collectionStatus, String attemptStatus,
-                                    String bookingStatus, Instant holdExpiresAt) {}
+                                    String bookingStatus, Instant holdExpiresAt, String onlineProvider) {}
 
     public record VenueCollectionRequest(String requestReference, String channel, String observedAmount,
                                          String currency, String evidenceRef) {}
 
-    public record RefundRequest(String reason, String requestedAmount) {}
+    public record Payout(String method, String bank, String account, String holder) {}
+    public record Pickup(String branch, String address, boolean transferAvailable) {}
+    public record RefundRequest(String reason, String requestedAmount, Payout payout) {
+        public RefundRequest(String reason, String requestedAmount) { this(reason, requestedAmount, null); }
+    }
+    public record PayoutSummary(String method, String suffix, String rejectionReason, Instant processedAt,
+                                Long processedBy, String proof, Instant approvedAt, Long approvedBy,
+                                String conversionReference, Instant convertedAt, Long convertedBy) {}
 
-    public record RefundResultRequest(String evidenceRef) {}
+    public record ManualConversion(Payout payout, String reference, boolean confirmedClosedUnpaid) {}
+    public record RefundResultRequest(String evidenceRef, boolean cashPaid) {
+        public RefundResultRequest(String evidenceRef) { this(evidenceRef, false); }
+    }
 
     public record RefundView(String refundId, String orderId, String requestedAmount, String completedAmount,
-                             String currency, String outcome) {}
+                             String currency, String outcome, String source, String reason, Instant requestedAt,
+                             String notice, PayoutSummary payout) {
+        public RefundView withNotice(String message) {
+            return new RefundView(refundId, orderId, requestedAmount, completedAmount, currency, outcome,
+                    source, reason, requestedAt, message, payout);
+        }
+    }
 }

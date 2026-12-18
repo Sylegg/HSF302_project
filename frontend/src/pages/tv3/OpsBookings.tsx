@@ -1,9 +1,10 @@
 import { bookingCode, seriesCode } from '../../utils/format';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useBranchScope } from '../../context/BranchScope';
 import { UserPlus } from 'lucide-react';
 import { localDate, opsBranch, quotePath, vnd } from '../../api/tv2';
-import type { Availability, Court, CourtType } from '../../api/tv2';
+import type { Availability, Court, CourtType, DayAvailability } from '../../api/tv2';
 import { addMinutes, fmtDate, page, staffApi, bookingApi } from '../../api/tv3';
 import type { Booking, Series } from '../../api/tv3';
 import { Button, SelectInput, StatCard, TextInput } from '../../components/ui/Primitives';
@@ -35,6 +36,7 @@ const ACTION_TEXT: Record<Pending['action'], [string, string]> = {
 };
 
 function BranchDay({ branchId }: { branchId: string }) {
+  const { branchInactive } = useBranchScope();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const requestedBranch = params.get('branchId');
@@ -60,7 +62,13 @@ function BranchDay({ branchId }: { branchId: string }) {
     const timer = window.setInterval(() => setNow(Date.now()), 5_000);
     return () => window.clearInterval(timer);
   }, []);
+  const [task, setTask] = useState(params.get('task') ?? '');
   const list = rows.data ?? [];
+  const visible = list.filter(row => {
+    if (task === 'check-in') return row.status === 'confirmed' && now <= Date.parse(row.startsAt) + 15 * 60_000;
+    if (task === 'check-out') return row.status === 'checked_in';
+    return true;
+  });
   const count = (...s: string[]) => list.filter(b => s.includes(b.status)).length;
 
   const run = (p: Pending) => action.write(() => p.action === 'cancel'
@@ -77,12 +85,13 @@ function BranchDay({ branchId }: { branchId: string }) {
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div className="max-w-xs"><TextInput label="Ngày" type="date" value={date} onChange={e => setDate(e.target.value)} /></div>
       <div className="flex flex-wrap gap-2">
-        <Link to={`/recurring/new?branch=${encodeURIComponent(branchId)}`}
-          className="px-3 py-2 text-sm font-semibold text-brand hover:underline">Xem trước lịch định kỳ</Link>
+        {branchInactive ? <p className="self-center text-sm text-ink-secondary">Chi nhánh đã ngừng hoạt động.</p> :
+          <Link to={`/recurring/new?branch=${encodeURIComponent(branchId)}`}
+            className="px-3 py-2 text-sm font-semibold text-brand hover:underline">Xem trước lịch định kỳ</Link>}
         <Button variant="secondary" onClick={() => setShowSeries(value => !value)}>
           {showSeries ? 'Ẩn chuỗi định kỳ' : 'Danh sách chuỗi định kỳ'}
         </Button>
-        <Button leftIcon={<UserPlus size={16} />} onClick={() => setWalkIn(true)}>Tạo booking walk-in</Button>
+        {!branchInactive && <Button leftIcon={<UserPlus size={16} />} onClick={() => setWalkIn(true)}>Tạo booking walk-in</Button>}
       </div>
     </div>
     {showSeries && <section className="space-y-3">
@@ -106,13 +115,17 @@ function BranchDay({ branchId }: { branchId: string }) {
       <StatCard label="Hủy / vắng / hết hạn" value={String(count('cancelled', 'no_show', 'expired'))} />
     </div>
     <Notice error={action.error} />
-    <DataPanel {...rows} empty={!list.length}>
+    {task && <div className="flex items-center gap-3 text-sm">
+      <strong>{task === 'check-in' ? 'Chờ check-in' : 'Chờ check-out'}</strong>
+      <Button size="sm" variant="ghost" onClick={() => setTask('')}>Xem tất cả</Button>
+    </div>}
+    <DataPanel {...rows} empty={!visible.length}>
       <Table headings={['Mã', 'Giờ', 'Khách', 'Sân', 'Tiền', 'Trạng thái', 'Thao tác']}>
-        {list.map(b => {
+        {visible.map(b => {
           const start = Date.parse(b.startsAt);
           const end = Date.parse(b.endsAt);
           const courtInUse = b.courts?.some(court => court.allocationStatus === 'in_use');
-          const inCheckInWindow = Math.abs(start - now) <= 15 * 60_000;
+          const inCheckInWindow = now <= start + 15 * 60_000;
           return <tr key={b.bookingId}>
           <Cell>
             <button
@@ -133,8 +146,12 @@ function BranchDay({ branchId }: { branchId: string }) {
             )}
           </Cell>
           <Cell>{b.slot.startTime}–{b.slot.endTime}<span className="block text-xs text-ink-secondary">{b.courtTypeName}</span></Cell>
-          <Cell>{b.walkInName ? <>{b.walkInName}<span className="block text-xs text-ink-secondary">{b.walkInPhone} · walk-in</span></>
-            : <>Khách #{b.customerAccountId}<span className="block text-xs text-ink-secondary">{b.collectionMode === 'online' ? 'Online' : 'Trả tại sân'}</span></>}</Cell>
+          <Cell>
+            <strong>{b.customerName || b.walkInName || 'Chưa có tên khách'}</strong>
+            <span className="block text-xs num-tabular">{b.customerPhone || b.walkInPhone || 'Chưa có SĐT'}</span>
+            <span className="block text-xs text-ink-secondary">{b.walkInName && 'Vãng lai · '}
+              {b.collectionMode === 'online' ? 'Trực tuyến' : 'Trả tại sân'}</span>
+          </Cell>
           <Cell>{(b.courts ?? []).map(c => c.courtCode).join(', ') || b.courtCodes.join(', ') || '—'}</Cell>
           <Cell>{b.total ? vnd(b.total) : '—'}<span className={`block text-xs ${b.paid ? 'text-state-success' : 'text-state-warning'}`}>
             {b.paid ? 'Đã thu' : 'Chưa thu'}</span></Cell>
@@ -180,7 +197,7 @@ function BranchDay({ branchId }: { branchId: string }) {
       title={pending ? ACTION_TEXT[pending.action][0] : ''} confirmLabel={pending ? ACTION_TEXT[pending.action][0] : ''}
       description={pending ? `${bookingCode(pending.booking.bookingId)} · ${pending.booking.slot.startTime}–${pending.booking.slot.endTime} ${fmtDate(pending.booking.slot.date)}. ${ACTION_TEXT[pending.action][1]}` : ''}
       onConfirm={() => pending && run(pending)} />
-    {walkIn && (!walkInLink || !courts.loading) && <WalkInModal branchId={branchId} date={date}
+    {!branchInactive && walkIn && (!walkInLink || !courts.loading) && <WalkInModal branchId={branchId} date={date}
       initialTime={walkInLink ? params.get('startTime') ?? undefined : undefined}
       initialType={walkInLink ? courts.data?.find(item => item.courtId === params.get('courtId'))?.courtTypeId : undefined}
       onClose={() => setWalkIn(false)}
@@ -220,21 +237,39 @@ function WalkInModal({ branchId, date: initialDate, initialTime, initialType, on
   const type = typeChoice ? types.data?.find(row => row.courtTypeId === typeChoice) : types.data?.[0];
   const courtTypeId = type?.courtTypeId ?? '';
   const [date, setDate] = useState(initialDate);
-  const [startTime, setStart] = useState(() => {
-    if (initialTime && bookingStartTimes.includes(initialTime)) return initialTime;
-    const now = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' }).format();
-    return bookingStartTimes.find(time => time > now) ?? '08:00';
-  });
-  const [duration, setDuration] = useState(60);
+  const [preferredStart, setStart] = useState(initialTime ?? '');
+  const [preferredDuration, setDuration] = useState(60);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const today = localDate();
+  const through = bookingThrough(today);
+  const day = useJson<DayAvailability>(courtTypeId && date >= today && date <= through
+    ? '/branches/' + encodeURIComponent(branchId) + '/availability?' + new URLSearchParams({
+        view: 'day', courtTypeId, date, durationMinutes: '60',
+      }) : null);
+  const hours = day.data?.hours ?? [];
+  const open = (time: string) => hours.some(h => h.openTime <= time && time < h.closeTime);
+  const starts = bookingStartTimes.filter(time => Date.parse(date + 'T' + time + ':00+07:00') > now
+    && open(time) && open(addMinutes(time, 30)));
+  // Never silently move a deliberately chosen time when the clock advances.
+  const startTime = preferredStart ? (starts.includes(preferredStart) ? preferredStart : '') : starts[0] ?? '';
+  const durations: number[] = [];
+  if (startTime) {
+    for (const minutes of bookingDurations(startTime)) {
+      if (!open(addMinutes(startTime, minutes - 30))) break;
+      durations.push(minutes);
+    }
+  }
+  const duration = durations.includes(preferredDuration) ? preferredDuration : 60;
   const [courtCount, setCourts] = useState('1');
   const [contactName, setName] = useState('');
   const [contactPhone, setPhone] = useState('');
-  const payload = { courtTypeId, date, startTime, endTime: addMinutes(startTime, duration), courtCount: Number(courtCount), contactName, contactPhone };
+  const payload = { courtTypeId, date, startTime, endTime: startTime ? addMinutes(startTime, duration) : '', courtCount: Number(courtCount), contactName, contactPhone };
   const bookingRequestId = useRequestId(payload);
   const save = useWrite();
-  const today = localDate();
-  const through = bookingThrough(today);
-  const durations = bookingDurations(startTime);
   const valid = courtTypeId && date >= today && date <= through && durations.includes(duration)
     && Number.isInteger(payload.courtCount) && payload.courtCount >= 1 && payload.courtCount <= 20;
   const quote = useJson<Availability>(valid ? quotePath(branchId, {
@@ -249,12 +284,9 @@ function WalkInModal({ branchId, date: initialDate, initialTime, initialType, on
         options={[...(!courtTypeId ? [{ value: '', label: 'Chọn loại sân' }] : []),
           ...(types.data ?? []).map(t => ({ value: t.courtTypeId, label: t.name }))]} />
       <TextInput label="Ngày" type="date" min={today} max={through} value={date} onChange={e => setDate(e.target.value)} />
-      <SelectInput label="Bắt đầu" value={startTime} onChange={e => {
-        const time = e.target.value;
-        setStart(time);
-        if (!bookingDurations(time).includes(duration)) setDuration(60);
-      }} options={bookingStartTimes.map(t => ({ value: t, label: t }))} />
-      <SelectInput label="Thời lượng" value={String(duration)} onChange={e => setDuration(Number(e.target.value))}
+      <SelectInput label="Bắt đầu" value={startTime} disabled={!starts.length} onChange={e => setStart(e.target.value)}
+        options={[...(!startTime ? [{ value: '', label: 'Chọn giờ' }] : []), ...starts.map(t => ({ value: t, label: t }))]} />
+      <SelectInput label="Thời lượng" disabled={!durations.length} value={String(duration)} onChange={e => setDuration(Number(e.target.value))}
         options={durations.map(m => ({ value: String(m), label: `${m} phút` }))} />
       <TextInput label="Số sân" type="number" min={1} max={20} value={courtCount} onChange={e => setCourts(e.target.value)} />
       <TextInput label="Tên khách" value={contactName} maxLength={160} onChange={e => setName(e.target.value)} required />
@@ -264,7 +296,9 @@ function WalkInModal({ branchId, date: initialDate, initialTime, initialType, on
       {quote.loading && <p role="status">Đang kiểm tra sân trống…</p>}
       {quote.data && <p className="text-sm">{quote.data.quote
         ? `Tạm tính ${vnd(quote.data.quote.total)}` : `Số sân trống ${quote.data.availableCourtCount}`}</p>}
-      <Notice error={types.error || quote.error || save.error} />
+      {day.data && !starts.length && <p role="status">Không còn khung giờ đủ 60 phút trong giờ hoạt động. Vui lòng chọn ngày khác.</p>}
+      {day.data && !!starts.length && !startTime && <p role="status">Giờ đã chọn không còn phù hợp. Vui lòng chọn lại giờ bắt đầu.</p>}
+      <Notice error={types.error || day.error || quote.error || save.error} />
     </div>
   </Modal>;
 }

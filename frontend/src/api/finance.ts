@@ -5,6 +5,8 @@ export type MoneyValue = string | number;
 export type OrderItemView = {
   id: number | string;
   itemKind: string;
+  fulfillmentStatus?: string;
+  serviceName?: string | null;
   quantity: MoneyValue;
   unitPrice: MoneyValue;
   lineAmount: MoneyValue;
@@ -24,6 +26,9 @@ export type OrderView = {
   branchId: number | string;
   bookingId?: number | string | null;
   customerAccountId?: number | string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  voucherDiscount?: number | string | null;
   serviceGuestName?: string | null;
   orderKind: string;
   orderStatus: string;
@@ -48,17 +53,41 @@ export type PaymentStatusView = {
   attemptStatus?: string | null;
   bookingStatus?: string | null;
   holdExpiresAt?: string | null;
+  onlineProvider?: 'vnpay' | 'zalopay' | string | null;
 };
 
-export type ReconciliationView = {
-  transactionId: string;
-  orderId?: string | null;
-  observedAmount?: string | null;
-  currency?: string | null;
-  reconciliationStatus: string;
+export const PAYMENT_CHANNEL_LABELS: Record<string, string> = {
+  bank_transfer: 'Chuyển khoản',
+  online: 'Thanh toán trực tuyến',
+  vnpay: 'VNPay',
+  zalopay: 'ZaloPay',
+  cash: 'Tiền mặt',
 };
 
+export function paymentChannelLabel(channel?: string | null) {
+  if (!channel) return '';
+  return PAYMENT_CHANNEL_LABELS[channel] ?? channel;
+}
+
+export const refundSources: Record<string, string> = {
+  customer: 'Khách hàng', booking: 'Hủy lịch', admin: 'Quản trị viên',
+};
+
+export const refundOutcomes: Record<string, string> = {
+  requested: 'Chờ duyệt', approved: 'Chờ trả tiền', reconciliation: 'Đang kiểm tra',
+  completed: 'Đã hoàn', rejected: 'Đã từ chối',
+};
+
+export type Payout = { method: 'cash' | 'transfer'; bank?: string; holder?: string; account?: string };
+export type Pickup = { branch: string; address?: string; transferAvailable: boolean };
 export type RefundView = {
+  payout?: { method: string; suffix?: string; rejectionReason?: string; processedAt?: string;
+    conversionReference?: string; convertedAt?: string; convertedBy?: number;
+    processedBy?: number; proof?: string; approvedAt?: string; approvedBy?: number };
+  notice?: string | null;
+  source?: string | null;
+  reason?: string | null;
+  requestedAt?: string | null;
   refundId: string;
   orderId?: string | null;
   requestedAmount?: string | null;
@@ -101,13 +130,18 @@ const PAY_KEY = 'courtline:vnpay-return';
 
 export type SandboxCard = 'NCB' | 'INTCARD';
 
+export type OnlineProvider = 'vnpay' | 'zalopay';
+
 export type PendingOnlinePayment = {
   orderId: string;
   requestReference: string;
   attemptId: string;
   redirectUrl: string;
   bankCode?: SandboxCard;
+  provider?: OnlineProvider;
 };
+
+export type ZaloPayConfig = { enabled: boolean };
 
 export function rememberOnlinePayment(value: PendingOnlinePayment) {
   sessionStorage.setItem(PAY_KEY, JSON.stringify(value));
@@ -172,7 +206,7 @@ export function showQty(value: MoneyValue) {
 }
 
 export function linesTotal(items: OrderItemView[]) {
-  return items.reduce((sum, item) => sum + Number(moneyApi(item.lineAmount)), 0);
+  return items.reduce((sum, item) => sum + (item.fulfillmentStatus === 'cancelled' ? 0 : Number(moneyApi(item.lineAmount))), 0);
 }
 
 export const myOrderPath = (orderId: string) => `/orders/me/${encodeURIComponent(orderId)}`;
@@ -182,9 +216,24 @@ export const branchOrderPath = (branchId: string, orderId: string) =>
 export const branchPaymentStatusPath = (branchId: string, orderId: string) =>
   `${branchOrderPath(branchId, orderId)}/payment-status`;
 
-export function startOnlinePayment(orderId: string, requestReference: string, bankCode: SandboxCard) {
+export function startOnlinePayment(orderId: string, requestReference: string, bankCode?: SandboxCard) {
   return api<PaymentStartView>(`/orders/${encodeURIComponent(orderId)}/payment-attempts`, 'POST',
-    { requestReference, bankCode });
+    bankCode ? { requestReference, bankCode } : { requestReference });
+}
+
+export function zaloPayConfig(signal?: AbortSignal) {
+  return api<ZaloPayConfig>('/payments/zalopay/config', 'GET', undefined, signal);
+}
+
+export function startZaloPayPayment(orderId: string, requestReference: string) {
+  return api<PaymentStartView>(`/orders/${encodeURIComponent(orderId)}/zalopay-payment-attempts`, 'POST',
+    { requestReference });
+}
+
+/** {@code app_trans_id} embeds the order id as {@code o{orderId}a} when it fits in 40 characters. */
+export function orderIdFromZaloPayTrans(appTransId?: string | null) {
+  const match = appTransId?.match(/o(\d+)a/);
+  return match?.[1] ?? '';
 }
 
 export function applyMyVoucher(orderId: string, voucherId: string) {
@@ -197,13 +246,9 @@ export function recordCollection(branchId: string, orderId: string, body: {
   return api<PaymentStatusView>(`${branchOrderPath(branchId, orderId)}/collections`, 'POST', body);
 }
 
-export function recheckReconciliation(transactionId: string) {
-  return api<ReconciliationView>(`/admin/reconciliation/${encodeURIComponent(transactionId)}/recheck`, 'POST');
-}
-
-export function requestRefund(orderId: string, reason: string, requestedAmount?: string) {
+export function requestRefund(orderId: string, reason: string, requestedAmount?: string, payout?: Payout) {
   return api<RefundView>(`/admin/orders/${encodeURIComponent(orderId)}/refunds`, 'POST', {
-    reason, ...(requestedAmount ? { requestedAmount } : {}),
+    reason, payout, ...(requestedAmount ? { requestedAmount } : {}),
   });
 }
 
@@ -215,9 +260,8 @@ export function rejectRefund(refundId: string, evidenceRef: string) {
   return api<RefundView>(`/admin/refunds/${encodeURIComponent(refundId)}/reject`, 'POST', { evidenceRef });
 }
 
-export function recordRefundResult(refundId: string, evidenceRef?: string) {
-  return api<RefundView>(`/admin/refunds/${encodeURIComponent(refundId)}/record-result`, 'POST',
-    evidenceRef ? { evidenceRef } : {});
+export function recordRefundResult(refundId: string, result: { cashPaid: true } | { evidenceRef: string } | undefined) {
+  return api<RefundView>(`/admin/refunds/${encodeURIComponent(refundId)}/record-result`, 'POST', result ?? {});
 }
 
 export function redeemOffer(voucherOfferId: string, redemptionRequestId: string) {

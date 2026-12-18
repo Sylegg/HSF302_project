@@ -68,7 +68,7 @@ public final class BookingApi {
                               String status, String sourceKind, String collectionMode, String total, String currency,
                               String orderId, String orderStatus, boolean paid, List<String> courtCodes,
                               List<CourtRef> courts, Instant holdExpiresAt, String customerAccountId,
-                              String walkInName, String walkInPhone, String occurrenceId, String seriesId,
+                              String customerName, String customerPhone, String walkInName, String walkInPhone, String occurrenceId, String seriesId,
                               Instant confirmedAt, Instant checkedInAt, Instant checkedOutAt,
                               boolean fullRefundEligible, List<PriceBlockView> priceBlocks,
                               List<HistoryView> history, PriceSummary priceSummary) {}

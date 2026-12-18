@@ -1,4 +1,4 @@
-export type UserRole = 'Guest' | 'Customer' | 'Staff' | 'Admin';
+export type UserRole = 'Guest' | 'Customer' | 'Staff' | 'Admin' | 'Coach';
 
 export type SimPageState = 'normal' | 'loading' | 'empty' | '403' | '404' | '409';
 
@@ -92,6 +92,7 @@ export interface ServiceCatalogItem {
   id: string;
   name: string;
   category: 'rent' | 'sale';
+  imageUrl?: string;
   unit: string;
   defaultPrice: number;
   description: string;
@@ -124,9 +125,10 @@ export interface UserAccount {
   name: string;
   phone: string;
   email: string;
-  role: 'Customer' | 'Staff' | 'Admin';
+  role: 'Customer' | 'Staff' | 'Admin' | 'Coach';
   branchId?: string; // Mandatory for Staff
   status: 'active' | 'pending_verify' | 'locked';
+  emailVerifiedAt?: string | null;
   createdAt: string;
   loyaltyPoints: number;
   totalBookings: number;
@@ -183,6 +185,7 @@ export interface OrderLineItem {
   unitPrice: number;
   subtotal: number;
   fulfillmentStatus: ServiceFulfillmentStatus;
+  imageUrl?: string;
 }
 
 export interface OrderFinancialEvent {

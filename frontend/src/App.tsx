@@ -1,3 +1,4 @@
+import { CoachPortalPage } from './pages/CoachPortalPage';
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
@@ -78,9 +79,6 @@ const OpsSchedulePage = lazy(() =>
 const OpsMaintenancePage = lazy(() =>
     import('./pages/tv2/Operations').then((m) => ({ default: m.OpsMaintenancePage }))
 );
-const OpsOfferingsPage = lazy(() =>
-    import('./pages/tv2/Operations').then((m) => ({ default: m.OpsOfferingsPage }))
-);
 const OnlinePaymentPage = lazy(() =>
     import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.OnlinePaymentPage }))
 );
@@ -89,9 +87,6 @@ const PaymentResultPage = lazy(() =>
 );
 const OnsiteCollectionPage = lazy(() =>
     import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.OnsiteCollectionPage }))
-);
-const AdminReconciliationPage = lazy(() =>
-    import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.AdminReconciliationPage }))
 );
 const AdminRefundsPage = lazy(() =>
     import('./pages/FinanceAndLoyaltyPages').then((m) => ({ default: m.AdminRefundsPage }))
@@ -118,11 +113,20 @@ const AdminCoachesPage = lazy(() =>
     import('./pages/LiveCoachesPage').then((m) => ({ default: m.LiveCoachesPage }))
 );
 const OpsDashboardPage = lazy(() =>
-    import('./pages/LiveReportsPage').then((m) => ({ default: m.OpsDashboardPage }))
+    import('./pages/OpsDashboardPage').then((m) => ({ default: m.OpsDashboardPage }))
 );
 const ReportsPage = lazy(() =>
     import('./pages/LiveReportsPage').then((m) => ({ default: m.ReportsPage }))
 );
+
+function BranchPage({ children }: { children: React.ReactElement }) {
+  const session = useAccountSession();
+  const { pathname, search } = useLocation();
+  if (session?.account?.role === 'admin') {
+    return <Navigate replace to={pathname.replace('/ops/', '/admin/') + search} />;
+  }
+  return children;
+}
 
 const RequireRole: React.FC<{ allow: UserRole[]; children: React.ReactElement }> = ({ allow, children }) => {
   const { pathname, search } = useLocation();
@@ -130,7 +134,7 @@ const RequireRole: React.FC<{ allow: UserRole[]; children: React.ReactElement }>
   const account = accountSession?.account;
   const role: UserRole = account?.role === 'admin' ? 'Admin'
     : account?.role === 'staff' ? 'Staff'
-    : account?.role === 'customer' ? 'Customer' : 'Guest';
+    : account?.role === 'coach' ? 'Coach' : account?.role === 'customer' ? 'Customer' : 'Guest';
 
   if (accountSession?.loading) {
     return (
@@ -148,7 +152,7 @@ const RequireRole: React.FC<{ allow: UserRole[]; children: React.ReactElement }>
         <ErrorStateScreen
             code="403"
             onRetryOrBack={() =>
-                window.location.assign(role === 'Admin' || role === 'Staff' ? '/ops/dashboard' : '/')
+                window.location.assign(role === 'Coach' ? '/coach' : role === 'Admin' || role === 'Staff' ? '/ops/dashboard' : '/')
             }
         />
     );
@@ -171,6 +175,7 @@ export const App: React.FC = () => {
                   }
               >
                 <Routes>
+                  <Route path="/coach/*" element={<RequireRole allow={['Coach']}><CoachPortalPage /></RequireRole>} />
                   {/* Prompt 0: Design System & Style Guide */}
                   <Route path="/style-guide" element={<StyleGuidePage />} />
 
@@ -246,7 +251,7 @@ export const App: React.FC = () => {
                   />
                   <Route
                       path="/admin/services"
-                      element={<RequireRole allow={['Admin']}><AdminServicesPage /></RequireRole>}
+                      element={<RequireRole allow={['Staff', 'Admin']}><AdminServicesPage /></RequireRole>}
                   />
                   <Route
                       path="/ops/schedule"
@@ -256,12 +261,9 @@ export const App: React.FC = () => {
                       path="/ops/maintenance"
                       element={<RequireRole allow={['Staff', 'Admin']}><OpsMaintenancePage /></RequireRole>}
                   />
-                  <Route
-                      path="/ops/service-offerings"
-                      element={<RequireRole allow={['Staff', 'Admin']}><OpsOfferingsPage /></RequireRole>}
-                  />
+                  <Route path="/ops/service-offerings" element={<Navigate to="/ops/orders" replace />} />
 
-                  {/* TV4 Payments, Collections, Reconciliation, Refunds, Loyalty & Vouchers */}
+                  {/* TV4 Payments, Collections, Refunds, Loyalty & Vouchers */}
                   <Route path="/payment/result" element={<PaymentResultPage />} />
                   <Route
                       path="/orders/:id/payment"
@@ -270,10 +272,6 @@ export const App: React.FC = () => {
                   <Route
                       path="/ops/orders/:id/collections"
                       element={<RequireRole allow={['Staff', 'Admin']}><OnsiteCollectionPage /></RequireRole>}
-                  />
-                  <Route
-                      path="/admin/reconciliation"
-                      element={<RequireRole allow={['Admin']}><AdminReconciliationPage /></RequireRole>}
                   />
                   <Route
                       path="/admin/refunds"
@@ -298,7 +296,7 @@ export const App: React.FC = () => {
                   />
                   <Route
                       path="/ops/tournaments"
-                      element={<RequireRole allow={['Staff', 'Admin']}><ManageTournamentLifecyclePage /></RequireRole>}
+                      element={<RequireRole allow={['Staff', 'Admin']}><BranchPage><ManageTournamentLifecyclePage /></BranchPage></RequireRole>}
                   />
                   {import.meta.env.DEV && (
                       <>
@@ -327,7 +325,7 @@ export const App: React.FC = () => {
                   />
                   <Route
                       path="/ops/reports"
-                      element={<RequireRole allow={['Staff', 'Admin']}><ReportsPage /></RequireRole>}
+                      element={<RequireRole allow={['Staff', 'Admin']}><BranchPage><ReportsPage /></BranchPage></RequireRole>}
                   />
 
                   {/* 404 Catch-all */}

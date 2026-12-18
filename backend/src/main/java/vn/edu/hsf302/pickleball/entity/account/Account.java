@@ -46,6 +46,16 @@ public class Account {
     @Column(name = "email_verified_at")
     private LocalDateTime emailVerifiedAt;
 
+    @Column(name = "coach_id")
+    private Long coachId;
+    public Long getCoachId() { return coachId; }
+    public static Account pendingCoach(String name, String phone, String email, String hash, long id) {
+        Account account = pendingCustomer(name, phone, email, hash);
+        account.role = "coach";
+        account.coachId = id;
+        return account;
+    }
+
     protected Account() {}
 
     public static Account newPendingCustomer(String phone, String email, String passwordHash) {

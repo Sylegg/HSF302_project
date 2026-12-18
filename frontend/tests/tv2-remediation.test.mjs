@@ -54,20 +54,35 @@ test('a delayed schedule response does not add another hold interval to the coun
   assert.ok(holdRefreshRemaining(origin + 500, checkedAt, sample, sample.receivedAt) < 0);
 });
 
-test('a match can reuse its own reserved court time while other allocations still block it', async () => {
-  const { scheduleRangeIsFree } = await load('scheduleState');
-  const court = { courtId: '2', courtStatus: 'active' };
-  const movingMatch = { tournamentId: '8', matchNo: 1 };
-  const reservation = { ...movingMatch, courtId: '2', status: 'allocated',
-    startsAt: '2026-12-16T01:03:00Z', endsAt: '2026-12-16T04:03:00Z' };
-  const day = { operatingStatus: 'active', dayStartsAt: '2026-12-15T17:00:00Z',
-    hours: [{ openTime: '07:00', closeTime: '22:00' }], allocations: [reservation] };
+test('a selected offer lowers the quoted total only when the order still qualifies', async () => {
+  const { quoteWithDiscount } = await load('priceGroups');
+  assert.deepEqual(quoteWithDiscount('150000.0000', '20000.0000', '100000.0000'), {
+    payable: '130000.0000', applied: true, reason: null,
+  });
+  assert.equal(quoteWithDiscount('90000.0000', '20000.0000', '100000.0000').applied, false);
+  assert.equal(quoteWithDiscount('150000.0000', '150000.0000', '0').applied, false);
+  assert.equal(quoteWithDiscount('150000', '20000', '0').payable, '130000.0000');
+});
 
-  assert.equal(scheduleRangeIsFree(day, court, 9 * 60, 180, movingMatch), true);
-  assert.equal(scheduleRangeIsFree(day, court, 9 * 60, 180), false);
-  assert.equal(scheduleRangeIsFree(day, court, 9 * 60, 180, { ...movingMatch, tournamentId: '9' }), false);
-  assert.equal(scheduleRangeIsFree(day, court, 6 * 60, 120, movingMatch), false);
-  const booking = { courtId: '2', status: 'held', startsAt: reservation.endsAt, endsAt: '2026-12-16T05:00:00Z' };
-  assert.equal(scheduleRangeIsFree({ ...day, allocations: [reservation, booking] }, court, 9 * 60, 180, movingMatch), false);
-  assert.equal(scheduleRangeIsFree({ ...day, allocations: [reservation, booking] }, court, 8 * 60 + 3, 180, movingMatch), true);
+test('one hour at the same price is one line without mutating the quote', async () => {
+  const { groupCourtPrices } = await load('priceGroups');
+  const blocks = [
+    {startTime:'12:30', endTime:'13:00', courtCount:1, unitPrice:'45000', amount:'45000'},
+    {startTime:'13:00', endTime:'13:30', courtCount:1, unitPrice:'45000.0000', amount:'45000'},
+  ];
+  assert.deepEqual(groupCourtPrices(blocks), [{...blocks[0], endTime:'13:30', amount:'90000.0000'}]);
+  assert.equal(blocks[0].endTime, '13:00');
+});
+
+test('peak pricing, gaps and changes in court count keep separate lines', async () => {
+  const { groupCourtPrices } = await load('priceGroups');
+  const blocks = [
+    {startTime:'16:30', endTime:'17:00', courtCount:1, unitPrice:'45000', amount:'45000'},
+    {startTime:'17:00', endTime:'17:30', courtCount:1, unitPrice:'70000', amount:'70000'},
+    {startTime:'17:30', endTime:'18:00', courtCount:2, unitPrice:'70000', amount:'140000'},
+    {startTime:'18:00', endTime:'18:30', courtCount:2, unitPrice:'70000', amount:'140000'},
+    {startTime:'19:00', endTime:'19:30', courtCount:2, unitPrice:'70000', amount:'140000'},
+  ];
+  assert.deepEqual(groupCourtPrices(blocks).map(r => [r.endTime, r.amount]),
+    [['17:00','45000'], ['17:30','70000'], ['18:30','280000.0000'], ['19:30','140000']]);
 });

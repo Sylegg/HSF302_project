@@ -26,12 +26,14 @@ import vn.edu.hsf302.pickleball.config.AccountPrincipal;
 @RestController
 @RequestMapping("/api/v1/auth")
 class AuthController {
+    private final vn.edu.hsf302.pickleball.repository.account.AccountRepository accounts;
     private final AuthenticationManager authenticationManager;
     private final SessionAuthenticationStrategy sessionStrategy;
     private final SecurityContextRepository contexts;
 
     AuthController(AuthenticationManager authenticationManager, SessionAuthenticationStrategy sessionStrategy,
-                   SecurityContextRepository contexts) {
+                   SecurityContextRepository contexts, vn.edu.hsf302.pickleball.repository.account.AccountRepository accounts) {
+        this.accounts = accounts;
         this.authenticationManager = authenticationManager;
         this.sessionStrategy = sessionStrategy;
         this.contexts = contexts;
@@ -61,7 +63,8 @@ class AuthController {
         var principal = (AccountPrincipal) authentication.getPrincipal();
         var branchId = principal.staffBranchId();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new AuthenticatedAccount(Long.toString(principal.accountId()), principal.displayName(),
+                .body(new AuthenticatedAccount(Long.toString(principal.accountId()),
+                        principal.coachId() == null ? principal.displayName() : accounts.findById(principal.accountId()).map(a -> a.getDisplayName()).orElse(principal.displayName()),
                         principal.email(), principal.phone(), principal.actor().role(),
                         branchId == null ? null : branchId.toString(),
                         branchId == null ? null : branchId.toString()));

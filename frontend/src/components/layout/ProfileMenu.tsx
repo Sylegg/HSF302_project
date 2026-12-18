@@ -7,7 +7,7 @@ import { useAccountSession } from '../../context/foundationSessionContext';
 import { formatNumber } from '../../utils/format';
 import { useJson } from '../../pages/tv2/Shared';
 
-const ROLE_LABEL = { Admin: 'Quản trị viên', Staff: 'Nhân viên', Customer: 'Khách hàng' } as const;
+const ROLE_LABEL = { Coach: 'Huấn luyện viên', Admin: 'Quản trị viên', Staff: 'Nhân viên', Customer: 'Khách hàng' } as const;
 
 export const initialsOf = (name: string) =>
   name
@@ -126,10 +126,10 @@ export const ProfileMenu: React.FC = () => {
           </div>
 
           <div className="p-1.5" onClick={() => setOpen(false)}>
-            <Link to="/profile" role="menuitem" className={itemClass}>
+            <Link to={role==='Coach'?'/coach/profile':'/profile'} role="menuitem" className={itemClass}>
               <UserCircle2 className="w-4 h-4 text-ink-secondary" aria-hidden="true" /> Hồ sơ cá nhân
             </Link>
-            {isOps ? (
+            {role==='Coach' ? <Link to="/coach" role="menuitem" className={itemClass}>Lịch huấn luyện</Link> : isOps ? (
               <Link to="/ops/dashboard" role="menuitem" className={itemClass}>
                 <LayoutDashboard className="w-4 h-4 text-ink-secondary" aria-hidden="true" /> Bảng điều khiển
               </Link>

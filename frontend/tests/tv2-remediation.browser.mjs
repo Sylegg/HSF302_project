@@ -374,6 +374,8 @@ test('Home search preserves branch, court, time and quantity through login and b
 test('Admin selection follows navigation and the chain report requires explicit selection', {skip}, async () => {
   await withApp('admin', (route, url) => {
     if (url.pathname === '/api/v1/admin/branches') return json(route, list(...twoBranches));
+    if (url.pathname === '/api/v1/admin/services') return json(route, list({
+      serviceId:'10', name:'Fixture service', kind:'sale', unitLabel:'lượt'}));
     if (url.pathname === '/api/v1/admin/reports') return json(route, {periods:[],courtSchedule:[]});
     if (url.pathname.endsWith('/court-schedule')) {
       const branch = url.pathname.split('/')[5];
@@ -386,21 +388,28 @@ test('Admin selection follows navigation and the chain report requires explicit 
     await page.goto(origin + '/ops/schedule');
     await page.getByLabel('Chi nhánh', {exact:true}).selectOption('2');
     await page.getByRole('heading', {name:'Lịch sân 30 phút — Chi nhánh B'}).waitFor();
-    for (const link of ['Booking & Walk-in', 'Mượn/Trả vợt & Order', 'Dịch vụ chi nhánh', 'HLV & Lịch rảnh', 'Quản trị Giải đấu']) {
+    for (const {link, tab} of [
+      {link:'Quản lý đặt sân'},
+      {link:'Đơn hàng và dịch vụ'},
+      {link:'Danh mục dịch vụ', tab:'Cấu hình giá theo chi nhánh'},
+      {link:'Huấn luyện viên'},
+      {link:'Quản lý giải đấu'},
+    ]) {
       await page.getByRole('link', {name:link,exact:true}).click();
+      if (tab) await page.getByRole('tab', {name:tab,exact:true}).click();
       const picker = page.getByLabel('Chi nhánh', {exact:true});
       await picker.locator('option[value="2"]').waitFor({state:'attached'});
       assert.equal(await picker.inputValue(), '2', link);
     }
     const branchReport = page.waitForRequest(request => new URL(request.url()).searchParams.get('branchId') === '2'
       && request.url().includes('/api/v1/admin/reports'));
-    await page.getByRole('link', {name:'Báo cáo toàn hệ thống',exact:true}).click();
+    await page.getByRole('link', {name:'Báo cáo doanh thu',exact:true}).click();
     await branchReport;
     const chainReport = page.waitForRequest(request => !new URL(request.url()).searchParams.has('branchId')
       && request.url().includes('/api/v1/admin/reports'));
     await page.getByLabel('Chi nhánh', {exact:true}).selectOption('all');
     await chainReport;
-    await page.getByRole('link', {name:'Lưới lịch sân 30p',exact:true}).click();
+    await page.getByRole('link', {name:'Lịch sân',exact:true}).click();
     await page.getByRole('heading', {name:'Lịch sân 30 phút — Chi nhánh B'}).waitFor();
     await page.reload();
     await page.getByRole('heading', {name:'Lịch sân 30 phút — Chi nhánh B'}).waitFor();
@@ -424,17 +433,58 @@ test('Staff stays in the assigned branch even when the URL requests another bran
   });
 });
 
+test('Booking falls back to at-venue payment when VNPay is disabled', {skip}, async () => {
+  let submitted;
+  await withApp('customer', (route, url) => {
+    const path = url.pathname;
+    if (path.endsWith('/branches')) return json(route, list(...twoBranches));
+    if (path.endsWith('/court-types')) return json(route, list({courtTypeId:'20',name:'Sân 2'}));
+    if (path.endsWith('/bookable-coaches')) return json(route, []);
+    if (path.endsWith('/booking-offers')) return json(route, list({voucherOfferId:'4',minOrderAmount:'100000'}));
+    if (path.endsWith('/loyalty')) return json(route, {vouchers:[
+      {voucherId:'5',voucherOfferId:'4',status:'available',discountAmount:'20000'}]});
+    if (path.endsWith('/vnpay/config')) return json(route,{enabled:false});
+    if (path.endsWith('/availability')) {
+      if (url.searchParams.get('view') === 'day') return json(route, emptyDay());
+      return json(route,{available:true,availableCourtCount:2,
+        quote:{courtFee:'150000',total:'150000',currency:'VND',blocks:[]}});
+    }
+    if (path.endsWith('/bookings') && route.request().method()==='POST') {
+      submitted = route.request().postDataJSON();
+      return route.fulfill({status:409,contentType:'application/problem+json',
+        body:JSON.stringify({code:'SCHEDULE_CONFLICT'})});
+    }
+    return route.fulfill({status:404});
+  }, async page => {
+    const query = new URLSearchParams({branch:'2',courtTypeId:'20',date:nextDate(2),startTime:'08:00',
+      endTime:'10:00',courtCount:'1',offer:'4'});
+    await page.goto(origin+'/bookings/new?'+query);
+    await page.getByLabel('Voucher trong ví').locator('option[value="5"]:checked').waitFor({state:'attached'});
+    await page.getByRole('button',{name:'Xác nhận đặt sân'}).click();
+    const online = page.getByRole('radio',{name:/VNPay/});
+    assert.equal(await online.isDisabled(), true);
+    assert.equal(await page.getByRole('radio',{name:/Trả tại sân/}).isChecked(), true);
+    await page.getByRole('button',{name:'Hoàn tất đặt sân'}).click();
+    await page.getByText('Khung giờ này vừa có người đặt. Vui lòng chọn giờ khác.', {exact:true}).waitFor();
+    assert.equal(submitted.collectionMode,'at_venue');
+    assert.equal(submitted.voucherId,'5');
+    assert.equal(submitted.expectedTotal,'150000');
+  });
+});
+
 test('Booking rechecks coach and voucher after a concurrent court reservation', {skip}, async () => {
   const attempts = [];
   await withApp('customer', (route, url) => {
     const path = url.pathname;
     if (path.endsWith('/branches')) return json(route, list(...twoBranches));
     if (path.endsWith('/court-types')) return json(route, list({courtTypeId:'20',name:'Sân 2'}));
-    if (path.endsWith('/bookable-coaches')) return json(route, [{coachId:'3', name:'An'}]);
+    if (path.endsWith('/bookable-coaches')) return json(route, [{
+      coachId:'3', name:'An', bio:'Coach fixture', specialization:'Singles',
+      experienceYears:5, hourlyPrice:'50000.0000'}]);
     if (path.endsWith('/booking-offers')) return json(route, list({voucherOfferId:'4',minOrderAmount:'100000'}));
     if (path.endsWith('/loyalty')) return json(route, {vouchers:[
       {voucherId:'5',voucherOfferId:'4',status:'available',discountAmount:'20000'}]});
-    if (path.endsWith('/vnpay/config')) return json(route,{enabled:false});
+    if (path.endsWith('/vnpay/config')) return json(route,{enabled:true});
     if (path.endsWith('/availability')) {
       if (url.searchParams.get('view') === 'day') return json(route,{...emptyDay(),starts:[
         {startTime:'09:00',endTime:'11:00',availableCourtCount:2,pricePerCourt:'100000',status:'available'}]});
@@ -455,8 +505,11 @@ test('Booking rechecks coach and voucher after a concurrent court reservation', 
     for (const start of ['08:30','09:30']) {
       await page.getByLabel('Voucher trong ví').locator('option[value="5"]:checked').waitFor({state:'attached'});
       await page.getByRole('button',{name:'Xác nhận đặt sân'}).click();
-      assert.equal(await page.getByRole('radio',{name:/VNPay/}).isDisabled(),true);
-      await page.getByRole('button',{name:'Hoàn tất đặt sân'}).click();
+      const online = page.getByRole('radio',{name:/VNPay/});
+      assert.equal(await online.isDisabled(), false);
+      await online.check();
+      assert.equal(await online.isChecked(), true);
+      await page.getByRole('button',{name:'Giữ sân & thanh toán'}).click();
       await page.getByRole('button',{name:'Xác nhận đặt sân'}).waitFor();
       const body = attempts.at(-1);
       const reason = attempts.length === 1 ? 'Khung giờ này vừa có người đặt. Vui lòng chọn giờ khác.'
@@ -465,7 +518,7 @@ test('Booking rechecks coach and voucher after a concurrent court reservation', 
       assert.doesNotMatch(await page.locator('body').innerText(), /HTTP\s*\d{3}|\b409\b/);
       assert.equal(body.voucherId,'5');
       assert.equal(body.expectedTotal,'130000');
-      assert.equal(body.collectionMode,'at_venue');
+      assert.equal(body.collectionMode,'online');
       assert.equal(body.coachSlot.startTime,start);
       if (attempts.length===1) await page.getByRole('button',{name:/09:00–11:00/}).click();
     }

@@ -3,8 +3,11 @@ package vn.edu.hsf302.pickleball.service.order;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import vn.edu.hsf302.pickleball.repository.order.OrderRepository.OrderInfo;
+import vn.edu.hsf302.pickleball.entity.booking.BookingStatus;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -203,19 +206,26 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
             CreateCustomerAdditionalOrderRequest request
     ) {
         validateServiceLines(request.items());
+        String bookingStatus = orderRepository.lockCustomerBookingStatus(parentOrderId, customerAccountId)
+                .orElseThrow(ContractException::notFound);
         Order parentOrder = orderRepository.findByIdForUpdate(parentOrderId)
                 .filter(order -> Objects.equals(order.getCustomerAccountId(), customerAccountId))
                 .orElseThrow(ContractException::notFound);
         if (parentOrder.getBookingId() == null) {
             throw ContractException.validation("Service requests must be linked to a booking.");
         }
-        if ("cancelled".equals(parentOrder.getOrderStatus())) {
-            throw ContractException.stateConflict("Đơn đã hủy không nhận yêu cầu dịch vụ.");
+        if (!canRequestServices(parentOrder, bookingStatus)) {
+            throw ContractException.stateConflict("Lịch đặt sân hoặc đơn hàng không còn nhận yêu cầu dịch vụ.");
         }
         Order principal = "principal".equals(parentOrder.getOrderKind()) ? parentOrder
                 : orderRepository.findPrincipalForUpdate(parentOrder.getBookingId())
                         .orElseThrow(ContractException::notFound);
         return addBookingServices(principal, customerAccountId, request.items());
+    }
+
+    private static boolean canRequestServices(Order order, String bookingStatus) {
+        return bookingStatus != null && BookingStatus.of(bookingStatus).active()
+                && !"cancelled".equals(order.getOrderStatus());
     }
 
     @Override
@@ -250,9 +260,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
     @Transactional(readOnly = true)
     public List<OrderView> listBranchOrders(Long branchId) {
         ensureBranchExists(branchId);
-        return orderRepository.findByBranchIdOrderByCreatedAtDesc(branchId).stream()
-                .map(order -> toView(order, orderItemRepository.findByOrderIdOrderByIdAsc(order.getId())))
-                .toList();
+        return views(orderRepository.findByBranchIdOrderByCreatedAtDesc(branchId));
     }
 
     @Override
@@ -274,9 +282,7 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
     @Override
     @Transactional(readOnly = true)
     public List<OrderView> listMyOrders(Long customerAccountId) {
-        return orderRepository.findByCustomerAccountIdOrderByCreatedAtDesc(customerAccountId).stream()
-                .map(order -> toView(order, orderItemRepository.findByOrderIdOrderByIdAsc(order.getId())))
-                .toList();
+        return views(orderRepository.findByCustomerAccountIdOrderByCreatedAtDesc(customerAccountId));
     }
 
     @Override
@@ -569,31 +575,59 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
         return (value == null || value.isBlank()) ? null : value.trim();
     }
 
+    private List<OrderView> views(List<Order> orders) {
+        var info = new HashMap<Long, OrderInfo>();
+        // Bound SQL Server parameters and resolve only authorized orders.
+        for (int i = 0; i < orders.size(); i += 500) {
+            var ids = orders.subList(i, Math.min(i + 500, orders.size())).stream().map(Order::getId).toList();
+            orderRepository.findOrderInfo(ids).forEach(row -> info.put(row.getOrderId(), row));
+        }
+        return orders.stream().map(order -> toView(order,
+                orderItemRepository.findByOrderIdOrderByIdAsc(order.getId()), info.get(order.getId()))).toList();
+    }
+
     private OrderView toView(Order order, List<OrderItem> items) {
+        var info = orderRepository.findOrderInfo(List.of(order.getId())).stream().findFirst().orElse(null);
+        return toView(order, items, info);
+    }
+
+    private OrderView toView(Order order, List<OrderItem> items, OrderInfo info) {
+        var offeringIds = items.stream().map(OrderItem::getBranchServiceOfferingId)
+                .filter(Objects::nonNull).distinct().toList();
+        var serviceDetails = new HashMap<Long, OrderItemRepository.ServiceNameRow>();
+        if (!offeringIds.isEmpty()) {
+            orderItemRepository.findServiceNames(offeringIds)
+                    .forEach(row -> serviceDetails.put(row.getOfferingId(), row));
+        }
         return new OrderView(
                 order.getId(),
                 order.getBranchId(),
                 order.getBookingId(),
+                info != null && canRequestServices(order, info.getBookingStatus()),
                 order.getCustomerAccountId(),
                 order.getCreatedByAccountId(),
                 order.getServiceGuestName(),
                 order.getServiceGuestPhone(),
+                info == null ? null : info.getCustomerName(),
+                info == null ? null : info.getCustomerPhone(),
+                info == null ? null : info.getVoucherDiscount(),
                 order.getOrderKind(),
                 order.getOrderStatus(),
                 order.getAmountDue(),
                 order.getCurrency(),
                 order.getServiceCompletedAt(),
                 order.getCreatedAt(),
-                items.stream().map(this::toItemView).toList(),
+                items.stream().map(item -> toItemView(item, serviceDetails.get(item.getBranchServiceOfferingId()))).toList(),
                 orderReceipts.findVerifiedCollection(order.getId()).orElse(null)
         );
     }
 
-    private OrderItemView toItemView(OrderItem item) {
+    private OrderItemView toItemView(OrderItem item, OrderItemRepository.ServiceNameRow service) {
         return new OrderItemView(
                 item.getId(),
                 item.getItemKind(),
                 item.getBranchServiceOfferingId(),
+                service == null ? null : service.getServiceName(),
                 item.getCoachReservationId(),
                 item.getQuantity(),
                 item.getUnitPrice(),
@@ -603,7 +637,8 @@ public class OrderServiceImpl implements OrderService, OrderBookingPort, OrderPa
                 item.getConfirmedByAccountId(),
                 item.getServedAt(),
                 item.getReturnedQuantity(),
-                item.getReturnedAt()
+                item.getReturnedAt(),
+                service == null ? null : service.getImageUrl()
         );
     }
 }

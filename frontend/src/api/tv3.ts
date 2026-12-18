@@ -7,6 +7,7 @@ export type BookingStatus = 'requested' | 'held' | 'confirmed' | 'checked_in' | 
   | 'cancelled' | 'no_show' | 'expired';
 export type CollectionMode = 'online' | 'at_venue';
 export type Slot = { date: string; startTime: string; endTime: string };
+export type BookingSelection = Slot & { branchId: Id; courtTypeId: Id; courtCount: number };
 export type CourtRef = { courtId: Id; courtCode: string; allocationStatus: string };
 export type PriceBlock = { startsAt: string; localTime: string; courtQuantity: number; unitPrice: Money; amount: Money };
 export type HistoryEntry = { eventKind: string; happenedAt: string; actorAccountId?: Id | null;
@@ -20,6 +21,7 @@ export type Booking = {
   collectionMode: CollectionMode; total?: Money | null; currency: string; orderId?: Id | null;
   orderStatus?: string | null; paid: boolean; courtCodes: string[]; courts?: CourtRef[] | null;
   holdExpiresAt?: string | null; customerAccountId?: Id | null; walkInName?: string | null;
+  customerName?: string | null; customerPhone?: string | null;
   walkInPhone?: string | null; occurrenceId?: Id | null; seriesId?: Id | null; confirmedAt?: string | null;
   checkedInAt?: string | null; checkedOutAt?: string | null; fullRefundEligible: boolean;
   priceBlocks?: PriceBlock[] | null; history?: HistoryEntry[] | null;
@@ -87,7 +89,7 @@ export function newRequestId() {
 }
 
 export const STATUS_LABEL: Record<string, string> = {
-  requested: 'Đã gửi yêu cầu', held: 'Đang giữ sân', confirmed: 'Đã xác nhận', checked_in: 'Đang trên sân',
+  requested: 'Đã gửi yêu cầu', held: 'Đang giữ sân', confirmed: 'Đã xác nhận', checked_in: 'Đã check-in',
   completed: 'Đã hoàn thành', cancelled: 'Đã hủy', no_show: 'Vắng mặt', expired: 'Hết hạn giữ',
 };
 /** StatusBadge uses hyphenated keys for a couple of booking statuses. */

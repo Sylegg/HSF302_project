@@ -49,6 +49,29 @@ class VnPayGatewayApiTest {
     }
 
     @Test
+    void unsignedSandboxErrorCannotCompleteRefund() {
+        replyJson = json(Map.of("vnp_ResponseCode", "99", "vnp_Message", "Unexpected error"));
+        var result = gateway.queryRefund(refund());
+        assertThat(result.outcome()).isEqualTo(Outcome.UNKNOWN);
+        assertThat(result.notice()).contains("chữ ký");
+        assertThat(result.evidenceRef()).isNull();
+    }
+
+    @Test
+    void onlyMatchingSignedRefundCanComplete() {
+        var reply = queryReply("00", "03", "00");
+        reply.put("vnp_Amount", "5000000");
+        replyJson = json(signed(reply));
+        assertThat(gateway.queryRefund(refund()).outcome()).isEqualTo(Outcome.SUCCEEDED);
+        for (String field : java.util.List.of("vnp_TmnCode", "vnp_TxnRef", "vnp_Amount", "vnp_TransactionType", "vnp_Command")) {
+            var mismatch = new LinkedHashMap<>(reply);
+            mismatch.put(field, "01");
+            replyJson = json(signed(mismatch));
+            assertThat(gateway.queryRefund(refund()).outcome()).as(field).isEqualTo(Outcome.UNKNOWN);
+        }
+    }
+
+    @Test
     void signedQueryReplyIsTrustedAndMapped() {
         replyJson = json(signed(queryReply("00", "01", "00")));
         var notice = gateway.query(attempt());
@@ -93,6 +116,15 @@ class VnPayGatewayApiTest {
 
         replyJson = json(signed(refundReply("94", "")));
         assertThat(gateway.refund(refund()).outcome()).isEqualTo(Outcome.FAILED);
+    }
+
+    @Test
+    void unsignedSandboxRefundProvidesNoProofOfPayment() {
+        replyJson = "{\"vnp_ResponseCode\":\"99\",\"vnp_Message\":\"Unexpected error\"}";
+        var result = gateway.refund(refund());
+        assertThat(result.outcome()).isEqualTo(Outcome.UNKNOWN);
+        assertThat(result.evidenceRef()).isNull();
+        assertThat(gateway.queryRefund(refund()).evidenceRef()).isNull();
     }
 
     private static Map<String, String> queryReply(String code, String type, String status) {

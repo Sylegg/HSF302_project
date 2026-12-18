@@ -298,6 +298,7 @@ class OrderServiceTest {
         when(orderItemRepository.findByOrderIdOrderByIdAsc(499L))
                 .thenAnswer(inv -> List.of(courtFee, savedItem.get()));
 
+        when(orderRepository.lockCustomerBookingStatus(499L, 7L)).thenReturn(Optional.of("confirmed"));
         OrderView created = service.createCustomerAdditionalOrder(
                 7L, 499L,
                 new CreateCustomerAdditionalOrderRequest(List.of(new ServiceLineRequest(100L, BigDecimal.ONE)))
@@ -425,7 +426,23 @@ class OrderServiceTest {
     }
 
     @Test
+    void collectedOrderCannotAcceptCustomerServicesAfterBookingEnds() {
+        Order order = Order.principalForBooking(1L, 99L, 7L, 7L, BigDecimal.TEN, "VND", LocalDateTime.now());
+        order.markCollected();
+        when(orderRepository.findByIdForUpdate(499L)).thenReturn(Optional.of(order));
+        var request = new CreateCustomerAdditionalOrderRequest(List.of(new ServiceLineRequest(100L, BigDecimal.ONE)));
+        for (String status : List.of("cancelled", "expired", "no_show", "rejected", "completed")) {
+            when(orderRepository.lockCustomerBookingStatus(499L, 7L)).thenReturn(Optional.of(status));
+            assertEquals(HttpStatus.CONFLICT, assertThrows(ContractException.class,
+                    () -> service.createCustomerAdditionalOrder(7L, 499L, request)).status(), status);
+        }
+        verify(orderRepository, org.mockito.Mockito.never()).save(any(Order.class));
+        verify(orderItemRepository, org.mockito.Mockito.never()).saveAll(anyList());
+    }
+
+    @Test
     void refusesToChangeUnpaidPrincipalOncePaymentHasStarted() {
+        when(orderRepository.lockCustomerBookingStatus(499L, 7L)).thenReturn(Optional.of("checked_in"));
         Order order = Order.principalForBooking(1L, 99L, 7L, 7L, new BigDecimal("300000"), "VND", LocalDateTime.now());
         ReflectionTestUtils.setField(order, "id", 499L);
         when(orderRepository.findByIdForUpdate(499L)).thenReturn(Optional.of(order));

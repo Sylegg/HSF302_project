@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
-import { api, adminBranch, localDate, vnd } from '../../api/tv2';
+import { api, apiMessage, adminBranch, localDate, opsBranch, vnd } from '../../api/tv2';
 import type { Active, Branch, Court, CourtType, Hour, Offering, Price, PriceRule, PricingReadiness, Service } from '../../api/tv2';
 import { useBranchScope } from '../../context/BranchScope';
+import { useApp } from '../../context/AppContext';
 import { Button, InlineBanner, SelectInput, Tabs, TextInput } from '../../components/ui/Primitives';
 import { Modal } from '../../components/ui/Overlays';
 import { Access, activeOptions, BranchSelect, Cell, VenueDataPanel as DataPanel, Heading, VenueNotice as Notice, Table,
@@ -11,6 +12,7 @@ import { QuoteForm } from './Operations';
 import { MoneyInput, onHalfHour, VenueDateInput, venueDate, VenueTimeInput } from './Fields';
 import { formatMoneyDraft, parseMoneyDraft } from './money';
 import { isOutsideOperatingHours, PriceReadiness } from './PriceReadiness';
+import { getServiceImage } from '../../utils/serviceMedia';
 
 const admin = ['admin'] as const;
 const branchesPath = '/admin/branches';
@@ -26,14 +28,17 @@ const stateLabel = (state: Active) => state === 'active' ? 'Hoạt động' : 'N
 export const AdminBranchesPage = () => <Access roles={[...admin]} venue>{() => <Branches />}</Access>;
 export const AdminCourtsPage = () => <Access roles={[...admin]} venue>{() => <Courts />}</Access>;
 export const AdminPricesPage = () => <Access roles={[...admin]} venue>{() => <Prices />}</Access>;
-export const AdminServicesPage = () => <Access roles={[...admin]} venue>{() => <Services />}</Access>;
+export const AdminServicesPage = () => <Access roles={['admin', 'staff']} venue>
+  {account => account.role === 'admin' || account.role === 'staff'
+    ? <Services role={account.role} /> : null}
+</Access>;
 
 function Branches() {
   const { catalog: query, branchId, chooseBranch } = useBranchScope();
   const branches = query.data ?? [];
   const [tab, setTab] = useState('list');
   const branch = branches.find(row => row.branchId === branchId);
-  const [editor, setEditor] = useState<{id?: string; name: string; operatingStatus: Active} | null>(null);
+  const [editor, setEditor] = useState<{id?: string; name: string; address?: string; operatingStatus: Active} | null>(null);
   const save = useWrite();
 
   return <div className="space-y-6">
@@ -48,7 +53,7 @@ function Branches() {
         {branches.map(row => <tr key={row.branchId}>
           <Cell>{row.name}</Cell><Cell>{stateLabel(row.operatingStatus)}</Cell>
           <Cell><div className="flex flex-wrap gap-2"><Button variant="secondary" onClick={() => {
-            save.reset(); setEditor({ id: row.branchId, name: row.name, operatingStatus: row.operatingStatus });
+            save.reset(); setEditor({ id: row.branchId, name: row.name, address: row.address ?? '', operatingStatus: row.operatingStatus });
           }}>Chỉnh sửa</Button><Button variant="ghost" onClick={() => {
             chooseBranch(row.branchId); setTab('hours');
           }}>Giờ hoạt động</Button></div></Cell>
@@ -67,6 +72,8 @@ function Branches() {
         void save.write(() => api(id ? adminBranch(id) : branchesPath, id ? 'PUT' : 'POST', payload),
           () => { setEditor(null); query.refresh(); });
       })}>
+        <TextInput label="Địa chỉ nhận tiền tại quầy" maxLength={300} value={editor.address ?? ''}
+          onChange={event => setEditor({...editor, address: event.target.value})}/>
         <TextInput label="Tên chi nhánh" required maxLength={160} value={editor.name}
           onChange={event => setEditor({...editor, name: event.target.value})}/>
         <SelectInput label="Trạng thái" options={activeOptions} value={editor.operatingStatus}
@@ -313,39 +320,53 @@ function Prices() {
   </div>;
 }
 
-function Services() {
-  const { catalog: branches, branchId, chooseBranch } = useBranchScope();
-  const services = useList<Service>(servicesPath);
-  const [tab, setTab] = useState('catalog');
-  const branch = branches.data?.find(row => row.branchId === branchId);
-  const path = branch ? adminBranch(branch.branchId) + '/service-offerings' : null;
+function Services({role}: {role: 'admin' | 'staff'}) {
+  const { catalog: branches, branchOptions, branchId, chooseBranch } = useBranchScope();
+  const isStaff = role === 'staff';
+  const services = useList<Service>(isStaff ? null : servicesPath);
+  const [tab, setTab] = useState(isStaff ? 'by_branch' : 'catalog');
+  const path = branchId
+    ? (isStaff ? opsBranch(branchId) : adminBranch(branchId)) + '/service-offerings'
+    : null;
   const offerings = useList<Offering>(tab === 'by_branch' ? path : null);
   const [editor, setEditor] = useState<Partial<Service> | null>(null);
   const save = useWrite();
+  const rows: Service[] = isStaff
+    ? (offerings.data ?? []).map(offer => ({
+      serviceId: offer.serviceId,
+      name: offer.serviceName || `Dịch vụ #${offer.serviceId}`,
+      kind: offer.serviceKind || 'sale',
+      unitLabel: offer.unitLabel || '',
+    }))
+    : services.data ?? [];
+  const tabs = isStaff
+    ? [{id:'by_branch',label:'Dịch vụ chi nhánh'}]
+    : [{id:'catalog',label:'Danh mục gốc toàn chuỗi'}, {id:'by_branch',label:'Cấu hình giá theo chi nhánh'}];
   return <div className="space-y-6">
     <Heading title="Danh mục Dịch vụ Phụ trợ">
-      {tab === 'catalog' && <Button variant="primary" leftIcon={<Plus size={16}/>}
+      {!isStaff && tab === 'catalog' && <Button variant="primary" leftIcon={<Plus size={16}/>}
         onClick={() => {save.reset(); setEditor({name:'',kind:'sale',unitLabel:''});}}>Thêm dịch vụ</Button>}
     </Heading>
-    <Tabs tabs={[{id:'catalog',label:'Danh mục gốc toàn chuỗi'}, {id:'by_branch',label:'Cấu hình giá theo chi nhánh'}]}
+    <Tabs tabs={tabs}
       activeId={tab} onChange={setTab}/>
-    <DataPanel {...services} empty={!services.data?.length}>
-      {tab === 'catalog' ? <Table headings={['Tên dịch vụ','Nhóm hình thức','Đơn vị tính','Thao tác']}>
+    {!isStaff && tab === 'catalog' ? <DataPanel {...services} empty={!services.data?.length}>
+      <Table headings={['Tên dịch vụ','Nhóm hình thức','Đơn vị tính','Thao tác']}>
         {services.data?.map(item => <tr key={item.serviceId}><Cell>{item.name}</Cell>
           <Cell>{serviceKinds.find(k => k.value === item.kind)?.label}</Cell><Cell>{item.unitLabel}</Cell>
           <Cell><Button variant="secondary" onClick={() => {save.reset();setEditor(item);}}>Chỉnh sửa</Button></Cell>
         </tr>)}
-      </Table> : <DataPanel {...branches} empty={!branches.data?.length}>
-        <BranchSelect branches={branches.data ?? []} value={branchId} onChange={chooseBranch}/>
+      </Table>
+    </DataPanel> : <DataPanel {...branches} empty={!branchId}>
+        <BranchSelect branches={isStaff ? branchOptions : branches.data ?? []} value={branchId} onChange={chooseBranch}/>
         <DataPanel {...offerings}>
           {path && <div className="card-surface divide-y divide-line">
-            {services.data?.map(service => <OfferingForm key={path + service.serviceId} path={path} service={service}
-              offer={offerings.data?.find(row => row.serviceId === service.serviceId)} refresh={offerings.refresh}/>)}
+            {rows.map(service => <OfferingForm key={path + service.serviceId} path={path} branchId={branchId}
+              service={service} offer={offerings.data?.find(row => row.serviceId === service.serviceId)}
+              canEditPrice={!isStaff} refresh={offerings.refresh}/>)}
           </div>}
         </DataPanel>
       </DataPanel>}
-    </DataPanel>
-    <Modal open={!!editor} title={editor?.serviceId ? 'Chỉnh sửa dịch vụ' : 'Thêm dịch vụ'}
+    {!isStaff && <Modal open={!!editor} title={editor?.serviceId ? 'Chỉnh sửa dịch vụ' : 'Thêm dịch vụ'}
       onClose={() => {if (!save.pending) setEditor(null);}}
       footer={<><Button variant="secondary" disabled={save.pending} onClick={() => setEditor(null)}>Hủy</Button>
         <Button variant="primary" type="submit" form="service-editor" loading={save.pending}>Lưu dịch vụ</Button></>}>
@@ -361,26 +382,100 @@ function Services() {
           onChange={e => setEditor({...editor,unitLabel:e.target.value})}/>
         <Notice error={save.error}/>
       </form>}
-    </Modal>
+    </Modal>}
   </div>;
 }
 
-function OfferingForm({path, service, offer, refresh}: {path:string; service:Service; offer?:Offering; refresh:()=>void}) {
+function OfferingForm({path, branchId, service, offer, canEditPrice, refresh}: {
+  path:string; branchId:string; service:Service; offer?:Offering; canEditPrice:boolean; refresh:()=>void;
+}) {
   const [unitPrice, setUnitPrice] = useState(() => formatMoneyDraft(offer?.unitPrice ?? ''));
   const [state, setState] = useState<Offering['availabilityStatus']>(offer?.availabilityStatus ?? 'unavailable');
   const write = useWrite();
-  return <form className="p-5 space-y-2" onSubmit={submit(() => {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [imageSaving, setImageSaving] = useState(false);
+  const [imageError, setImageError] = useState('');
+  const [previewUrl, setPreviewUrl] = useState('');
+  useEffect(() => () => {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
+  const imagePath = `${opsBranch(branchId)}/services/${encodeURIComponent(offer?.offeringId || '')}/image`;
+  const uploadImage = async (file?: File) => {
+    setImageError('');
+    if (!file) return;
+    const extension = file.name.split('.').pop()?.toLowerCase();
+    const expectedMime = extension === 'jpg' || extension === 'jpeg' ? 'image/jpeg'
+      : extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp' : '';
+    if (!expectedMime || file.type !== expectedMime) {
+      setImageError('Chỉ chấp nhận ảnh JPG, JPEG, PNG hoặc WEBP đúng định dạng.');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setImageError('Ảnh không được vượt quá 2 MB.');
+      return;
+    }
+    const preview = URL.createObjectURL(file);
+    setPreviewUrl(preview);
+    setImageSaving(true);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      await api<{imageUrl: string}>(imagePath, 'POST', body);
+      refresh();
+    } catch (error) {
+      setImageError(apiMessage(error));
+      setPreviewUrl('');
+    } finally {
+      setImageSaving(false);
+    }
+  };
+  const resetImage = async () => {
+    setImageError('');
+    setImageSaving(true);
+    try {
+      await api<void>(imagePath, 'DELETE');
+      setPreviewUrl('');
+      refresh();
+    } catch (error) {
+      setImageError(apiMessage(error));
+    } finally {
+      setImageSaving(false);
+    }
+  };
+  return <form className="p-5 space-y-3" onSubmit={submit(() => {
+    if (!canEditPrice) return;
     const {amount} = parseMoneyDraft(unitPrice, true);
     if (!amount) return;
     void write.write(() => api(path, 'POST', {serviceId:service.serviceId, unitPrice:amount, availabilityStatus:state}), refresh);
   })}>
-    <h2 className="font-semibold">{service.name}</h2>
-    <div className="flex flex-wrap gap-3 items-end">
+    <div className="flex flex-wrap items-center gap-3">
+      <img src={previewUrl || getServiceImage(service.name, service.kind, offer?.imageUrl)} alt=""
+        className="h-16 w-16 rounded-lg border border-line bg-white object-contain p-1"/>
+      <div className="min-w-0 flex-1">
+        <h2 className="font-semibold">{service.name}</h2>
+        <p className="text-sm text-ink-secondary">{serviceKinds.find(kind => kind.value === service.kind)?.label} · {service.unitLabel}</p>
+      </div>
+      {offer && <>
+        <input ref={inputRef} type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+          className="hidden" onChange={event => {
+            void uploadImage(event.target.files?.[0]);
+            event.currentTarget.value = '';
+          }}/>
+        <Button type="button" variant="secondary" disabled={imageSaving} onClick={() => inputRef.current?.click()}>
+          {imageSaving ? 'Đang tải…' : 'Đổi ảnh'}
+        </Button>
+        {offer.imageUrl && <Button type="button" variant="ghost" disabled={imageSaving} onClick={() => void resetImage()}>
+          Đặt lại ảnh mặc định
+        </Button>}
+      </>}
+    </div>
+    {canEditPrice && <div className="flex flex-wrap gap-3 items-end">
       <MoneyInput label={`Giá / ${service.unitLabel} (VND)`} value={unitPrice} allowZero onChange={setUnitPrice}/>
       <SelectInput label="Khả dụng" options={offeringStates} value={state}
         onChange={e => setState(e.target.value as Offering['availabilityStatus'])}/>
       <Button variant="primary" type="submit" loading={write.pending}>Lưu giá chi nhánh</Button>
-    </div>
+    </div>}
+    {imageError && <InlineBanner tone="danger" title="Không thể cập nhật ảnh" description={imageError}/>}
     <Notice error={write.error}/>
   </form>;
 }

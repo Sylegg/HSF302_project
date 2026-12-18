@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Check,
@@ -14,9 +14,24 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAccountSession } from '../context/foundationSessionContext';
-import { api, apiFieldErrors, apiMessage, list } from '../api/tv2';
-import { branchOfferingsPath, branchOrdersPath, toBranch, toManagedAccount, toOrder, toService } from '../api/tv1';
-import { syncBranchPayment, syncMyPayment } from '../api/finance';
+import { api, ApiError, apiFieldErrors, apiMessage, list, localDate, opsBranch } from '../api/tv2';
+import {
+  branchOfferingsPath,
+  branchOrdersPath,
+  customerAdditionalOrderPath,
+  customerOrderOfferingsPath,
+  orderWork,
+  toBranch,
+  toManagedAccount,
+  toOrder,
+  toService,
+} from '../api/tv1';
+import { page as bookingPage } from '../api/tv3';
+import type { Booking } from '../api/tv3';
+import { Notice, useList, useJson, useWrite } from './tv2/Shared';
+import { PayoutFields, PickupPlace, validPayout, payoutLabel } from './RefundPayout';
+import type { Payout, Pickup } from '../api/finance';
+import { paymentChannelLabel, readOnlinePayment, syncBranchPayment, syncMyPayment, refundOutcomes, type RefundView } from '../api/finance';
 import type { AccountRecord, LiveOrder, OfferingRecord, OrderRecord } from '../api/tv1';
 import { useBranchScope } from '../context/BranchScope';
 import {
@@ -24,8 +39,38 @@ import {
   UserAccount,
 } from '../types/domain';
 import { formatNumber, formatVND } from '../utils/format';
+import { getServiceCategory, getServiceImage, type ServiceCategory } from '../utils/serviceMedia';
 
 const MAX_ORDER_QUANTITY = 999;
+type ServiceFilter = 'all' | ServiceCategory;
+const SERVICE_FILTER_TABS = [
+  {id: 'all', label: 'Tất cả'},
+  {id: 'racket', label: 'Thuê vợt'},
+  {id: 'drink_ball', label: 'Nước uống & Bóng'},
+];
+function ServiceCategoryTabs({value, onChange}: {value: ServiceFilter; onChange: (value: ServiceFilter) => void}) {
+  return <Tabs tabs={SERVICE_FILTER_TABS} activeId={value} onChange={id => onChange(id as ServiceFilter)}/>;
+}
+const CUSTOMER_SERVICEABLE_ORDER_STATUSES = new Set(['draft', 'awaiting_collection', 'collected', 'completed']);
+function canRequestCustomerServices(order: LiveOrder) {
+  return order.canRequestServices === true && Boolean(order.bookingId) && order.type === 'main'
+    && CUSTOMER_SERVICEABLE_ORDER_STATUSES.has(order.orderStatus);
+}
+function serviceItemsFor(order: LiveOrder) {
+  return order.items.filter(item => item.type === 'rent' || item.type === 'sale');
+}
+function rentalStatusLabel(order: LiveOrder) {
+  const rentals = serviceItemsFor(order).filter(item =>
+    item.type === 'rent' && item.fulfillmentStatus !== 'cancelled');
+  if (rentals.length === 0) return '';
+  const total = rentals.reduce((sum, item) => sum + item.quantity, 0);
+  const borrowed = rentals.reduce((sum, item) =>
+    sum + (['delivered', 'partially_returned'].includes(item.fulfillmentStatus)
+      ? Math.max(0, item.quantity - (item.returnedQuantity ?? 0)) : 0), 0);
+  if (rentals.every(item => item.fulfillmentStatus === 'returned'
+    || (item.returnedQuantity ?? 0) >= item.quantity)) return 'Đã trả đủ';
+  return borrowed > 0 ? `Đang mượn ${borrowed}/${total} cây` : 'Chờ giao vợt';
+}
 import {
   Button,
   InlineBanner,
@@ -34,7 +79,6 @@ import {
   StatusBadge,
   Tabs,
   TextInput,
-  Timeline,
 } from '../components/ui/Primitives';
 import {
   ConfirmModal,
@@ -43,6 +87,18 @@ import {
   Modal,
   PageStateBoundary,
 } from '../components/ui/Overlays';
+
+function orderGatewayLabel(order: { id: string; collection?: { channel?: string | null } | null }) {
+  const channel = order.collection?.channel;
+  if (channel === 'vnpay' || channel === 'zalopay' || channel === 'cash' || channel === 'bank_transfer') {
+    return paymentChannelLabel(channel);
+  }
+  const remembered = readOnlinePayment();
+  if (remembered?.orderId === String(order.id) && remembered.provider) {
+    return paymentChannelLabel(remembered.provider);
+  }
+  return channel ? paymentChannelLabel(channel) : '';
+}
 
 /* =========================================================
    1. QUẢN TRỊ TÀI KHOẢN (Admin — /admin/accounts)
@@ -58,7 +114,7 @@ export const AdminAccountsPage: React.FC = () => {
   const [apiError, setApiError] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const [roleTab, setRoleTab] = useState<'all' | 'Staff' | 'Customer'>('all');
+  const [roleTab, setRoleTab] = useState<'all' | 'Staff' | 'Customer' | 'Coach'>('all');
   const [branchFilter, setBranchFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [query, setQuery] = useState('');
@@ -67,9 +123,19 @@ export const AdminAccountsPage: React.FC = () => {
   const [staffName, setStaffName] = useState('');
   const [staffPhone, setStaffPhone] = useState('');
   const [staffEmail, setStaffEmail] = useState('');
-  const [staffTempPw, setStaffTempPw] = useState('CourtStaff@2026');
+  const [staffTempPw, setStaffTempPw] = useState('');
   const [staffBranch, setStaffBranch] = useState('');
   const [staffErr, setStaffErr] = useState<Record<string, string>>({});
+
+  function closeStaffForm() {
+    setCreateStaffOpen(false);
+    setStaffName('');
+    setStaffPhone('');
+    setStaffEmail('');
+    setStaffTempPw('');
+    setStaffBranch('');
+    setStaffErr({});
+  }
 
   const [detailAccount, setDetailAccount] = useState<UserAccount | null>(null);
   const [newBranch, setNewBranch] = useState('');
@@ -120,7 +186,7 @@ export const AdminAccountsPage: React.FC = () => {
     if (branchFilter !== 'all' && acc.branchId !== branchFilter) return false;
     if (statusFilter !== 'all' && acc.status !== statusFilter) return false;
     if (query.trim()) {
-      const q = query.toLowerCase();
+      const q = query.trim().toLowerCase();
       if (!acc.name.toLowerCase().includes(q) && !acc.phone.includes(q) && !acc.email.toLowerCase().includes(q)) {
         return false;
       }
@@ -159,10 +225,7 @@ export const AdminAccountsPage: React.FC = () => {
         branchId: Number(staffBranch),
       });
       setAccounts(current => [toManagedAccount(created), ...current]);
-      setCreateStaffOpen(false);
-      setStaffName('');
-      setStaffPhone('');
-      setStaffEmail('');
+      closeStaffForm();
       addToast(`Đã tạo tài khoản Staff cho ${created.name || created.phone}`, 'success');
     } catch (error) {
       const fieldErrors = apiFieldErrors(error);
@@ -219,7 +282,7 @@ export const AdminAccountsPage: React.FC = () => {
       const updated = await api<AccountRecord>(
         `/admin/accounts/${encodeURIComponent(lockTarget.id)}/${operation}`, 'POST'
       );
-      const mapped = toManagedAccount(updated);
+      const mapped = { ...toManagedAccount(updated), loyaltyPoints: lockTarget.loyaltyPoints, totalBookings: lockTarget.totalBookings };
       setAccounts(current => current.map(account => account.id === mapped.id ? mapped : account));
       setLockTarget(null);
       addToast(operation === 'lock' ? `Đã khóa tài khoản ${mapped.name}` : `Đã mở khóa ${mapped.name}`,
@@ -258,11 +321,12 @@ export const AdminAccountsPage: React.FC = () => {
         <Tabs
           tabs={[
             { id: 'all', label: 'Tất cả tài khoản', count: accounts.length },
+            { id: 'Coach', label: 'Huấn luyện viên', count: accounts.filter(a => a.role === 'Coach').length },
             { id: 'Staff', label: 'Nhân viên (Staff)', count: accounts.filter((a) => a.role === 'Staff').length },
             { id: 'Customer', label: 'Khách hàng (Customer)', count: accounts.filter((a) => a.role === 'Customer').length },
           ]}
           activeId={roleTab}
-          onChange={(id) => setRoleTab(id as 'all' | 'Staff' | 'Customer')}
+          onChange={(id) => setRoleTab(id as 'all' | 'Staff' | 'Customer' | 'Coach')}
         />
 
         {/* Filters */}
@@ -318,7 +382,7 @@ export const AdminAccountsPage: React.FC = () => {
                   <th className="py-3.5 px-4">Liên hệ</th>
                   <th className="py-3.5 px-4">Vai trò & Chi nhánh</th>
                   <th className="py-3.5 px-4">Trạng thái</th>
-                  <th className="py-3.5 px-4">Ngày tạo</th>
+                  <th className="py-3.5 px-4">Xác minh email</th>
                   <th className="py-3.5 px-4 text-right">Thao tác</th>
                 </tr>
               </thead>
@@ -368,7 +432,7 @@ export const AdminAccountsPage: React.FC = () => {
                       <td className="py-3.5 px-4">
                         <StatusBadge status={acc.status} />
                       </td>
-                      <td className="py-3.5 px-4 text-xs text-ink-secondary num-tabular">{acc.createdAt}</td>
+                      <td className="py-3.5 px-4 text-xs text-ink-secondary num-tabular">{acc.emailVerifiedAt ? 'Đã xác minh' : 'Chưa xác minh'}</td>
                       <td className="py-3.5 px-4 text-right relative">
                         <div className="inline-flex items-center gap-1">
                           <Button
@@ -418,13 +482,13 @@ export const AdminAccountsPage: React.FC = () => {
         {/* Modal: Tạo Staff (chọn ĐÚNG MỘT chi nhánh) */}
         <Modal
           open={createStaffOpen}
-          onClose={() => setCreateStaffOpen(false)}
+          onClose={closeStaffForm}
           title="Tạo tài khoản Nhân viên (Staff)"
           description="Cấp tài khoản vận hành quầy lễ tân tại một chi nhánh cụ thể."
           size="lg"
           footer={
             <>
-              <Button variant="secondary" onClick={() => setCreateStaffOpen(false)}>
+              <Button variant="secondary" onClick={closeStaffForm}>
                 Hủy
               </Button>
               <Button variant="primary" loading={saving} onClick={() => void handleCreateStaff()}>
@@ -463,10 +527,12 @@ export const AdminAccountsPage: React.FC = () => {
           </div>
           <TextInput
             label="Mật khẩu khởi tạo tạm thời"
+            type="password"
+            autoComplete="new-password"
             required
             value={staffTempPw}
             onChange={(e) => setStaffTempPw(e.target.value)}
-            hint="Nhân viên sẽ đổi mật khẩu sau lần đăng nhập đầu tiên."
+            hint="Dùng mật khẩu riêng cho từng nhân viên, từ 8 đến 72 ký tự, gồm cả chữ và số."
             error={staffErr.pw}
           />
 
@@ -500,7 +566,7 @@ export const AdminAccountsPage: React.FC = () => {
           open={Boolean(detailAccount)}
           onClose={() => { if (!saving) setDetailAccount(null); }}
           title={detailAccount ? `Hồ sơ: ${detailAccount.name}` : 'Chi tiết tài khoản'}
-          description={detailAccount ? `${detailAccount.role} · Tạo ngày ${detailAccount.createdAt}` : ''}
+          description={detailAccount ? `${detailAccount.role} · Email ${detailAccount.emailVerifiedAt ? 'đã xác minh' : 'chưa xác minh'}` : ''}
           size="md"
           footer={
             <Button variant="secondary" disabled={saving} onClick={() => setDetailAccount(null)}>
@@ -546,24 +612,10 @@ export const AdminAccountsPage: React.FC = () => {
                 </form>
               )}
 
-              <div className="space-y-3">
-                <h3 className="text-sm font-bold text-ink">Lịch sử đăng nhập gần đây</h3>
-                {detailAccount.recentLogins.length === 0 ? (
-                  <p className="text-xs text-ink-secondary">Backend chưa cung cấp lịch sử đăng nhập.</p>
-                ) : (
-                  <div className="rounded-control border border-line divide-y divide-line">
-                    {detailAccount.recentLogins.map((lg, i) => (
-                      <div key={i} className="p-3 text-xs flex items-center justify-between">
-                        <div>
-                          <p className="font-semibold text-ink">{lg.device}</p>
-                          <p className="text-ink-secondary num-tabular">IP: {lg.ip}</p>
-                        </div>
-                        <span className="text-ink-secondary num-tabular">{lg.time}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              {detailAccount.role === 'Customer' && <div className="flex justify-between text-sm">
+                <span>Điểm hiện có: <strong>{formatNumber(detailAccount.loyaltyPoints)}</strong></span>
+                <span>Tổng lượt đặt: <strong>{formatNumber(detailAccount.totalBookings)}</strong></span>
+              </div>}
             </div>
           )}
         </Modal>
@@ -608,8 +660,10 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
   const [searchParams] = useSearchParams();
   const urlBranchId = searchParams.get('branchId') || '';
 
-  const [payFilter, setPayFilter] = useState('all');
-  const [typeFilter, setTypeFilter] = useState('all');
+  const location = useLocation();
+  const task = opsMode ? searchParams.get('task') : null;
+  const [payFilter, setPayFilter] = useState(task === 'collect' ? 'collect' : 'all');
+  const [typeFilter, setTypeFilter] = useState(task === 'returns' ? 'returns' : 'all');
   const [query, setQuery] = useState('');
   const [apiOrders, setApiOrders] = useState<LiveOrder[]>([]);
   const [offerings, setOfferings] = useState<OfferingRecord[]>([]);
@@ -623,7 +677,43 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
   const [guestPhone, setGuestPhone] = useState('');
   const [cart, setCart] = useState<Record<string, number>>({});
   const [serviceOrderKind, setServiceOrderKind] = useState<'additional' | 'standalone'>('standalone');
+  const [serviceError, setServiceError] = useState('');
+  const [serviceBookingDate, setServiceBookingDate] = useState(localDate);
   const [serviceBookingId, setServiceBookingId] = useState('');
+  const [opsServiceFilter, setOpsServiceFilter] = useState<ServiceFilter>('all');
+  const [customerOrderOpen, setCustomerOrderOpen] = useState(false);
+  const [customerServiceFilter, setCustomerServiceFilter] = useState<ServiceFilter>('all');
+  const [customerServiceOrderId, setCustomerServiceOrderId] = useState('');
+  const [customerOfferings, setCustomerOfferings] = useState<OfferingRecord[]>([]);
+  const [customerCart, setCustomerCart] = useState<Record<string, number>>({});
+  const [customerOfferingsLoading, setCustomerOfferingsLoading] = useState(false);
+  const [customerOrderSaving, setCustomerOrderSaving] = useState(false);
+  const [customerOrderError, setCustomerOrderError] = useState('');
+  const [customerBookings, setCustomerBookings] = useState<Booking[]>([]);
+  const [customerBookingDetailsLoading, setCustomerBookingDetailsLoading] = useState(false);
+  const [customerBookingDetailsError, setCustomerBookingDetailsError] = useState('');
+  useEffect(() => {
+    if (opsMode && typeof location.state?.orderSearch === 'string') {
+      setQuery(location.state.orderSearch);
+      setTypeFilter('all');
+      setPayFilter('all');
+    }
+  }, [opsMode, location.key, location.state]);
+
+  useEffect(() => {
+    setStandaloneOpen(false);
+    setCart({});
+    setGuestName('');
+    setGuestPhone('');
+    setServiceBookingId('');
+    setServiceError('');
+  }, [branchId]);
+
+  const serviceBookings = useList<Booking>(
+    opsMode && standaloneOpen && serviceOrderKind === 'additional' && branchId && serviceBookingDate
+      ? `${opsBranch(branchId)}/bookings?date=${encodeURIComponent(serviceBookingDate)}`
+      : null,
+  );
 
   useEffect(() => {
     if (!accountSession || accountSession.loading || opsMode) return;
@@ -647,12 +737,44 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
           if (controller.signal.aborted) return;
           current = await api<OrderRecord[]>('/orders/me', 'GET', undefined, controller.signal);
         }
-        if (!controller.signal.aborted) setApiOrders(current.map(row => toOrder(row)));
+        if (!controller.signal.aborted) {
+          const mapped = current.map(row => toOrder(row));
+          const serviceable = mapped.filter(canRequestCustomerServices);
+          setApiOrders(mapped);
+          setCustomerServiceOrderId(selected => serviceable.some(order => order.id === selected)
+            ? selected : serviceable[0]?.id ?? '');
+        }
       })
       .catch(error => { if (!controller.signal.aborted) setApiError(apiMessage(error)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [accountSession?.loading, opsMode]);
+
+  useEffect(() => {
+    if (!accountSession || accountSession.loading || opsMode || role !== 'Customer') {
+      setCustomerBookings([]);
+      setCustomerBookingDetailsError('');
+      setCustomerBookingDetailsLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setCustomerBookingDetailsLoading(true);
+    setCustomerBookingDetailsError('');
+    bookingPage<Booking>('/bookings', controller.signal)
+      .then(rows => {
+        if (!controller.signal.aborted) setCustomerBookings(rows);
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) {
+          setCustomerBookings([]);
+          setCustomerBookingDetailsError(apiMessage(error));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCustomerBookingDetailsLoading(false);
+      });
+    return () => controller.abort();
+  }, [accountSession?.loading, opsMode, role]);
 
   useEffect(() => {
     if (!opsMode || !branchId || (role !== 'Staff' && role !== 'Admin')) return;
@@ -676,6 +798,28 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
     return () => controller.abort();
   }, [branchId, opsMode, role]);
 
+  useEffect(() => {
+    if (opsMode || role !== 'Customer' || !customerOrderOpen || !customerServiceOrderId) {
+      setCustomerOfferings([]);
+      setCustomerOfferingsLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setCustomerOfferingsLoading(true);
+    setCustomerOrderError('');
+    list<OfferingRecord>(customerOrderOfferingsPath(customerServiceOrderId), controller.signal)
+      .then(rows => {
+        if (!controller.signal.aborted) setCustomerOfferings(rows);
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setCustomerOrderError(apiMessage(error));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCustomerOfferingsLoading(false);
+      });
+    return () => controller.abort();
+  }, [customerOrderOpen, customerServiceOrderId, opsMode, role]);
+
   if (opsMode && (role === 'Guest' || role === 'Customer')) {
     return <ErrorStateScreen code="403" onRetryOrBack={() => navigate('/orders')} />;
   }
@@ -691,24 +835,104 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
   const scopeReady = Boolean(branchId && branchId === loadedBranch);
   const inactiveBranch = branchChoices.some(branch => branch.branchId === branchId && branch.operatingStatus === 'inactive');
   const branchLoading = opsMode && (catalog.loading || Boolean(branchId && !scopeReady && !apiError));
-  const filteredOrders = (opsMode && !scopeReady ? [] : apiOrders).filter((ord) => {
-    if (payFilter !== 'all' && ord.paymentStatus !== payFilter) return false;
-    if (typeFilter !== 'all' && ord.type !== typeFilter) return false;
+  const customerServiceOrders = apiOrders.filter(order => serviceItemsFor(order).length > 0);
+  const customerBookingsById = new Map(customerBookings.map(booking => [String(booking.bookingId), booking]));
+  const customerBorrowedRackets = customerServiceOrders.reduce((total, order) => {
+    if (order.orderStatus === 'cancelled') return total;
+    return total + serviceItemsFor(order).reduce((count, item) =>
+      count + (item.type === 'rent' && ['delivered', 'partially_returned'].includes(item.fulfillmentStatus)
+        ? Math.max(0, item.quantity - (item.returnedQuantity ?? 0)) : 0), 0);
+  }, 0);
+  const customerConsumables = customerServiceOrders.reduce((total, order) => {
+    if (order.orderStatus === 'cancelled') return total;
+    return total + serviceItemsFor(order).reduce((count, item) =>
+      count + (item.type === 'sale' && item.fulfillmentStatus !== 'cancelled' ? item.quantity : 0), 0);
+  }, 0);
+  const customerUnpaidServices = customerServiceOrders.reduce((total, order) => {
+    if (['cancelled', 'refunded', 'partially_refunded'].includes(order.paymentStatus)
+      || order.orderStatus === 'cancelled') return total;
+    const serviceAmount = serviceItemsFor(order).reduce((amount, item) =>
+      amount + (item.fulfillmentStatus !== 'cancelled' ? item.subtotal : 0), 0);
+    return total + Math.min(serviceAmount, Math.max(0, order.totalDue - order.paidAmount));
+  }, 0);
+  const customerFilterActive = Boolean(query.trim()) || payFilter !== 'all';
+  const filteredOrders = (opsMode && !scopeReady ? [] : opsMode || role !== 'Customer' ? apiOrders : customerServiceOrders).filter((ord) => {
+    if (payFilter === 'collect') {
+      if (!orderWork(ord).unpaid) return false;
+    } else if (payFilter !== 'all' && ord.paymentStatus !== payFilter) return false;
+    if (typeFilter === 'returns') {
+      if (ord.orderStatus === 'cancelled' || !orderWork(ord).rentals.length) return false;
+    } else if (typeFilter !== 'all' && ord.type !== typeFilter) return false;
     if (query.trim()) {
-      const q = query.toLowerCase();
-      if (
-        !ord.code.toLowerCase().includes(q) &&
-        !ord.customerName.toLowerCase().includes(q) &&
-        !ord.customerPhone.includes(q)
-      ) {
+      const q = query.trim().toLowerCase();
+      const customerSearch = role === 'Customer' && !opsMode;
+      const matches = customerSearch
+        ? [ord.code, ord.bookingCode ?? '', ...serviceItemsFor(ord).map(item => item.name)]
+        : [ord.code, ord.bookingCode ?? '', ord.customerName, ord.customerPhone];
+      if (!matches.some(value => value.toLowerCase().includes(q))) {
         return false;
       }
     }
     return true;
   });
 
+  const customerBookingOrders = apiOrders.filter(canRequestCustomerServices);
+  const selectedCustomerOrder = customerBookingOrders.find(order => order.id === customerServiceOrderId);
+  const customerAvailableOfferings = customerOfferings.filter(
+    offering => offering.availabilityStatus === 'available',
+  );
+  const visibleCustomerOfferings = customerAvailableOfferings.filter(offering =>
+    customerServiceFilter === 'all'
+      || getServiceCategory(offering.serviceName, offering.serviceKind) === customerServiceFilter);
+  const customerOrderTotal = customerAvailableOfferings.reduce((total, offering) =>
+    total + (customerCart[offering.offeringId] || 0) * Number(offering.unitPrice), 0);
+
+  const submitCustomerServiceOrder = async () => {
+    if (!selectedCustomerOrder || customerOrderSaving) return;
+    const selected = customerAvailableOfferings.filter(
+      offering => (customerCart[offering.offeringId] || 0) > 0,
+    );
+    if (selected.length === 0 || selected.some(offering => {
+      const quantity = customerCart[offering.offeringId];
+      return !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ORDER_QUANTITY;
+    })) {
+      setCustomerOrderError('Chọn ít nhất một dịch vụ và số lượng từ 1 trở lên.');
+      return;
+    }
+    const items = selected.map(offering => ({
+      branchServiceOfferingId: Number(offering.offeringId),
+      quantity: customerCart[offering.offeringId],
+    }));
+    setCustomerOrderSaving(true);
+    setCustomerOrderError('');
+    try {
+      const created = await api<OrderRecord>(
+        customerAdditionalOrderPath(selectedCustomerOrder.id),
+        'POST',
+        { items },
+      );
+      const mapped = toOrder(created, customerOfferings);
+      setApiOrders(current => [mapped, ...current.filter(order => order.id !== mapped.id)]);
+      setCustomerCart({});
+      setCustomerOrderOpen(false);
+      addToast('Đã gửi yêu cầu đặt nước & thuê vợt online.', 'success');
+    } catch (error) {
+      setCustomerOrderError(apiMessage(error));
+    } finally {
+      setCustomerOrderSaving(false);
+    }
+  };
+
   const branchForService = branchId;
+  const courtBookings = (serviceBookings.data ?? [])
+    .filter(booking => booking.courtCodes.length > 0 && booking.orderId &&
+      (booking.status === 'confirmed' || booking.status === 'checked_in' || booking.status === 'completed') &&
+      ['draft', 'awaiting_collection', 'collected', 'completed'].includes(booking.orderStatus ?? ''))
+    .sort((a, b) => a.slot.startTime.localeCompare(b.slot.startTime));
+  const selectedServiceBooking = courtBookings.find(booking => booking.bookingId === serviceBookingId);
   const availableServices = (scopeReady ? offerings : []).filter(offering => offering.availabilityStatus === 'available').map(toService);
+  const visibleAvailableServices = availableServices.filter(service =>
+    opsServiceFilter === 'all' || getServiceCategory(service.name, service.category) === opsServiceFilter);
   const cartTotal = availableServices.reduce((sum, sv) => {
     const qty = cart[sv.id] || 0;
     const price = sv.branchConfigs[branchForService]?.price || sv.defaultPrice;
@@ -717,7 +941,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
 
   const handleCreateOpsServiceOrder = async () => {
     if (!scopeReady || inactiveBranch || saving) return;
-    const selectedQuantities = Object.values(cart).filter(quantity => quantity > 0);
+    const selectedQuantities = availableServices.map(service => cart[service.id]).filter(quantity => quantity > 0);
     if (selectedQuantities.length === 0 || selectedQuantities.some(quantity =>
       !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ORDER_QUANTITY)) {
       addToast('Vui lòng chọn ít nhất 1 dịch vụ', 'warning');
@@ -727,21 +951,20 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
       addToast('Vui lòng nhập tên khách vãng lai mua lẻ', 'warning');
       return;
     }
-    if (serviceOrderKind === 'additional' && (!/^[1-9]\d*$/.test(serviceBookingId.trim())
-        || !Number.isSafeInteger(Number(serviceBookingId)))) {
-      addToast('Vui lòng nhập mã Booking hợp lệ', 'warning');
+    if (serviceOrderKind === 'additional' && !selectedServiceBooking) {
+      addToast('Vui lòng chọn sân và khung giờ đặt', 'warning');
       return;
     }
 
     const lines = offerings
       .filter(offering => (cart[offering.offeringId] || 0) > 0 && offering.availabilityStatus === 'available')
       .map(offering => ({ branchServiceOfferingId: Number(offering.offeringId), quantity: cart[offering.offeringId] }));
-    setApiError('');
+    setServiceError('');
     try {
       setSaving(true);
       const created = serviceOrderKind === 'additional'
         ? await api<OrderRecord>(`${branchOrdersPath(branchId)}/additional`, 'POST', {
-          bookingId: Number(serviceBookingId),
+          bookingId: selectedServiceBooking?.bookingId,
           items: lines,
         })
         : await api<OrderRecord>(`${branchOrdersPath(branchId)}/standalone`, 'POST', {
@@ -759,7 +982,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
       addToast(`Đã ghi dịch vụ vào ${mapped.code}`, 'success');
       navigate(`/ops/orders/${mapped.id}?branchId=${encodeURIComponent(branchId)}`);
     } catch (error) {
-      setApiError(apiMessage(error));
+      setServiceError(apiMessage(error));
     } finally {
       setSaving(false);
     }
@@ -771,12 +994,15 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
             <h1 className="text-2xl sm:text-[28px] font-semibold text-ink">
-              {opsMode ? 'Quản lý Order & Dịch vụ tại sân' : 'Order & Biên lai của tôi'}
+              {opsMode ? 'Quản lý đơn hàng và dịch vụ tại sân'
+                : role === 'Customer' ? 'Đơn thuê vợt & nước của tôi' : 'Đơn hàng và biên lai của tôi'}
             </h1>
             <p className="text-sm text-ink-secondary mt-1">
               {opsMode
-                ? 'Theo dõi trạng thái thu tiền, xử lý giao/trả vợt và tạo Order bán độc lập cho khách vãng lai.'
-                : 'Tra cứu chi tiết các khoản phí sân, dịch vụ thuê thêm và chứng từ thanh toán.'}
+                ? 'Theo dõi trạng thái thu tiền, xử lý giao/trả vợt và tạo đơn bán độc lập cho khách vãng lai.'
+                : role === 'Customer'
+                  ? 'Theo dõi các món đã đặt, tình trạng thuê vợt và thanh toán dịch vụ.'
+                  : 'Tra cứu chi tiết các khoản phí sân, dịch vụ thuê thêm và chứng từ thanh toán.'}
             </p>
           </div>
           {opsMode && (
@@ -784,88 +1010,372 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
               variant="primary"
               disabled={!scopeReady || inactiveBranch}
               leftIcon={<Plus className="w-4 h-4" />}
-              onClick={() => setStandaloneOpen(true)}
+              onClick={() => {
+                setServiceError('');
+                setCart({});
+                setGuestName('');
+                setGuestPhone('');
+                setServiceBookingDate(localDate());
+                setServiceBookingId('');
+                serviceBookings.refresh();
+                setStandaloneOpen(true);
+              }}
             >
-              Ghi dịch vụ / Tạo Order lẻ
+              Ghi dịch vụ / Tạo đơn lẻ
             </Button>
           )}
         </div>
 
-        {/* Filters */}
-        <div className={`card-surface p-4 grid grid-cols-1 ${opsMode && role === 'Admin' ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-3.5`}>
-          <TextInput
-            label="Tìm mã Order, tên khách, SĐT"
-            placeholder="ORD-2612-101…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            leftIcon={<Search className="w-4 h-4" />}
-          />
-          <SelectInput
-            label="Trạng thái thanh toán"
-            value={payFilter}
-            onChange={(e) => setPayFilter(e.target.value)}
-            options={[
-              { value: 'all', label: 'Tất cả trạng thái thu' },
-              { value: 'unpaid', label: 'Chưa thu' },
-              { value: 'paid', label: 'Đã thu đủ' },
-              { value: 'refunded', label: 'Đã hoàn tiền' },
-            ]}
-          />
-          <SelectInput
-            label="Phân loại Order"
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            options={[
-              { value: 'all', label: 'Tất cả loại Order' },
-              { value: 'main', label: 'Order chính (Đặt sân)' },
-              { value: 'supplementary', label: 'Order dịch vụ bổ sung' },
-              { value: 'standalone', label: 'Order bán lẻ độc lập' },
-            ]}
-          />
-          {opsMode && role === 'Admin' && (
-            <SelectInput
-              label="Chi nhánh"
-              value={branchId}
-              disabled={saving || standaloneOpen || Boolean(detailOrderId)}
-              onChange={(event) => chooseBranch(event.target.value)}
-              options={[...(!branchId ? [{ value: '', label: 'Chọn chi nhánh' }] : []),
-                ...branchChoices.map(branch => ({ value: branch.branchId, label: branch.name }))]}
-            />
-          )}
-        </div>
+        {!opsMode && role === 'Customer' && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {[
+              {
+                label: 'Đơn vợt & nước',
+                value: loading ? '…' : apiError ? '—' : String(customerServiceOrders.length),
+              },
+              {
+                label: 'Vợt đang mượn',
+                value: loading ? '…' : apiError ? '—' : `${customerBorrowedRackets} cây`,
+              },
+              {
+                label: 'Nước & bóng đã đặt',
+                value: loading ? '…' : apiError ? '—' : String(customerConsumables),
+              },
+              {
+                label: 'Chưa thanh toán',
+                value: loading ? '…' : apiError ? '—'
+                  : customerUnpaidServices === 0 ? '0 đ — Đã thanh toán hết' : formatVND(customerUnpaidServices),
+              },
+            ].map(stat => (
+              <div key={stat.label} className="card-surface space-y-2 p-4">
+                <p className="text-sm text-ink-secondary">{stat.label}</p>
+                <p className="text-xl font-semibold text-ink num-tabular">{stat.value}</p>
+              </div>
+            ))}
+          </div>
+        )}
 
-        {apiError && <InlineBanner tone="danger" title="Không thể tải hoặc xử lý Order" description={apiError} />}
+        {!opsMode && role === 'Customer' && (
+          <section className="card-surface space-y-4 p-4 sm:p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-base font-semibold text-ink">Đặt nước &amp; thuê vợt theo booking</h2>
+                <p className="mt-1 text-sm text-ink-secondary">
+                  Chọn booking của bạn, thêm dịch vụ và gửi yêu cầu tới chi nhánh.
+                </p>
+              </div>
+              <Button
+                variant="primary"
+                disabled={loading || customerBookingOrders.length === 0}
+                onClick={() => {
+                  setCustomerOrderError('');
+                  setCustomerOrderOpen(open => !open);
+                }}
+              >
+                + Đặt nước &amp; Thuê vợt online
+              </Button>
+            </div>
+
+            {!loading && !apiError && customerBookingOrders.length === 0 && (
+              <div className="flex flex-col gap-2 rounded-control border border-line bg-canvas p-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm text-ink-secondary">
+                  Bạn chưa có booking đủ điều kiện để đặt dịch vụ. Hãy đặt sân trước, sau đó bạn có thể đặt nước và thuê vợt online.
+                </p>
+                <Link to="/availability" className="shrink-0 font-semibold text-brand hover:underline">
+                  Đặt sân ngay
+                </Link>
+              </div>
+            )}
+
+            {customerOrderOpen && selectedCustomerOrder && (
+              <div className="space-y-4 border-t border-line pt-4">
+                <SelectInput
+                  label="Booking của bạn"
+                  value={customerServiceOrderId}
+                  disabled={customerOrderSaving}
+                  onChange={event => {
+                    setCustomerServiceOrderId(event.target.value);
+                    setCustomerCart({});
+                  }}
+                  options={customerBookingOrders.map(order => ({
+                    value: order.id,
+                    label: `${order.bookingCode || `Booking #${order.bookingId}`} · ${nameOf(order.branchId)}`,
+                  }))}
+                />
+                {customerOrderError && (
+                  <InlineBanner tone="danger" title="Không thể gửi yêu cầu dịch vụ" description={customerOrderError} />
+                )}
+                {customerOfferingsLoading ? (
+                  <p role="status" className="text-sm text-ink-secondary">Đang tải dịch vụ của chi nhánh…</p>
+                ) : customerAvailableOfferings.length === 0 ? (
+                  <p className="text-sm text-ink-secondary">Chi nhánh này hiện chưa có dịch vụ khả dụng.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    <p className="text-sm font-semibold text-ink">Chọn nước uống, vợt hoặc bóng</p>
+                    <ServiceCategoryTabs value={customerServiceFilter} onChange={setCustomerServiceFilter}/>
+                    {visibleCustomerOfferings.length === 0 && (
+                      <p className="text-sm text-ink-secondary">Không có dịch vụ trong nhóm này.</p>
+                    )}
+                    {visibleCustomerOfferings.map(offering => {
+                      const quantity = customerCart[offering.offeringId] || 0;
+                      return (
+                        <div key={offering.offeringId}
+                          className="flex items-center justify-between gap-3 rounded-control border border-line bg-canvas p-3.5">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <img src={getServiceImage(offering.serviceName, offering.serviceKind, offering.imageUrl)}
+                              alt="" className="h-14 w-14 shrink-0 rounded-lg border border-line bg-white object-contain p-1"/>
+                            <div>
+                            <p className="text-sm font-semibold text-ink">{offering.serviceName}</p>
+                            <p className="text-xs text-ink-secondary num-tabular">
+                              {formatVND(Number(offering.unitPrice))} / {offering.unitLabel}
+                            </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button type="button" aria-label={`Giảm số lượng ${offering.serviceName}`}
+                              disabled={customerOrderSaving || quantity === 0}
+                              onClick={() => setCustomerCart(current => ({
+                                ...current, [offering.offeringId]: Math.max(0, quantity - 1),
+                              }))}
+                              className="h-8 w-8 rounded-control border border-line bg-surface font-bold text-ink disabled:opacity-50">
+                              −
+                            </button>
+                            <span className="w-7 text-center text-sm font-semibold num-tabular">{quantity}</span>
+                            <button type="button" aria-label={`Tăng số lượng ${offering.serviceName}`}
+                              disabled={customerOrderSaving || quantity >= MAX_ORDER_QUANTITY}
+                              onClick={() => setCustomerCart(current => ({
+                                ...current, [offering.offeringId]: Math.min(MAX_ORDER_QUANTITY, quantity + 1),
+                              }))}
+                              className="h-8 w-8 rounded-control border border-line bg-surface font-bold text-ink disabled:opacity-50">
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    <div className="flex items-center justify-between border-t border-line pt-3 text-sm">
+                      <span className="font-semibold text-ink">Tạm tính</span>
+                      <strong className="num-tabular text-ink">{formatVND(customerOrderTotal)}</strong>
+                    </div>
+                    <Button variant="primary" loading={customerOrderSaving}
+                      disabled={customerOfferingsLoading || customerAvailableOfferings.length === 0
+                        || !customerAvailableOfferings.some(offering => customerCart[offering.offeringId] > 0)}
+                      onClick={() => void submitCustomerServiceOrder()}>
+                      Gửi yêu cầu online
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Filters */}
+        {(opsMode || role !== 'Customer' || customerServiceOrders.length > 0) && (
+          <div className={`card-surface p-4 grid grid-cols-1 ${
+            opsMode && role === 'Admin' ? 'sm:grid-cols-4'
+              : role === 'Customer' && !opsMode ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+          } gap-3.5`}>
+            <TextInput
+              label={role === 'Customer' && !opsMode
+                ? 'Tìm mã đơn, mã đặt sân hoặc tên món...'
+                : 'Tìm mã đơn, mã đặt sân, tên khách hoặc SĐT'}
+              placeholder="ORD-32, BK-000032…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              leftIcon={<Search className="w-4 h-4" />}
+            />
+            <SelectInput
+              label="Trạng thái thanh toán"
+              value={payFilter}
+              onChange={(e) => setPayFilter(e.target.value)}
+              options={[
+                { value: 'all', label: role === 'Customer' && !opsMode
+                  ? 'Tất cả trạng thái thanh toán' : 'Tất cả trạng thái thu' },
+                ...(opsMode ? [{ value: 'collect', label: 'Đơn chờ thu' }] : []),
+                { value: 'unpaid', label: role === 'Customer' && !opsMode ? 'Chờ thanh toán' : 'Chưa thu' },
+                { value: 'paid', label: role === 'Customer' && !opsMode ? 'Đã thanh toán' : 'Đã thu đủ' },
+                { value: 'partially_refunded', label: 'Hoàn một phần' },
+                { value: 'refunded', label: 'Đã hoàn tiền' },
+                { value: 'cancelled', label: 'Đã hủy' },
+              ]}
+            />
+            {(opsMode || role !== 'Customer') && (
+              <SelectInput
+                label="Phân loại đơn"
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+                options={[
+                  { value: 'all', label: 'Tất cả loại đơn' },
+                  ...(opsMode ? [{ value: 'returns', label: 'Đồ thuê chưa trả' }] : []),
+                  { value: 'main', label: 'Đơn chính (Đặt sân)' },
+                  { value: 'supplementary', label: 'Đơn dịch vụ bổ sung' },
+                  { value: 'standalone', label: 'Đơn bán lẻ độc lập' },
+                ]}
+              />
+            )}
+            {opsMode && role === 'Admin' && (
+              <SelectInput
+                label="Chi nhánh"
+                value={branchId}
+                disabled={saving || standaloneOpen || Boolean(detailOrderId)}
+                onChange={(event) => chooseBranch(event.target.value)}
+                options={[...(!branchId ? [{ value: '', label: 'Chọn chi nhánh' }] : []),
+                  ...branchChoices.map(branch => ({ value: branch.branchId, label: branch.name }))]}
+              />
+            )}
+          </div>
+        )}
+
+        {apiError && <InlineBanner tone="danger" title="Không thể tải hoặc xử lý đơn" description={apiError} />}
+        {customerBookingDetailsError && role === 'Customer' && !opsMode && (
+          <InlineBanner tone="warning" title="Chưa tải được khung giờ booking"
+            description={`${customerBookingDetailsError} Danh sách đơn vẫn hiển thị mã booking và chi nhánh.`} />
+        )}
         {opsMode && Boolean(catalog.error) && <InlineBanner tone="danger" title="Không tải được chi nhánh" description={apiMessage(catalog.error)} />}
         {opsMode && !catalog.loading && !branchId && !catalog.error &&
-          <InlineBanner tone="warning" title={role === 'Staff' ? 'Tài khoản chưa được phân công chi nhánh' : 'Chọn chi nhánh khả dụng để xem Order'} />}
+          <InlineBanner tone="warning" title={role === 'Staff' ? 'Tài khoản chưa được phân công chi nhánh' : 'Chọn chi nhánh khả dụng để xem đơn'} />}
         {opsMode && inactiveBranch && <InlineBanner tone="warning" title="Chi nhánh đang ngừng hoạt động"
-          description="Bạn vẫn có thể tra cứu các Order đã tạo tại chi nhánh này." />}
+          description="Bạn vẫn có thể tra cứu các đơn đã tạo tại chi nhánh này." />}
         {(opsMode ? branchLoading : loading) ? (
-          <div className="card-surface p-6 text-sm text-ink-secondary">Đang tải Order…</div>
+          <div className="card-surface p-6 text-sm text-ink-secondary">Đang tải đơn…</div>
         ) : filteredOrders.length === 0 ? (
-          <EmptyStateBox
-            title="Chưa có Order nào khớp bộ lọc"
-            description={
-              role === 'Guest'
-                ? 'Vui lòng đăng nhập tài khoản Customer để xem danh sách Order cá nhân.'
-                : 'Thử thay đổi bộ lọc trạng thái thu hoặc tạo Order dịch vụ mới.'
-            }
-            actionLabel={role === 'Guest' ? 'Đăng nhập ngay' : 'Đặt lại bộ lọc'}
-            onAction={() => {
-              if (role === 'Guest') navigate('/login');
-              else {
+          !opsMode && role === 'Customer' ? apiError ? null : customerServiceOrders.length === 0 ? (
+            <EmptyStateBox
+              title="Bạn chưa có đơn thuê vợt hay nước uống nào"
+              description="Các đơn thuê vợt, nước uống và bóng sẽ được liệt kê tại đây."
+            />
+          ) : customerFilterActive ? (
+            <EmptyStateBox
+              title="Không có đơn nào khớp bộ lọc"
+              description="Thử thay đổi nội dung tìm kiếm hoặc trạng thái thanh toán."
+              actionLabel="Đặt lại bộ lọc"
+              onAction={() => {
                 setPayFilter('all');
-                setTypeFilter('all');
                 setQuery('');
+              }}
+            />
+          ) : null : (
+            <EmptyStateBox
+              title="Chưa có đơn nào khớp bộ lọc"
+              description={
+                role === 'Guest'
+                  ? 'Vui lòng đăng nhập tài khoản Customer để xem danh sách đơn cá nhân.'
+                  : 'Thử thay đổi bộ lọc trạng thái thu hoặc tạo đơn dịch vụ mới.'
               }
-            }}
-          />
+              actionLabel={role === 'Guest' ? 'Đăng nhập ngay' : 'Đặt lại bộ lọc'}
+              onAction={() => {
+                if (role === 'Guest') navigate('/login');
+                else {
+                  setPayFilter('all');
+                  setTypeFilter('all');
+                  setQuery('');
+                }
+              }}
+            />
+          )
+        ) : !opsMode && role === 'Customer' ? (
+          <div className="space-y-3">
+            {filteredOrders.map(order => {
+              const booking = order.bookingId == null
+                ? undefined : customerBookingsById.get(String(order.bookingId));
+              const items = serviceItemsFor(order);
+              const activeItems = items.filter(item => item.fulfillmentStatus !== 'cancelled');
+              const serviceTotal = activeItems.reduce((sum, item) => sum + item.subtotal, 0);
+              const serviceBalance = ['cancelled', 'refunded', 'partially_refunded'].includes(order.paymentStatus)
+                || order.orderStatus === 'cancelled'
+                ? 0 : Math.min(serviceTotal, Math.max(0, order.totalDue - order.paidAmount));
+              const isCancelled = order.orderStatus === 'cancelled' || order.paymentStatus === 'cancelled';
+              const paymentLabel = isCancelled ? 'Đã hủy'
+                : order.paymentStatus === 'refunded' ? 'Đã hoàn tiền'
+                : serviceBalance > 0 ? 'Chờ thanh toán'
+                : 'Đã thanh toán';
+              const paymentClass = isCancelled || order.paymentStatus === 'refunded'
+                ? 'border-line bg-surface-muted text-ink-secondary'
+                : serviceBalance > 0
+                  ? 'border-state-warning/30 bg-state-warning/10 text-state-warning'
+                  : 'border-state-success/30 bg-state-success/10 text-state-success';
+              const courtLabel = booking
+                ? `${booking.courtCodes.length > 0 ? booking.courtCodes.join(', ') : booking.courtTypeName} · ${booking.branchName}`
+                : nameOf(order.branchId);
+              const bookingCodeLabel = order.bookingCode
+                || (order.bookingId != null ? `Booking #${order.bookingId}` : 'Không gắn booking');
+              const slotLabel = booking
+                ? `${booking.slot.date.split('-').reverse().join('/')} · ${booking.slot.startTime}–${booking.slot.endTime}`
+                : '';
+              const rentalLabel = rentalStatusLabel(order);
+              return (
+                <article key={order.id} className="card-surface space-y-4 p-4 sm:p-5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium uppercase tracking-wide text-ink-secondary">Mã đơn</p>
+                      <p className="mt-1 font-bold text-ink num-tabular">{order.code}</p>
+                      <p className="mt-1 text-sm text-ink-secondary num-tabular">
+                        {bookingCodeLabel} · {courtLabel}
+                      </p>
+                      {order.bookingId != null && !booking && (
+                        <p className="mt-1 text-xs text-ink-secondary">
+                          {customerBookingDetailsLoading
+                            ? 'Đang tải sân và khung giờ…'
+                            : 'Chưa có thông tin sân và khung giờ booking.'}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex flex-col items-start gap-1 sm:items-end">
+                      <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${paymentClass}`}>
+                        {paymentLabel}
+                      </span>
+                      {orderGatewayLabel(order) && (
+                        <p className="text-xs text-ink-secondary">{orderGatewayLabel(order)}</p>
+                      )}
+                      <p className="text-sm font-bold text-ink num-tabular">Tổng tiền dịch vụ: {formatVND(serviceTotal)}</p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-control bg-surface-muted/60 p-3.5">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-ink-secondary">Vợt &amp; nước đã đặt</p>
+                    {items.length > 0 ? (
+                      <div className="mt-2 space-y-2">
+                        {items.map(item => (
+                          <div key={item.id} className="flex items-center gap-2.5">
+                            <img src={getServiceImage(item.name, item.type, item.imageUrl)} alt=""
+                              className="h-9 w-9 shrink-0 rounded-md border border-line bg-white object-contain p-1"/>
+                            <p className="text-sm font-semibold text-ink">
+                              {item.quantity}× {item.name}
+                              {item.fulfillmentStatus === 'cancelled' ? ' (đã hủy)' : ''}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : <p className="mt-1.5 text-sm text-ink-secondary">Chưa có chi tiết món trong đơn.</p>}
+                    {rentalLabel && (
+                      <span className="mt-2 inline-flex rounded-full border border-brand/20 bg-brand/5 px-2.5 py-1 text-xs font-semibold text-brand">
+                        {rentalLabel}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-3 border-t border-line pt-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="space-y-1 text-sm">
+                      <p><span className="text-ink-secondary">Ngày đặt:</span> <span className="font-medium text-ink">{order.createdAt}</span></p>
+                      {slotLabel && (
+                        <p><span className="text-ink-secondary">Khung giờ chơi:</span> <span className="font-medium text-ink">{slotLabel}</span></p>
+                      )}
+                    </div>
+                    <Button size="sm" variant="secondary" onClick={() => navigate(`/orders/${order.id}`)}>
+                      Xem chi tiết / In biên lai
+                    </Button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         ) : (
           <div className="card-surface overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-surface-muted border-b border-line text-xs font-semibold text-ink-secondary">
-                  <th className="py-3.5 px-4">Mã Order</th>
+                  <th className="py-3.5 px-4">Mã đơn</th>
                   <th className="py-3.5 px-4">Loại & Booking</th>
                   <th className="py-3.5 px-4">Khách hàng</th>
                   <th className="py-3.5 px-4 text-right">Phải thu</th>
@@ -877,7 +1387,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
               <tbody className="divide-y divide-line text-sm">
                 {filteredOrders.map((ord) => {
                   const branchLabel = nameOf(ord.branchId);
-                  const remaining = Math.max(0, ord.totalDue - ord.paidAmount);
+                  const remaining = ord.paymentStatus === 'cancelled' ? 0 : Math.max(0, ord.totalDue - ord.paidAmount);
                   return (
                     <tr key={ord.id} className="hover:bg-surface-muted/50">
                       <td className="py-3.5 px-4">
@@ -899,7 +1409,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                       </td>
                       <td className="py-3.5 px-4">
                         <p className="font-medium text-ink">{ord.customerName}</p>
-                        <p className="text-xs text-ink-secondary num-tabular">{ord.customerPhone}</p>
+                        {opsMode && <p className="text-xs text-ink-secondary num-tabular">{ord.customerPhone || 'Chưa có SĐT'}</p>}
                       </td>
                       <td className="py-3.5 px-4 text-right font-bold text-ink num-tabular">
                         {formatVND(ord.totalDue)}
@@ -920,6 +1430,9 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                       </td>
                       <td className="py-3.5 px-4">
                         {ord.collectionUnverified ? 'Chờ xác minh khoản thu' : <StatusBadge status={ord.paymentStatus} />}
+                        {orderGatewayLabel(ord) && (
+                          <p className="mt-1 text-xs text-ink-secondary">{orderGatewayLabel(ord)}</p>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <div className="inline-flex items-center gap-1.5">
@@ -956,32 +1469,56 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
               <Button variant="secondary" onClick={() => setStandaloneOpen(false)}>
                 Hủy
               </Button>
-              <Button variant="primary" loading={saving} onClick={() => void handleCreateOpsServiceOrder()}>
-                {serviceOrderKind === 'additional' ? 'Ghi dịch vụ cho Booking' : 'Tạo Order lẻ'} ({formatVND(cartTotal)})
+              <Button variant="primary" loading={saving}
+                disabled={!scopeReady || inactiveBranch || !availableServices.some(service => cart[service.id] > 0) || (serviceOrderKind === 'additional' && !selectedServiceBooking)}
+                onClick={() => void handleCreateOpsServiceOrder()}>
+                {serviceOrderKind === 'additional' ? 'Ghi dịch vụ cho Booking' : 'Tạo đơn lẻ'} ({formatVND(cartTotal)})
               </Button>
             </>
           }
         >
+          {serviceError && <InlineBanner tone="danger" title={serviceError} />}
           <SelectInput
-            label="Loại Order"
+            disabled={saving}
+            label="Loại đơn"
             value={serviceOrderKind}
-            onChange={(event) => setServiceOrderKind(event.target.value as 'additional' | 'standalone')}
+            onChange={event => {
+              setServiceBookingId('');
+              setServiceError('');
+              serviceBookings.refresh();
+              setServiceOrderKind(event.target.value as 'additional' | 'standalone');
+            }}
             options={[
               { value: 'additional', label: 'Dịch vụ bổ sung cho Booking' },
-              { value: 'standalone', label: 'Order lẻ cho khách vãng lai' },
+              { value: 'standalone', label: 'Đơn lẻ cho khách vãng lai' },
             ]}
           />
           {serviceOrderKind === 'additional' ? (
-            <TextInput
-              label="Mã Booking"
-              type="number"
-              min={1}
-              required
-              value={serviceBookingId}
-              onChange={(event) => setServiceBookingId(event.target.value)}
-              placeholder="Nhập mã Booking đã có Order chính"
-              hint="Booking phải thuộc đúng chi nhánh đang thao tác."
-            />
+            <div className="space-y-3">
+              <TextInput label="Ngày chơi" type="date" required value={serviceBookingDate} disabled={saving}
+                onChange={event => {
+                  setServiceBookingDate(event.target.value);
+                  setServiceBookingId('');
+                }} />
+              <SelectInput
+                label="Sân và khung giờ"
+                required
+                disabled={saving || courtBookings.length === 0}
+                value={selectedServiceBooking?.bookingId ?? ''}
+                onChange={event => setServiceBookingId(event.target.value)}
+                options={[
+                  { value: '', label: serviceBookings.loading ? 'Đang tải lịch sân…' : 'Chọn sân và khung giờ' },
+                  ...courtBookings.map(booking => ({
+                    value: booking.bookingId,
+                    label: `${booking.courtCodes.join(', ')} · ${booking.slot.startTime}–${booking.slot.endTime}` +
+                      ` · ${booking.customerName || booking.walkInName || 'Khách đặt sân'}`,
+                  })),
+                ]}
+              />
+              <Notice error={serviceBookings.error} retry={serviceBookings.refresh} />
+              {serviceBookingDate && !serviceBookings.loading && !serviceBookings.error && courtBookings.length === 0 &&
+                <p className="text-sm text-ink-secondary">Chi nhánh chưa có lượt đặt đã phân sân có thể ghi dịch vụ trong ngày này.</p>}
+            </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <TextInput
@@ -1003,7 +1540,14 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
 
           <div className="space-y-2.5">
             <p className="text-sm font-semibold text-ink">Chọn dịch vụ phục vụ tại chi nhánh</p>
-            {availableServices.map((sv) => {
+            <ServiceCategoryTabs value={opsServiceFilter} onChange={setOpsServiceFilter}/>
+            {availableServices.length === 0 && <p className="text-sm text-ink-secondary">
+              Chi nhánh này chưa có dịch vụ khả dụng.
+            </p>}
+            {visibleAvailableServices.length === 0 && availableServices.length > 0 && (
+              <p className="text-sm text-ink-secondary">Không có dịch vụ trong nhóm này.</p>
+            )}
+            {visibleAvailableServices.map((sv) => {
               const price = sv.branchConfigs[branchForService]?.price || sv.defaultPrice;
               const qty = cart[sv.id] || 0;
               return (
@@ -1011,11 +1555,15 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                   key={sv.id}
                   className="p-3.5 rounded-control border border-line bg-canvas flex items-center justify-between gap-3"
                 >
-                  <div>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <img src={getServiceImage(sv.name, sv.category, sv.imageUrl)} alt=""
+                      className="h-14 w-14 shrink-0 rounded-lg border border-line bg-white object-contain p-1"/>
+                    <div>
                     <p className="text-sm font-semibold text-ink">{sv.name}</p>
                     <p className="text-xs text-ink-secondary num-tabular">
                       {formatVND(price)} / {sv.unit}
                     </p>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -1074,6 +1622,98 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
    3. POPUP CHI TIẾT ORDER & XỬ LÝ DỊCH VỤ (/orders/:id & /ops/orders/:id)
       (Bao gồm: Yêu cầu dịch vụ, Xác nhận → Giao → Trả vợt từng phần, In chứng từ)
 ========================================================= */
+function CustomerRefunds({ order, onRefund }: { order: LiveOrder; onRefund: (amount: number) => void }) {
+  const path = `/orders/me/${encodeURIComponent(order.id)}/refunds`;
+  const history = useJson<RefundView[]>(path);
+  const pickup = useJson<Pickup>(history.data?.some(r=>r.payout?.method === 'cash') ? `/orders/${order.id}/refund-pickup` : null);
+  const [payout, setPayout] = useState<Payout>({method:'cash'});
+  const [editing, setEditing] = useState<string>();
+  const action = useWrite();
+  const [open, setOpen] = useState(false);
+  const [category, setCategory] = useState('');
+  const [detail, setDetail] = useState('');
+  const rows = history.data ?? [];
+  const pending = rows.some(row => !['completed', 'rejected'].includes(row.outcome));
+  const completed = rows.reduce((total, row) => total + Number(row.completedAmount ?? 0), 0);
+  useEffect(() => {
+    if (completed > order.refundedAmount && completed <= order.paidAmount) onRefund(completed);
+  }, [completed, order.refundedAmount, order.paidAmount, onRefund]);
+  const remaining = order.paidAmount - Math.max(order.refundedAmount, completed);
+  const reason = category === 'Khác' ? detail.trim() : category;
+  const canRequest = history.data && !pending && remaining > 0;
+  function close() {
+    setOpen(false);
+    setCategory('');
+    setDetail('');
+    setEditing(undefined);
+    setPayout({method:'cash'});
+    action.reset();
+  }
+  function send() {
+    if (!canRequest || !reason || !validPayout(payout)) return;
+    void action.write(async () => {
+      try { await api<RefundView>(path, 'POST', { reason, payout }); }
+      finally { history.refresh(); }
+    }, close);
+  }
+  return <section className="card-surface p-5 space-y-3 text-sm" aria-label="Yêu cầu hoàn tiền">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-base font-semibold">Yêu cầu hoàn tiền</h2>
+      <button className="text-brand font-semibold" type="button" disabled={action.pending || history.loading}
+        onClick={history.refresh}>Cập nhật</button>
+    </div>
+    <Notice error={history.error} retry={history.refresh} />
+    <Notice error={action.error} />
+    {history.loading && <p role="status">Đang kiểm tra yêu cầu…</p>}
+    <div aria-live="polite" className="space-y-2">
+      {rows.map(row => <div key={row.refundId} className="rounded-lg bg-surface-muted p-3 space-y-1">
+        <div className="flex flex-wrap justify-between gap-1 font-semibold">
+          <span>{refundOutcomes[row.outcome] ?? 'Đang kiểm tra'}</span>
+          <span>{formatVND(Number(row.completedAmount ?? row.requestedAmount))}</span>
+        </div>
+        {row.requestedAt && <p className="text-xs text-ink-secondary">{new Date(row.requestedAt).toLocaleDateString('vi-VN')}</p>}
+        <p>{payoutLabel(row)}</p>
+        {row.payout?.method === 'cash' && ['requested','approved'].includes(row.outcome) && <PickupPlace pickup={pickup.data}/>}
+        {row.reason && <p className="break-words">{row.reason}</p>}
+        {row.payout?.rejectionReason && <p className="break-words">Lý do từ chối · {row.payout.rejectionReason}</p>}
+        {row.payout?.processedAt && <p className="text-xs">Xử lý lúc {new Date(row.payout.processedAt).toLocaleString('vi-VN')}</p>}
+        {row.outcome === 'requested' && row.source !== 'admin' && (editing === row.refundId ? <>
+          <PayoutFields orderId={order.id} value={payout} onChange={setPayout}/>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" disabled={action.pending} onClick={close}>Bỏ qua</Button>
+            <Button size="sm" loading={action.pending} disabled={!validPayout(payout)} onClick={()=>void action.write(
+              ()=>api(`${path}/${row.refundId}/payout`, 'POST', payout), ()=>{close();history.refresh();})}>Lưu cách nhận</Button>
+          </div>
+        </> : <Button size="sm" variant="secondary" onClick={()=>{setPayout({method:row.payout?.method==='transfer'?'transfer':'cash'});setEditing(row.refundId);}}>Đổi cách nhận</Button>)}
+
+        {row.outcome === 'reconciliation' && <p>Chi nhánh đang kiểm tra khoản hoàn. Bạn không cần gửi lại yêu cầu.</p>}
+      </div>)}
+    </div>
+    {canRequest && (!open ? <Button fullWidth variant="secondary" onClick={() => setOpen(true)}>Yêu cầu hoàn tiền</Button>
+      : <div className="space-y-3">
+        <p>Số tiền đề nghị hoàn <strong>{formatVND(remaining)}</strong></p>
+        <p className="text-ink-secondary">Lịch sân vẫn được giữ khi bạn gửi yêu cầu.</p>
+        <label className="block font-medium">Lý do
+          <select className="mt-1 w-full rounded-md border border-line bg-white p-2" value={category}
+            onChange={event => setCategory(event.target.value)}>
+            <option value="">Chọn lý do</option>
+            {['Thu sai số tiền', 'Thanh toán trùng', 'Sân không sử dụng được', 'Dịch vụ chưa được cung cấp', 'Khác']
+              .map(label => <option key={label}>{label}</option>)}
+          </select>
+        </label>
+        {category === 'Khác' && <label className="block">Mô tả vấn đề
+          <textarea className="mt-1 w-full rounded-md border border-line p-2" value={detail} maxLength={500}
+            placeholder="Không nhập số thẻ, mật khẩu hoặc OTP" onChange={event => setDetail(event.target.value)} />
+        </label>}
+        <PayoutFields orderId={order.id} value={payout} onChange={setPayout}/>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" disabled={action.pending} onClick={close}>Đóng</Button>
+          <Button size="sm" loading={action.pending} disabled={!reason || !validPayout(payout)} onClick={send}>Gửi yêu cầu</Button>
+        </div>
+      </div>)}
+  </section>;
+}
+
 export const OrderDetailModal: React.FC<{
   orderId: string;
   branchId?: string;
@@ -1094,7 +1734,9 @@ export const OrderDetailModal: React.FC<{
   const [returnInputError, setReturnInputError] = useState('');
   const [customerOfferings, setCustomerOfferings] = useState<OfferingRecord[]>([]);
   const [customerCart, setCustomerCart] = useState<Record<string, number>>({});
+  const [detailCustomerServiceFilter, setDetailCustomerServiceFilter] = useState<ServiceFilter>('all');
   const [customerRequestOpen, setCustomerRequestOpen] = useState(false);
+  const [orderRevision, setOrderRevision] = useState(0);
 
   useEffect(() => {
     if (!accountSession || accountSession.loading || !id) return;
@@ -1102,6 +1744,8 @@ export const OrderDetailModal: React.FC<{
     setLoading(true);
     setApiError('');
     setOrder(null);
+    setCustomerRequestOpen(false);
+    setCustomerCart({});
 
     if (role === 'Customer') {
       Promise.all([
@@ -1135,7 +1779,7 @@ export const OrderDetailModal: React.FC<{
         ? accountSession?.account?.staffBranchId || ''
         : requestedBranchId || '';
       if (!branchId) {
-        setApiError('Đang xác định chi nhánh của Order… Vui lòng chọn chi nhánh trên danh sách Order.');
+        setApiError('Đang xác định chi nhánh của đơn… Vui lòng chọn chi nhánh trên danh sách đơn.');
         setLoading(false);
         return () => controller.abort();
       }
@@ -1164,25 +1808,28 @@ export const OrderDetailModal: React.FC<{
         if (!controller.signal.aborted) setLoading(false);
       });
     } else {
-      setApiError('Bạn cần đăng nhập để xem Order.');
+      setApiError('Bạn cần đăng nhập để xem đơn.');
       setLoading(false);
     }
 
     return () => controller.abort();
-  }, [accountSession?.account?.staffBranchId, accountSession?.loading, id, requestedBranchId, role]);
+  }, [accountSession?.account?.staffBranchId, accountSession?.loading, id, requestedBranchId, role, orderRevision]);
 
   const isStaffOrAdmin = role === 'Staff' || role === 'Admin';
   const branchName = order ? nameOf(order.branchId) : '';
-  const remainingDue = order ? Math.max(0, order.totalDue - order.paidAmount) : 0;
+  const remainingDue = order && order.paymentStatus !== 'cancelled' ? Math.max(0, order.totalDue - order.paidAmount) : 0;
   const customerAvailableServices = customerOfferings
     .filter(offering => offering.availabilityStatus === 'available')
     .map(toService);
+  const visibleCustomerServices = customerAvailableServices.filter(service =>
+    detailCustomerServiceFilter === 'all'
+      || getServiceCategory(service.name, service.category) === detailCustomerServiceFilter);
   const customerCartTotal = customerAvailableServices.reduce((total, service) =>
     total + (customerCart[service.id] || 0) * (service.branchConfigs[order?.branchId || '']?.price || service.defaultPrice), 0);
 
   const requestCustomerServices = async () => {
     const selectedQuantities = Object.values(customerCart).filter(quantity => quantity > 0);
-    if (!order || selectedQuantities.length === 0 || selectedQuantities.some(quantity =>
+    if (!order || !canRequestCustomerServices(order) || selectedQuantities.length === 0 || selectedQuantities.some(quantity =>
       !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ORDER_QUANTITY)) {
       addToast('Vui lòng chọn ít nhất một dịch vụ.', 'warning');
       return;
@@ -1212,7 +1859,12 @@ export const OrderDetailModal: React.FC<{
         navigate(`/orders/${created.id}`);
       }
     } catch (error) {
-      setApiError(apiMessage(error));
+      if (error instanceof ApiError && error.status === 409) {
+        addToast('Không thể thêm dịch vụ. Đang tải lại trạng thái đơn hàng.', 'warning');
+        setOrderRevision(value => value + 1);
+      } else {
+        setApiError(apiMessage(error));
+      }
     } finally {
       setSaving(false);
     }
@@ -1246,22 +1898,17 @@ export const OrderDetailModal: React.FC<{
   };
 
   const collection = order?.collection;
-  const channelLabels: Record<string, string> = {
-    online: 'Trực tuyến',
-    cash: 'Tiền mặt',
-    bank_transfer: 'Chuyển khoản',
-  };
 
   return (
     <>
       <Modal
         open
         onClose={onClose}
-        size="xl" height="tall"
-        title={order ? `Chi tiết Order ${order.code}` : `Chi tiết Order #${id}`}
+        widthClass="max-w-7xl" height="tall"
+        title={order ? `Chi tiết đơn ${order.code}` : `Chi tiết đơn ORD-${id}`}
         description={
           order
-            ? `${branchName} · Khách hàng: ${order.customerName} (${order.customerPhone})`
+            ? `${branchName} · Khách hàng: ${order.customerName}${isStaffOrAdmin && order.customerPhone ? ' · ' + order.customerPhone : ''}`
             : undefined
         }
         footer={
@@ -1277,7 +1924,7 @@ export const OrderDetailModal: React.FC<{
                   Ghi thu tại quầy
                 </Button>
               )}
-              {order && role === 'Customer' && order.bookingId && (
+              {order && role === 'Customer' && canRequestCustomerServices(order) && (
                 <Button
                   variant={order.paymentStatus === 'unpaid' && !order.collectionUnverified ? 'secondary' : 'primary'}
                   size="sm"
@@ -1305,14 +1952,14 @@ export const OrderDetailModal: React.FC<{
         }
       >
         {loading ? (
-          <div className="p-6 text-sm text-ink-secondary">Đang tải chi tiết Order…</div>
+          <div className="p-6 text-sm text-ink-secondary">Đang tải chi tiết đơn…</div>
         ) : apiError && !order ? (
-          <InlineBanner tone="danger" title="Không thể mở Order" description={apiError} />
+          <InlineBanner tone="danger" title="Không thể mở đơn" description={apiError} />
         ) : !order ? (
-          <InlineBanner tone="warning" title="Không tìm thấy Order" description="Mã Order không tồn tại hoặc bạn không có quyền xem." />
+          <InlineBanner tone="warning" title="Không tìm thấy đơn" description="Mã đơn không tồn tại hoặc bạn không có quyền xem." />
         ) : (
           <div className="space-y-6">
-            {apiError && <InlineBanner tone="danger" title="Không thể cập nhật Order" description={apiError} />}
+            {apiError && <InlineBanner tone="danger" title="Không thể cập nhật đơn" description={apiError} />}
 
             {/* Header Status Strip */}
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1322,6 +1969,9 @@ export const OrderDetailModal: React.FC<{
                   <span className="text-xs font-semibold text-state-warning">Chờ xác minh khoản thu</span>
                 ) : (
                   <StatusBadge status={order.paymentStatus} />
+                )}
+                {orderGatewayLabel(order) && (
+                  <span className="text-xs font-semibold text-ink-secondary">{orderGatewayLabel(order)}</span>
                 )}
               </div>
               {isStaffOrAdmin && order.type !== 'main' && order.paymentStatus === 'unpaid' && !order.collectionUnverified && (
@@ -1380,16 +2030,17 @@ export const OrderDetailModal: React.FC<{
         </div>
 
         {/* Main 2-Col Body: Line Items + Totals/Timeline/Receipt */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(16rem,19rem)] print:block">
           {/* Left 8 Cols: Line Items & Fulfillment Actions */}
-          <div className="lg:col-span-8 space-y-6">
+          <div className="min-w-0 space-y-6">
             <section className="card-surface overflow-hidden">
-              <div className="px-5 py-4 border-b border-line flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-4">
                 <h2 className="text-base font-semibold text-ink">Chi tiết các khoản mục & Trạng thái phục vụ</h2>
                 <span className="text-xs text-ink-secondary num-tabular">{order.items.length} khoản mục</span>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
+              <div role="region" aria-label="Khoản mục đơn hàng" tabIndex={0}
+                className="max-w-full overflow-x-auto overscroll-x-contain focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-brand print:overflow-visible">
+                <table className={`w-full border-collapse text-left print:min-w-0 ${isStaffOrAdmin ? 'min-w-[48rem]' : 'min-w-[36rem]'}`}>
                   <thead>
                     <tr className="bg-surface-muted border-b border-line text-xs font-semibold text-ink-secondary">
                       <th className="py-3 px-4">Khoản mục</th>
@@ -1397,34 +2048,40 @@ export const OrderDetailModal: React.FC<{
                       <th className="py-3 px-4 text-right">Đơn giá</th>
                       <th className="py-3 px-4 text-right">Thành tiền</th>
                       <th className="py-3 px-4">Trạng thái phục vụ</th>
-                      {isStaffOrAdmin && <th className="py-3 px-4 text-right no-print">Xử lý tại sân</th>}
+                      {isStaffOrAdmin && <th className="w-40 whitespace-nowrap py-3 px-4 text-right no-print">Xử lý tại sân</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line text-sm">
                     {order.items.map((item) => (
                       <tr key={item.id}>
                         <td className="py-3.5 px-4">
-                          <p className="font-semibold text-ink">{item.name}</p>
-                          {item.type === 'rent' && typeof item.returnedQuantity === 'number' && (
-                            <p className="text-xs text-ink-secondary num-tabular mt-0.5">
-                              Đã trả: <strong>{item.returnedQuantity}/{item.quantity}</strong> ({item.unit})
-                            </p>
-                          )}
+                          <div className="flex items-center gap-2.5">
+                            <img src={getServiceImage(item.name, item.type, item.imageUrl)} alt=""
+                              className="h-9 w-9 shrink-0 rounded-md border border-line bg-white object-contain p-1"/>
+                            <div>
+                              <p className="font-semibold text-ink">{item.name}</p>
+                              {item.type === 'rent' && typeof item.returnedQuantity === 'number' && (
+                                <p className="text-xs text-ink-secondary num-tabular mt-0.5">
+                                  Đã trả: <strong>{item.returnedQuantity}/{item.quantity}</strong> ({item.unit})
+                                </p>
+                              )}
+                            </div>
+                          </div>
                         </td>
                         <td className="py-3.5 px-4 text-center num-tabular">
                           {item.quantity} {item.unit}
                         </td>
-                        <td className="py-3.5 px-4 text-right num-tabular text-ink-secondary">
+                        <td className="whitespace-nowrap py-3.5 px-4 text-right num-tabular text-ink-secondary">
                           {formatVND(item.unitPrice)}
                         </td>
-                        <td className="py-3.5 px-4 text-right font-semibold num-tabular text-ink">
+                        <td className="whitespace-nowrap py-3.5 px-4 text-right font-semibold num-tabular text-ink">
                           {formatVND(item.subtotal)}
                         </td>
-                        <td className="py-3.5 px-4">
+                        <td className="whitespace-nowrap py-3.5 px-4">
                           <StatusBadge status={item.fulfillmentStatus} size="sm" />
                         </td>
                         {isStaffOrAdmin && (
-                          <td className="py-3.5 px-4 text-right no-print">
+                          <td className="whitespace-nowrap py-3.5 px-4 text-right no-print">
                             {item.fulfillmentStatus === 'pending_confirm' && (
                               <Button
                                 size="sm"
@@ -1504,7 +2161,7 @@ export const OrderDetailModal: React.FC<{
                 <div>
                   <span className="text-ink-secondary block">Phương thức</span>
                   <strong className="text-ink">
-                    {collection.channel ? channelLabels[collection.channel] ?? collection.channel : 'Chưa ghi nhận'}
+                    {orderGatewayLabel(order) || 'Chưa ghi nhận'}
                   </strong>
                 </div>
                 <div>
@@ -1520,7 +2177,7 @@ export const OrderDetailModal: React.FC<{
           </div>
 
           {/* Right 4 Cols: Totals Summary + Apply Voucher + Financial Timeline */}
-          <div className="lg:col-span-4 space-y-6">
+          <div className="min-w-0 space-y-6">
             <section className="card-surface p-5 space-y-4">
               <h2 className="text-base font-semibold text-ink">Tổng kết thanh toán</h2>
               <div className="space-y-2.5 text-sm num-tabular">
@@ -1530,36 +2187,40 @@ export const OrderDetailModal: React.FC<{
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-ink-secondary">Voucher giảm giá</span>
-                  {order.voucherCode ? (
+                  {order.voucherDiscount > 0 ? (
                     <span className="text-state-success font-semibold">
-                      −{formatVND(order.voucherDiscount)} ({order.voucherCode})
+                      −{formatVND(order.voucherDiscount)}
                     </span>
                   ) : (
                     <span className="text-ink-secondary">0 đ</span>
                   )}
                 </div>
                 <div className="pt-3 border-t border-line flex justify-between items-baseline">
-                  <span className="font-semibold text-ink">Tổng phải thu</span>
+                  <span className="font-semibold text-ink">Giá trị đơn</span>
                   <span className="text-xl font-bold text-brand">{formatVND(order.totalDue)}</span>
                 </div>
               </div>
             </section>
 
             <section className="card-surface p-5 space-y-4">
-              <h2 className="text-base font-semibold text-ink">Lịch sử Thu & Hoàn tiền</h2>
-              {order.events.length === 0 ? (
-                <p className="text-xs text-ink-secondary">API Order hiện chưa cung cấp lịch sử giao dịch thu hoặc hoàn.</p>
-              ) : (
-                <Timeline
-                  items={order.events.map((ev) => ({
-                    time: ev.time,
-                    title: `${ev.kind === 'refund' ? 'Hoàn tiền' : 'Thu tiền'}: ${formatVND(ev.amount)} (${ev.method})`,
-                    subtitle: `Mã tham chiếu: ${ev.referenceCode} · ${ev.actor}`,
-                    tone: ev.kind === 'refund' ? 'warning' : 'brand',
-                  }))}
-                />
-              )}
+              <h2 className="text-base font-semibold text-ink">Thông tin thu và hoàn tiền</h2>
+              {collection ? <div className="space-y-2 text-sm">
+                <p>Đã thu <strong>{formatVND(order.paidAmount)}</strong> · {orderGatewayLabel(order) || 'Chưa rõ phương thức'}</p>
+                <p className="text-xs text-ink-secondary">
+                  {new Date(`${collection.recordedAt}Z`).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
+                  {role !== 'Customer' && <> · Giao dịch #{collection.financialTransactionId}</>}
+                </p>
+                <p>Tổng đã hoàn <strong>{formatVND(order.refundedAmount)}</strong></p>
+              </div> : <p className="text-sm text-ink-secondary">
+                {order.collectionUnverified ? 'Chưa xác minh được khoản thu.' : 'Chưa ghi nhận khoản thu.'}
+              </p>}
             </section>
+            {role === 'Customer' && collection && <CustomerRefunds key={order.id} order={order} onRefund={amount => {
+              const updated: LiveOrder = { ...order, refundedAmount: amount, collection: { ...collection, refundedAmount: amount },
+                paymentStatus: amount >= order.paidAmount ? 'refunded' : 'partially_refunded' };
+              setOrder(updated);
+              onOrderUpdated?.(updated);
+            }} />}
           </div>
         </div>
           </div>
@@ -1567,7 +2228,7 @@ export const OrderDetailModal: React.FC<{
       </Modal>
 
       {/* Sub-Modal: Yêu cầu dịch vụ bổ sung */}
-      {order && (
+      {order?.canRequestServices && role === 'Customer' && (
         <Modal
           open={customerRequestOpen}
           onClose={() => setCustomerRequestOpen(false)}
@@ -1583,16 +2244,24 @@ export const OrderDetailModal: React.FC<{
             </>
           }
         >
+          {apiError && <InlineBanner tone="danger" title="Không thể thêm dịch vụ" description={apiError} />}
+          <ServiceCategoryTabs value={detailCustomerServiceFilter} onChange={setDetailCustomerServiceFilter}/>
           {customerAvailableServices.length === 0 ? (
             <p className="text-sm text-ink-secondary">Chi nhánh hiện chưa có dịch vụ khả dụng.</p>
-          ) : customerAvailableServices.map(service => {
+          ) : visibleCustomerServices.length === 0 ? (
+            <p className="text-sm text-ink-secondary">Không có dịch vụ trong nhóm này.</p>
+          ) : visibleCustomerServices.map(service => {
             const quantity = customerCart[service.id] || 0;
             const price = service.branchConfigs[order.branchId]?.price || service.defaultPrice;
             return (
               <div key={service.id} className="flex items-center justify-between gap-3 rounded-control border border-line p-3">
-                <div>
-                  <p className="text-sm font-semibold text-ink">{service.name}</p>
-                  <p className="text-xs text-ink-secondary">{formatVND(price)} / {service.unit}</p>
+                <div className="flex min-w-0 items-center gap-3">
+                  <img src={getServiceImage(service.name, service.category, service.imageUrl)} alt=""
+                    className="h-14 w-14 shrink-0 rounded-lg border border-line bg-white object-contain p-1"/>
+                  <div>
+                    <p className="text-sm font-semibold text-ink">{service.name}</p>
+                    <p className="text-xs text-ink-secondary">{formatVND(price)} / {service.unit}</p>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <button

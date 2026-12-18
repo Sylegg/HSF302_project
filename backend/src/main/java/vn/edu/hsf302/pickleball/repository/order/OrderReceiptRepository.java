@@ -17,7 +17,12 @@ public class OrderReceiptRepository {
     public Optional<OrderCollectionView> findVerifiedCollection(long orderId) {
         return sql.query("""
                 SELECT receipt.financial_transaction_id, receipt.amount_observed, receipt.currency,
-                       receipt.recorded_at, attempt.channel,
+                       receipt.recorded_at,
+                       CASE
+                         WHEN receipt.provider_scope = 'zalopay' THEN 'zalopay'
+                         WHEN receipt.provider_scope = 'vnpay' THEN 'vnpay'
+                         ELSE attempt.channel
+                       END AS channel,
                        COALESCE((SELECT SUM(refund.amount_observed)
                            FROM dbo.financial_transaction refund
                            WHERE refund.original_collection_id = receipt.financial_transaction_id

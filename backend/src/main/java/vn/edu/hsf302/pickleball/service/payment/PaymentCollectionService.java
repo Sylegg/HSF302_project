@@ -24,6 +24,8 @@ import vn.edu.hsf302.pickleball.service.booking.BookingService;
 import vn.edu.hsf302.pickleball.service.order.OrderPaymentPort;
 import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway;
 import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.AttemptDescriptor;
+import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayGateway;
+import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayReferences;
 
 /** UC-025 start and status, UC-026 collection at the venue. */
 @Service
@@ -82,6 +84,7 @@ public class PaymentCollectionService {
         if (previous.isPresent()) {
             AttemptRow attempt = previous.get();
             if (!PaymentChannel.ONLINE.code().equals(attempt.channel())) throw ContractException.idempotencyConflict();
+            rejectZaloPayAttempt(attempt);
             return new Started(startView(attempt, order, hold, clientIp, bankCode), false);
         }
 
@@ -103,8 +106,10 @@ public class PaymentCollectionService {
         if (order.amountDue().stripTrailingZeros().scale() > 2) {
             throw ContractException.validation("Số tiền phải trả không hợp lệ cho cổng thanh toán.");
         }
-        if (ledger.hasLivePendingOnlineAttempt(orderId, ledger.nowUtc().minus(ONLINE_WINDOW))) {
-            throw ContractException.stateConflict("Order đang có giao dịch online chưa kết thúc. Vui lòng dùng lại liên kết cũ hoặc chờ hết hạn.");
+        var pending = ledger.findLivePendingOnlineAttempt(orderId, ledger.nowUtc().minus(ONLINE_WINDOW));
+        if (pending.isPresent()) {
+            rejectZaloPayAttempt(pending.get());
+            return new Started(startView(pending.get(), order, hold, clientIp, bankCode), false);
         }
         long attemptId = ledger.insertAttempt(orderId, PaymentChannel.ONLINE.code(), order.amountDue(), reference, "pending");
         ledger.setProviderReference(attemptId, referencePrefix + attemptId);
@@ -112,11 +117,84 @@ public class PaymentCollectionService {
         return new Started(startView(attempt, order, hold, clientIp, bankCode), true);
     }
 
+    public record ReservedZaloPayAttempt(AttemptRow attempt, boolean created) {}
+
+    /**
+     * Reserves a ZaloPay attempt and returns. {@link ZaloPayCheckoutService} calls the provider after this
+     * transaction commits, then {@link #ensureZaloPayHold} writes the unverified receipt before the order URL
+     * is returned. A live VNPay attempt blocks this, and {@link #startOnline} blocks a live ZaloPay attempt.
+     */
+    @Transactional
+    public ReservedZaloPayAttempt reserveZaloPayAttempt(Actor actor, long orderId, PaymentAttemptRequest request) {
+        if (actor == null || !"customer".equals(actor.role())) {
+            throw new AccessDeniedException("Chỉ Customer thanh toán online cho Order của mình.");
+        }
+        if (request == null) throw ContractException.invalidRequest("Thiếu nội dung yêu cầu thanh toán.");
+        String reference = reference(request.requestReference());
+        OrderRow order = ledger.findOrder(orderId).orElseThrow(ContractException::notFound);
+        if (!Objects.equals(order.customerAccountId(), actor.accountId())) throw ContractException.notFound();
+
+        var locked = order.principal() ? bookings.lock(order.bookingId(), List.of()) : null;
+        order = ledger.lockOrder(orderId).orElseThrow(ContractException::notFound);
+        var hold = locked == null ? null : ledger.holdState(order.bookingId(), locked.decision().nowUtc());
+
+        var previous = ledger.findAttempt(orderId, reference);
+        if (previous.isPresent()) {
+            AttemptRow attempt = previous.get();
+            if (!PaymentChannel.ONLINE.code().equals(attempt.channel())
+                    || !ZaloPayReferences.owns(attempt.providerReference())) {
+                throw ContractException.idempotencyConflict();
+            }
+            return new ReservedZaloPayAttempt(attempt, false);
+        }
+        if (!order.awaitingCollection() || ledger.collectionOf(orderId).isPresent()) {
+            throw ContractException.stateConflict("Order không ở trạng thái chờ thu.");
+        }
+        if (hold != null) {
+            if (!"online".equals(hold.collectionMode())) {
+                throw ContractException.stateConflict("Booking này thanh toán tại sân.");
+            }
+            if (!hold.onlineHoldValid()) {
+                throw ContractException.conflict("HOLD_EXPIRED", "Đã hết thời gian giữ sân. Vui lòng đặt lại.");
+            }
+        }
+        orderPayments.getPayableSnapshot(orderId);
+        if (!"VND".equals(order.currency()) || order.amountDue().signum() <= 0) {
+            throw ContractException.validation("Order không có số tiền VND hợp lệ để thanh toán online.");
+        }
+        if (order.amountDue().stripTrailingZeros().scale() > 0) {
+            throw ContractException.validation("ZaloPay chỉ nhận số tiền VND nguyên đồng.");
+        }
+        var pending = ledger.findLivePendingOnlineAttempt(orderId, ledger.nowUtc().minus(ONLINE_WINDOW));
+        if (pending.isPresent()) {
+            AttemptRow attempt = pending.get();
+            if (!ZaloPayReferences.owns(attempt.providerReference())) {
+                throw ContractException.stateConflict(
+                        "Đơn đang chờ thanh toán VNPay. Hãy tiếp tục trên VNPay hoặc đợi phiên hết hạn.");
+            }
+            return new ReservedZaloPayAttempt(attempt, false);
+        }
+        long attemptId = ledger.insertAttempt(orderId, PaymentChannel.ONLINE.code(), order.amountDue(), reference, "pending");
+        ledger.setProviderReference(attemptId, ZaloPayReferences.appTransId(orderId, attemptId));
+        return new ReservedZaloPayAttempt(ledger.findAttemptById(attemptId).orElseThrow(), true);
+    }
+
+    /** Unverified receipt stored before order_url is returned. Settlement promotes it when ZaloPay confirms. */
+    @Transactional
+    public void ensureZaloPayHold(AttemptRow attempt) {
+        ledger.lockAttempt(attempt.attemptId()).orElseThrow(ContractException::notFound);
+        if (ledger.receiptOfAttempt(attempt.attemptId()).isPresent()) return;
+        ledger.insertReceipt(attempt.attemptId(), attempt.orderId(), ZaloPayGateway.SCOPE, null,
+                attempt.requestedAmount(), "VND", "unverified", "not_required",
+                "zalopay:create:" + attempt.providerReference(), null);
+    }
+
     @Transactional(readOnly = true)
     public PaymentStatusView readStatus(Actor actor, Long branchId, long orderId) {
         OrderRow order = ledger.findOrder(orderId).orElseThrow(ContractException::notFound);
         requireAccess(actor, branchId, order);
-        String attemptStatus = ledger.latestAttempt(orderId).map(AttemptRow::status).orElse(null);
+        var latest = ledger.latestAttempt(orderId);
+        String attemptStatus = latest.map(AttemptRow::status).orElse(null);
         String bookingStatus = null;
         Instant holdExpiresAt = null;
         if (order.bookingId() != null) {
@@ -127,7 +205,14 @@ public class PaymentCollectionService {
         }
         return new PaymentStatusView(Long.toString(orderId), order.orderStatus(),
                 ledger.collectionOf(orderId).isPresent() ? "collected" : "uncollected", attemptStatus, bookingStatus,
-                holdExpiresAt);
+                holdExpiresAt, latest.map(PaymentCollectionService::onlineProvider).orElse(null));
+    }
+
+    /** Latest attempt reference decides the label. A ZaloPay id is {@code yyMMdd_ZP...}; every other live reference is VNPay. */
+    private static String onlineProvider(AttemptRow attempt) {
+        String reference = attempt.providerReference();
+        if (reference == null || reference.isBlank()) return null;
+        return ZaloPayReferences.owns(reference) ? "zalopay" : "vnpay";
     }
 
     // ------------------------------------------------------------------ UC-026
@@ -217,6 +302,13 @@ public class PaymentCollectionService {
                 || ("staff".equals(actor.role()) && branchId.equals(actor.staffBranchId()));
         if (!operator) throw new AccessDeniedException("Không có quyền thao tác ở chi nhánh này.");
         if (order.branchId() != branchId) throw ContractException.notFound();
+    }
+
+    private static void rejectZaloPayAttempt(AttemptRow attempt) {
+        if (ZaloPayReferences.owns(attempt.providerReference())) {
+            throw ContractException.stateConflict(
+                    "Đơn đang chờ thanh toán ZaloPay. Hãy tiếp tục trên ZaloPay hoặc đợi phiên hết hạn.");
+        }
     }
 
     /** VNPay sandbox card methods. NCB opens the domestic test card; INTCARD opens international test cards. */

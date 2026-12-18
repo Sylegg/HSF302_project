@@ -71,11 +71,13 @@ export async function api<T>(path: string, method: Method = 'GET', data?: unknow
   if (method !== 'GET') {
     const csrf = await api<Csrf>('/auth/csrf', 'GET', undefined, signal);
     headers[csrf.headerName] = csrf.token;
-    if (data !== undefined) headers['Content-Type'] = 'application/json';
+    if (data !== undefined && !(data instanceof FormData)) headers['Content-Type'] = 'application/json';
   }
+  const body = data === undefined ? undefined
+    : data instanceof FormData ? data : JSON.stringify(data);
   const response = await fetch('/api/v1' + path, {
     method, headers, credentials: 'same-origin', signal,
-    body: data === undefined ? undefined : JSON.stringify(data),
+    body,
   });
   if (!response.ok) {
     const problem: Problem | undefined = response.headers.get('content-type')?.includes('application/problem+json')
@@ -100,14 +102,14 @@ export type Account = {
   displayName: string;
   email: string;
   phone: string;
-  role: 'admin' | 'staff' | 'customer';
+  role: 'admin' | 'staff' | 'customer' | 'coach';
   branchId?: Id;
   staffBranchId?: Id;
 };
 export type BranchOption = {branchId: Id; name: string};
 export type Active = 'active' | 'inactive';
 export type Hour = {isoWeekday: number; openTime: string; closeTime: string};
-export type Branch = BranchOption & { operatingStatus: Active; slots: Hour[] };
+export type Branch = BranchOption & { address?: string | null; operatingStatus: Active; slots: Hour[] };
 export type CourtType = {courtTypeId: Id; name: string; description?: string | null};
 export type Court = {courtId: Id; branchId: Id; courtTypeId: Id; courtCode: string; courtStatus: Active};
 export type PriceRule = {courtTypeId: Id; dayGroup: 'weekday' | 'weekend'; startTime: string; endTime: string;
@@ -123,7 +125,7 @@ export type PricingReadiness = {
 export type Service = {serviceId: Id; name: string; kind: 'rental' | 'sale'; unitLabel: string};
 export type Offering = {offeringId: Id; branchId: Id; serviceId: Id; unitPrice: Money;
   availabilityStatus: 'available' | 'unavailable'; serviceName?: string; serviceKind?: 'rental' | 'sale';
-  unitLabel?: string};
+  unitLabel?: string; imageUrl?: string | null};
 export type Maintenance = {maintenanceId: Id; courtIds: Id[]; startsAt: string; endsAt: string; status: string};
 export type ScheduleCourt = {courtId: Id; courtCode: string; courtTypeName: string; courtStatus: Active};
 export type ScheduleAllocation = {allocationId: Id; courtId: Id; startsAt: string; endsAt: string;
@@ -142,7 +144,7 @@ export type DayStartOption = {startTime: string; endTime: string; availableCourt
 export async function list<T>(path: string, signal: AbortSignal): Promise<T[]> {
   const rows: T[] = [];
   for (let page = 0; ; page++) {
-    const payload = await api<Page<T>>(`${path}?page=${page}&size=100`, 'GET', undefined, signal);
+    const payload = await api<Page<T>>(`${path}${path.includes('?') ? '&' : '?'}page=${page}&size=100`, 'GET', undefined, signal);
     rows.push(...payload.items);
     if (rows.length >= payload.totalItems || payload.items.length === 0) return rows;
   }

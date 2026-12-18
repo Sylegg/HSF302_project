@@ -47,5 +47,10 @@ public interface PaymentGateway {
     record RefundDescriptor(long refundId, String providerReference, String externalTransactionReference,
                             BigDecimal amount, boolean full, Instant originalRequestedAt, String createdBy) {}
 
-    record RefundResult(Outcome outcome, String externalReference, BigDecimal amount, String evidenceRef) {}
+    record RefundResult(Outcome outcome, String externalReference, BigDecimal amount, String evidenceRef,
+                        String notice) {
+        public RefundResult(Outcome outcome, String externalReference, BigDecimal amount, String evidenceRef) {
+            this(outcome, externalReference, amount, evidenceRef, null);
+        }
+    }
 }

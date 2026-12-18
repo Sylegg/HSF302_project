@@ -54,6 +54,7 @@ public final class OrderApi {
             Long id,
             String itemKind,
             Long branchServiceOfferingId,
+            String serviceName,
             Long coachReservationId,
             BigDecimal quantity,
             BigDecimal unitPrice,
@@ -63,7 +64,8 @@ public final class OrderApi {
             Long confirmedByAccountId,
             LocalDateTime servedAt,
             BigDecimal returnedQuantity,
-            LocalDateTime returnedAt
+            LocalDateTime returnedAt,
+            String imageUrl
     ) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -71,10 +73,14 @@ public final class OrderApi {
             Long id,
             Long branchId,
             Long bookingId,
+            boolean canRequestServices,
             Long customerAccountId,
             Long createdByAccountId,
             String serviceGuestName,
             String serviceGuestPhone,
+            String customerName,
+            String customerPhone,
+            BigDecimal voucherDiscount,
             String orderKind,
             String orderStatus,
             BigDecimal amountDue,

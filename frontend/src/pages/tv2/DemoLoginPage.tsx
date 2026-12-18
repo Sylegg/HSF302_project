@@ -42,6 +42,7 @@ export default function DemoLoginPage() {
     setError('');
     try {
       const account = await login(identifier, password);
+      if(account.role==='coach'){navigate('/coach',{replace:true});return;}
       const target = account.role === 'customer' && typeof registrationTournamentId === 'string'
         ? `/tournaments/${encodeURIComponent(registrationTournamentId)}`
         : (fromTournament ? tournamentDestinations : destinations)[account.role];

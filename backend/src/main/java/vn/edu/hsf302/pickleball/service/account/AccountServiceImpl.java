@@ -165,6 +165,28 @@ public class AccountServiceImpl implements AccountService {
         return toChallengeView(email, PURPOSE_REGISTRATION, expiresAt, otp);
     }
 
+    @Transactional
+    public OtpChallengeView provisionCoach(long coachId, RegisterRequest request) {
+        if (accountRepository.activeCoach(coachId) != 1) throw ContractException.notFound();
+        String phone = normalizePhone(request.phone());
+        String email = normalizeEmail(request.email());
+        validatePassword(request.password());
+        var coach = Account.pendingCoach(normalizeName(request.name()), phone, email,
+                passwordEncoder.encode(request.password()), coachId);
+        try {
+            accountRepository.saveAndFlush(coach);
+        } catch (org.springframework.dao.DataIntegrityViolationException collision) {
+            throw ContractException.stateConflict("HLV hoặc thông tin đăng nhập đã được liên kết.");
+        }
+        LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS);
+        String otp = generateOtp();
+        var verification = AccountVerification.issue(coach.getId(), email, PURPOSE_REGISTRATION,
+                hashOtp(otp), now, now.plus(OTP_TTL));
+        verificationRepository.save(verification);
+        sendOtpEmail(email, PURPOSE_REGISTRATION, otp, coach.getDisplayName());
+        return toChallengeView(email, PURPOSE_REGISTRATION, now.plus(OTP_TTL), otp);
+    }
+
     private boolean isPendingRegistration(Account account) {
         return "customer".equals(account.getRole()) && "pending_verification".equals(account.getStatus());
     }
@@ -198,7 +220,8 @@ public class AccountServiceImpl implements AccountService {
 
     private Account pendingAccountForOtp(String email, AccountVerification verification) {
         return accountRepository.findByEmail(email)
-                .filter(this::isPendingRegistration)
+                .filter(a -> isPendingRegistration(a) || ("coach".equals(a.getRole())
+                        && "pending_verification".equals(a.getStatus()) && a.getCoachId() != null))
                 .filter(account -> Objects.equals(account.getId(), verification.getAccountId()))
                 .orElseThrow(() -> ContractException.validation("Không tìm thấy yêu cầu OTP đăng ký cho email này."));
     }
@@ -299,8 +322,10 @@ public class AccountServiceImpl implements AccountService {
     @Override
     @Transactional(readOnly = true)
     public List<AccountView> listManagedAccounts() {
+        var stats = new java.util.HashMap<Long, AccountRepository.CustomerStats>();
+        accountRepository.customerStats().forEach(row -> stats.put(row.getAccountId(), row));
         return accountRepository.findAll(Sort.by(Sort.Direction.DESC, "id")).stream()
-                .map(this::toView)
+                .map(account -> toView(account, stats.get(account.getId())))
                 .toList();
     }
 
@@ -375,7 +400,7 @@ public class AccountServiceImpl implements AccountService {
         if ("admin".equals(account.getRole())) {
             throw ContractException.stateConflict("Không thể thay đổi trạng thái tài khoản Admin tại đây.");
         }
-        if ("customer".equals(account.getRole())
+        if (("customer".equals(account.getRole()) || "coach".equals(account.getRole()))
                 && ("pending_verification".equals(account.getStatus()) || account.getEmailVerifiedAt() == null)) {
             throw ContractException.stateConflict("Customer phải xác minh email trước khi mở khóa.");
         }
@@ -479,6 +504,10 @@ public class AccountServiceImpl implements AccountService {
     }
 
     private AccountView toView(Account account) {
+        return toView(account, null);
+    }
+
+    private AccountView toView(Account account, AccountRepository.CustomerStats stats) {
         return new AccountView(
                 account.getId(),
                 account.getDisplayName(),
@@ -487,7 +516,9 @@ public class AccountServiceImpl implements AccountService {
                 account.getPhone(),
                 account.getEmail(),
                 account.getStatus(),
-                account.getEmailVerifiedAt()
+                account.getEmailVerifiedAt(),
+                stats == null ? null : stats.getPoints(),
+                stats == null ? null : stats.getBookings()
         );
     }
 
