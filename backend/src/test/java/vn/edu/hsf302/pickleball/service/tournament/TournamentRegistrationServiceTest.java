@@ -34,7 +34,13 @@ class TournamentRegistrationServiceTest {
 
         assertThat(service.registerTeam(customer, 8L, request)).isEqualTo(confirmed);
         when(teams.findRegistration(8L, 3L)).thenReturn(Optional.of(confirmed));
-        assertThat(service.readOwnRegistration(customer, 8L)).isEqualTo(confirmed);
+        assertThat(service.readOwnRegistration(customer, 8L)).contains(confirmed);
+    }
+
+    @Test
+    void returnsEmptyWhenTheCustomerHasNoRegistration() {
+        when(teams.findRegistration(8L, 3L)).thenReturn(Optional.empty());
+        assertThat(service.readOwnRegistration(customer, 8L)).isEmpty();
     }
 
     /** Kiểm tra mỗi Customer chỉ thuộc một đội trong giải. */
@@ -54,7 +60,7 @@ class TournamentRegistrationServiceTest {
         when(tournaments.countOccupiedTeamSlots(8L)).thenReturn(2L);
 
         assertThatThrownBy(() -> service.registerTeam(customer, 8L, request))
-                .isInstanceOf(ContractException.class).hasMessageContaining("đã đủ số đội");
+                .isInstanceOf(ContractException.class).hasMessageContaining("Không còn suất đăng ký");
     }
 
     /** Kiểm tra người gửi phải thuộc chính đội đăng ký. */
@@ -65,6 +71,55 @@ class TournamentRegistrationServiceTest {
         assertThatThrownBy(() -> service.registerTeam(customer, 8L, otherTeam))
                 .isInstanceOf(ContractException.class).hasMessageContaining("tài khoản của bạn");
         verifyNoInteractions(tournaments, teams);
+    }
+
+    /** Kiểm tra người gửi có thể đăng ký hộ hai hội viên khác. */
+    @Test
+    void registersTwoOtherCustomersByPhone() {
+        prepareOpenTournament();
+        when(teams.findCustomerIdByPhone("0901234567")).thenReturn(Optional.of(4L));
+        when(teams.findCustomerIdByPhone("0901234568")).thenReturn(Optional.of(5L));
+        when(teams.lockActiveCustomer(5L)).thenReturn(true);
+        var confirmed = new TeamRegistrationView(1, "confirmed");
+        when(teams.insertConfirmed(8L, 3L, 4L, "An", 5L, "Bình", "Đội đôi")).thenReturn(confirmed);
+        var proxy = new TeamRequest("Đội đôi", null, List.of(
+                new TeamRequest.Member("An", "090 123 4567"),
+                new TeamRequest.Member("Bình", "0901234568")));
+
+        assertThat(service.registerTeam(customer, 8L, proxy)).isEqualTo(confirmed);
+        when(teams.findSubmittedRegistration(8L, 3L)).thenReturn(Optional.of(confirmed));
+        assertThat(service.readOwnRegistration(customer, 8L)).contains(confirmed);
+    }
+
+    @Test
+    void confirmsTeamUsingTheRegisteredPhoneOfThePartner() {
+        prepareOpenTournament();
+        var phoneRequest = new TeamRequest("Đội đôi", null, null, "090 123 4567");
+        var confirmed = new TeamRegistrationView(1, "confirmed");
+        when(teams.findCustomerIdByPhone("0901234567")).thenReturn(Optional.of(4L));
+        when(teams.insertConfirmed(8L, 3L, 4L, "Đội đôi")).thenReturn(confirmed);
+
+        assertThat(service.registerTeam(customer, 8L, phoneRequest)).isEqualTo(confirmed);
+    }
+
+    @Test
+    void rejectsTheAuthenticatedCustomersOwnPhone() {
+        prepareOpenTournament();
+        when(teams.findCustomerIdByPhone("0901234567")).thenReturn(Optional.of(3L));
+        var phoneRequest = new TeamRequest(null, null, null, "0901234567");
+
+        assertThatThrownBy(() -> service.registerTeam(customer, 8L, phoneRequest))
+                .isInstanceOf(ContractException.class).hasMessageContaining("phải khác số của bạn");
+    }
+
+    @Test
+    void rejectsPhoneThatDoesNotBelongToAnActiveCustomer() {
+        prepareOpenTournament();
+        when(teams.findCustomerIdByPhone("0901234567")).thenReturn(Optional.empty());
+        var phoneRequest = new TeamRequest(null, null, null, "0901234567");
+
+        assertThatThrownBy(() -> service.registerTeam(customer, 8L, phoneRequest))
+                .isInstanceOf(ContractException.class).hasMessageContaining("Không tìm thấy đồng đội");
     }
 
     /** Chuẩn bị một giải đang mở với hai tài khoản hợp lệ. */

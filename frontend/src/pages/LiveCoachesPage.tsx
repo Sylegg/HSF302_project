@@ -9,6 +9,7 @@ import { Button, SelectInput, TextInput } from '../components/ui/Primitives';
 import { Access, DataPanel, Notice, useList, useWrite } from './tv2/Shared';
 import { OperatorBranch } from './tv2/Operations';
 import { WeeklyAvailabilityEditor, weekdays } from './WeeklyAvailabilityEditor';
+import { AvatarEditor } from './CoachPortalPage';
 
 type Profile = {
   coachId: string; name: string; coachStatus: 'active' | 'inactive'; hourlyPrice: string; sharePct?: number;
@@ -112,7 +113,7 @@ function Coaches({ branch, admin }: { branch: string; admin: boolean }) {
       {!adding && coach && <WeeklyAvailabilityEditor key={branch + ':' + coach.coachId}
         initialSlots={coach.slots} title={'Lịch khả dụng của ' + coach.name}
         onSave={slots => api(opsBranch(branch) + '/coaches/' + coach.coachId + '/availability', 'PUT', { slots })}
-        onSaved={() => finish(coach.coachId, 'Đã lưu lịch rảnh.')}/>}
+        onSaved={profiles.refresh}/>}
     </DataPanel>
   </div>;
 }

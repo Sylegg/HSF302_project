@@ -70,13 +70,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   } = useApp();
 
   const session = useOptionalFoundationSession();
+  const identity = useAccountSession();
   const { branchId: scopedBranchId, nameOf } = useBranchScope();
   const account = identity?.account?.role === 'admin' ? identity.account : session?.account;
   const livePage = session !== null || account?.role === 'admin';
   const location = useLocation();
   const pathname = location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
   const labels = {admin: 'Admin', staff: 'Staff', customer: 'Customer'} as const;
-  const role: UserRole = account ? labels[account.role] : demoRole;
+  const role: UserRole = account && account.role !== 'coach' ? labels[account.role] : demoRole;
   const navigate = useNavigate();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);

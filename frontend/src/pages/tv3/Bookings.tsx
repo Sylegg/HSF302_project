@@ -761,7 +761,6 @@ export function CoachItinerary({booking,endCoach,swap}:{booking:Booking;swap?:Sw
     </div>}
   </section>;
 }
-}
 
 function BookingPriceSummary({ booking }: { booking: Booking }) {
   const summary = booking.priceSummary;

@@ -3,6 +3,7 @@ package vn.edu.hsf302.pickleball.controller.tournament;
 import static vn.edu.hsf302.pickleball.support.VenueValidation.id;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,15 +16,18 @@ import vn.edu.hsf302.pickleball.config.AccountPrincipal;
 import vn.edu.hsf302.pickleball.dto.tournament.TeamRegistrationView;
 import vn.edu.hsf302.pickleball.dto.tournament.TeamRequest;
 import vn.edu.hsf302.pickleball.service.tournament.TournamentRegistrationService;
+import vn.edu.hsf302.pickleball.service.tournament.TournamentService;
 
 @RestController
 @RequestMapping("/api/v1/tournaments/{tournamentId}")
 class TournamentRegistrationController {
     private final TournamentRegistrationService service;
+    private final TournamentService tournaments;
 
     /** Khởi tạo controller đăng ký đội. */
-    TournamentRegistrationController(TournamentRegistrationService service) {
+    TournamentRegistrationController(TournamentRegistrationService service, TournamentService tournaments) {
         this.service = service;
+        this.tournaments = tournaments;
     }
 
     /** Gửi đăng ký đội đôi. */
@@ -36,8 +40,15 @@ class TournamentRegistrationController {
 
     /** Đọc kết quả đăng ký đội của Customer. */
     @GetMapping("/team-registration")
-    TeamRegistrationView ownRegistration(@AuthenticationPrincipal AccountPrincipal principal,
+    ResponseEntity<TeamRegistrationView> ownRegistration(@AuthenticationPrincipal AccountPrincipal principal,
             @PathVariable String tournamentId) {
-        return service.readOwnRegistration(principal.actor(), id(tournamentId));
+        var actor = principal.actor();
+        long tournament = id(tournamentId);
+        var registration = service.readOwnRegistration(actor, tournament);
+        if (registration.isPresent()) {
+            return ResponseEntity.ok(registration.get());
+        }
+        tournaments.readPublished(actor, tournament);
+        return ResponseEntity.noContent().build();
     }
 }

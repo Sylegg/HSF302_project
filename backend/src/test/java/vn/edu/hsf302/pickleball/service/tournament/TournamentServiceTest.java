@@ -65,6 +65,29 @@ class TournamentServiceTest {
         verifyNoInteractions(tournaments, branches);
     }
 
+    @Test
+    void rejectsCreatingOrUpdatingATournamentWithCapacityForOneTeam() {
+        var request = new TournamentRequest(null, null, 1, null);
+
+        for (Long id : new Long[] {null, 8L}) {
+            assertThatThrownBy(() -> service.saveTournament(admin, 5L, id, request))
+                    .isInstanceOf(ContractException.class)
+                    .hasMessageContaining("tối thiểu 2 đội");
+        }
+        verifyNoInteractions(tournaments, branches);
+    }
+
+    @Test
+    void rejectsPublishingALegacyDraftWithCapacityForOneTeam() {
+        var tournament = new Tournament(5L, 1L);
+        tournament.configure(null, null, 1, null);
+        when(tournaments.findForUpdate(8L, 5L)).thenReturn(Optional.of(tournament));
+
+        assertThatThrownBy(() -> service.publishTournament(admin, 5L, 8L))
+                .isInstanceOf(ContractException.class).hasMessageContaining("tối thiểu 2 đội");
+        assertThat(tournament.getStatus()).isEqualTo("draft");
+    }
+
     /** Kiểm tra hai mốc đăng ký tại độ chính xác lưu trữ. */
     @Test
     void registrationWindowMustRemainOrderedAtDatabasePrecision() {

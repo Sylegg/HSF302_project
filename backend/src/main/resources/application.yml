@@ -9,8 +9,8 @@ spring:
       max-request-size: 4MB
   datasource:
     url: "${DB_URL:jdbc:sqlserver://localhost:1433;databaseName=HSF302_Foundation_Dev;encrypt=true;trustServerCertificate=true}"
-    username: "${DB_USER:}"
-    password: "${DB_PASSWORD:}"
+    username: sa
+    password: sa
     hikari:
       connection-init-sql: >-
         SET ANSI_NULLS ON; SET ANSI_PADDING ON; SET ANSI_WARNINGS ON;

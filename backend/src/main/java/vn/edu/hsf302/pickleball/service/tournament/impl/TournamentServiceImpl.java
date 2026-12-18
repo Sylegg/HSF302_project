@@ -58,8 +58,8 @@ public class TournamentServiceImpl implements TournamentService {
         LocalDateTime end = utc(request.registrationEnd());
         Integer capacity = request.maxTeams();
         String prize = request.prizeDescription();
-        if (capacity == null || capacity < 1) {
-            throw ContractException.validation("Sức chứa phải là số đội dương.");
+        if (capacity == null || capacity < 2) {
+            throw ContractException.validation("Giải đấu phải có sức chứa tối thiểu 2 đội.");
         }
         if ((start == null) != (end == null) || (start != null && !start.isBefore(end))) {
             throw ContractException.validation("Cửa sổ đăng ký phải có đủ hai mốc và bắt đầu trước khi kết thúc.");
@@ -107,6 +107,9 @@ public class TournamentServiceImpl implements TournamentService {
             return view(tournament);
         }
         requireStatus(tournament, "draft");
+        if (tournament.getMaxTeams() < 2) {
+            throw ContractException.validation("Chỉnh sức chứa lên tối thiểu 2 đội trước khi công bố giải.");
+        }
         tournament.openRegistration();
         return view(tournament);
     }
