@@ -1,3 +1,4 @@
+import { phoneHint, phonePattern } from '../../utils/inputValidation';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -234,6 +235,7 @@ export const FieldWrapper: React.FC<FieldWrapperProps> = ({
 };
 
 export interface TextInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
+  inputRef?: React.Ref<HTMLInputElement>;
   label: string;
   endControl?: React.ReactNode;
   hint?: string;
@@ -243,6 +245,7 @@ export interface TextInputProps extends React.InputHTMLAttributes<HTMLInputEleme
 }
 
 export const TextInput: React.FC<TextInputProps> = ({
+  inputRef,
   label,
   endControl,
   hint,
@@ -256,8 +259,9 @@ export const TextInput: React.FC<TextInputProps> = ({
 }) => {
   const autoId = useId();
   const inputId = id || autoId;
+  const phone = rest.type === 'tel';
   return (
-    <FieldWrapper label={label} htmlFor={inputId} hint={hint} error={error} required={required} rightSlot={rightSlot}>
+    <FieldWrapper label={label} htmlFor={inputId} hint={hint ?? (phone ? phoneHint : undefined)} error={error} required={required} rightSlot={rightSlot}>
       <div className="relative">
         {leftIcon && (
           <span className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-secondary pointer-events-none">
@@ -265,6 +269,7 @@ export const TextInput: React.FC<TextInputProps> = ({
           </span>
         )}
         <input
+          ref={inputRef}
           id={inputId}
           required={required}
           aria-invalid={Boolean(error)}
@@ -277,6 +282,20 @@ export const TextInput: React.FC<TextInputProps> = ({
               : 'border-line hover:border-line-strong focus:border-brand'
           } ${className}`}
           {...rest}
+          {...(phone && {
+            inputMode: 'numeric' as const, maxLength: 10, pattern: phonePattern, title: phoneHint,
+            onPaste: (event: React.ClipboardEvent<HTMLInputElement>) => {
+              const pasted = event.clipboardData.getData('text');
+              const field = event.currentTarget;
+              const selected = (field.selectionEnd ?? 0) - (field.selectionStart ?? 0);
+              if (/[^0-9]/.test(pasted) || field.value.length - selected + pasted.length > 10) event.preventDefault();
+              rest.onPaste?.(event);
+            },
+            onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
+              event.currentTarget.value = event.currentTarget.value.replace(/[^0-9]/g, '');
+              rest.onChange?.(event);
+            },
+          })}
         />
         {endControl && <div className="absolute inset-y-0 right-0">{endControl}</div>}
       </div>

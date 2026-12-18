@@ -166,9 +166,10 @@ function ScheduleDay({schedule, branchId, date, navigate, refresh, timing, refre
 
   function openOperation(path: string, cell: ScheduleCell) {
     const allocation = cell.allocation;
-    if (!allocation && path === '/ops/bookings') {
+    if (!allocation) {
       const clickTime = backendTime(schedule.checkedAt, timing, performance.now());
-      if (walkInRestriction(cell, (clickTime - origin) / minute)) {
+      const elapsed = (clickTime - origin) / minute;
+      if (timeToMinutes(cell.time) <= elapsed || (path === '/ops/bookings' && walkInRestriction(cell, elapsed))) {
         setNow(performance.now());
         return;
       }
@@ -217,7 +218,7 @@ function ScheduleDay({schedule, branchId, date, navigate, refresh, timing, refre
             : selected.allocation.maintenanceReason}
         </p> : <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Button disabled={Boolean(walkInError)} onClick={() => openOperation('/ops/bookings', selected)}>Đặt khách Walk-in</Button>
-          <Button variant="secondary" leftIcon={<Wrench className="w-4 h-4" />}
+          <Button variant="secondary" disabled={timeToMinutes(selected.time) <= currentMinutes} leftIcon={<Wrench className="w-4 h-4" />}
             onClick={() => openOperation('/ops/maintenance', selected)}>Lập lịch bảo trì</Button>
           {walkInError && <p className="text-sm text-ink-secondary sm:col-span-2">{walkInError}</p>}
         </div>}

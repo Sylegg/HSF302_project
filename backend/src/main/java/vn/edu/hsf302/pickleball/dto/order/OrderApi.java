@@ -6,11 +6,13 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import vn.edu.hsf302.pickleball.support.PhoneValidation;
 
 public final class OrderApi {
 
@@ -28,18 +30,18 @@ public final class OrderApi {
     public record CreateAdditionalOrderRequest(
             @NotNull(message = "Booking là bắt buộc.") @Positive(message = "Booking không hợp lệ.") Long bookingId,
             Long customerAccountId,
-            @NotEmpty(message = "Đơn hàng phải có ít nhất một dịch vụ.") List<@Valid ServiceLineRequest> items
+            @NotEmpty(message = "Đơn hàng phải có ít nhất một dịch vụ.") List<@NotNull @Valid ServiceLineRequest> items
     ) {}
 
     public record CreateCustomerAdditionalOrderRequest(
-            @NotEmpty(message = "Đơn hàng phải có ít nhất một dịch vụ.") List<@Valid ServiceLineRequest> items
+            @NotEmpty(message = "Đơn hàng phải có ít nhất một dịch vụ.") List<@NotNull @Valid ServiceLineRequest> items
     ) {}
 
     public record CreateStandaloneOrderRequest(
             Long customerAccountId,
             @Size(max = 160, message = "Tên khách không được vượt quá 160 ký tự.") String guestName,
-            @Size(max = 32, message = "Số điện thoại khách không được vượt quá 32 ký tự.") String guestPhone,
-            @NotEmpty(message = "Đơn hàng phải có ít nhất một dịch vụ.") List<@Valid ServiceLineRequest> items
+            @Pattern(regexp = PhoneValidation.FORMAT, message = PhoneValidation.MESSAGE) String guestPhone,
+            @NotEmpty(message = "Đơn hàng phải có ít nhất một dịch vụ.") List<@NotNull @Valid ServiceLineRequest> items
     ) {}
 
     public record RecordRentalReturnRequest(

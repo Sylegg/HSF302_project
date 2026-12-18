@@ -393,7 +393,7 @@ function AccountForm({ coach, close, done }: { coach: Profile; close: () => void
     <form id="coach-account" onSubmit={submit}>
       <fieldset disabled={save.pending} className="min-w-0 space-y-4">
         <TextInput label="Tên hiển thị" name="name" autoFocus defaultValue={coach.name.slice(0,100)} minLength={2} maxLength={100} required/>
-        <TextInput label="Điện thoại" name="phone" type="tel" pattern="(0[0-9]{9}|\+[1-9][0-9]{1,14})" maxLength={32} required/>
+        <TextInput label="Điện thoại" name="phone" type="tel" required/>
         <TextInput label="Gmail của HLV" name="email" type="email" maxLength={150} required
           hint="Dùng để nhận thông báo nhắc lịch dạy trước 1 ngày."/>
         <TextInput label="Mật khẩu ban đầu" name="password" type="password" autoComplete="new-password"

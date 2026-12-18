@@ -11,22 +11,63 @@ import vn.edu.hsf302.pickleball.repository.booking.BookingHistoryRepository;
 import vn.edu.hsf302.pickleball.service.CourtSchedule;
 import vn.edu.hsf302.pickleball.service.booking.port.OrderBookingPort;
 import vn.edu.hsf302.pickleball.service.booking.port.LoyaltyEventPort;
+import vn.edu.hsf302.pickleball.repository.booking.BookingOperationsRepository;
+import vn.edu.hsf302.pickleball.repository.booking.BookingReadRepository;
+import vn.edu.hsf302.pickleball.repository.booking.BookingRequestRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 
+@SpringBootTest(properties = {
+        "spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=none",
+        "booking.simulated-payment.enabled=true",
+        "REFUND_PAYOUT_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "spring.datasource.url=${DB_TEST_URL}",
+        "spring.datasource.username=${DB_TEST_USER:}",
+        "spring.datasource.password=${DB_TEST_PASSWORD:}"
+})
+@EnabledIfEnvironmentVariable(named = "DB_TEST_URL",
+        matches = "(?i)jdbc:sqlserver://[^;]*;(?:(?!database(?:Name)?=)[^;]+;)*"
+                + "databaseName=HSF302_Foundation_Test(?:;(?!(?:database(?:Name)?=))[^;]+)*;?")
+@EnabledIfSystemProperty(named="booking.detail.sql",matches="true")
 class BookingDetailSqlTest {
+    @Autowired JdbcTemplate db;
+    @Autowired BookingReadRepository views;
+    @Autowired BookingOperationsRepository operations;
+    @Autowired BookingRequestRepository requests;
+    @Autowired PlatformTransactionManager transactions;
+
     @Test
-    @EnabledIfSystemProperty(named="booking.detail.sql",matches="true")
+    void requestLockExcludesAnotherConnectionUntilRollback() {
+        var tx = new TransactionTemplate(transactions);
+        tx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        var key = java.util.UUID.randomUUID();
+        tx.executeWithoutResult(owner -> {
+            owner.setRollbackOnly();
+            assertThat(requests.acquireLock(1, key)).isNotNegative();
+            tx.executeWithoutResult(other -> {
+                other.setRollbackOnly();
+                assertThat(db.queryForObject("SELECT APPLOCK_TEST('public', ?, 'Exclusive', 'Session')",
+                        Integer.class, "booking-request:1:" + key)).isZero();
+            });
+        });
+        tx.executeWithoutResult(next -> {
+            next.setRollbackOnly();
+            assertThat(requests.acquireLock(1, key)).isNotNegative();
+        });
+    }
+
+    @Test
     void showsOnlyBookedHourAndPostedReceipts() {
-        var ds=new DriverManagerDataSource("jdbc:sqlserver://localhost;databaseName=HSF302_Foundation_Test;integratedSecurity=true;encrypt=true;trustServerCertificate=true");
-        var db=new JdbcTemplate(ds);
-        var views=new BookingViews(db,null,null,null);
-        new TransactionTemplate(new DataSourceTransactionManager(ds)).executeWithoutResult(tx -> {
+        assertThat(db.queryForObject("SELECT DB_NAME()", String.class)).isEqualTo("HSF302_Foundation_Test");
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
             tx.setRollbackOnly();
             // Legacy local test catalogs predate the coach profile fields. Apply V6 only inside this rollback.
             if (db.queryForObject("SELECT COL_LENGTH('dbo.coach','bio')",Integer.class)==null) {
@@ -61,9 +102,9 @@ class BookingDetailSqlTest {
             assertEquals("held",c.status());
             assertEquals("1000000",c.hourlyPrice());
             assertEquals("1000000",c.fee());
-            var beforeSwap=tx.createSavepoint();
+            db.execute("SAVE TRANSACTION beforeSwap");
             verifySwap(db,views,booking,Long.parseLong(c.reservationId()),Long.parseLong(c.coachId()));
-            tx.rollbackToSavepoint(beforeSwap);
+            db.execute("ROLLBACK TRANSACTION beforeSwap");
             db.update("""
                 INSERT dbo.financial_transaction(flow_kind,currency,verification_status,reconciliation_status,
                     provider_scope,amount_observed,recorded_at)
@@ -79,7 +120,7 @@ class BookingDetailSqlTest {
         });
     }
 
-    private void verifySwap(JdbcTemplate db,BookingViews views,long id,long rid,long old) {
+    private void verifySwap(JdbcTemplate db,BookingReadRepository views,long id,long rid,long old) {
         if (db.queryForObject("SELECT COL_LENGTH('dbo.coach','share_pct')",Integer.class)==null)
             db.execute("ALTER TABLE dbo.coach ADD share_pct decimal(5,2) NOT NULL DEFAULT 70");
         if (db.queryForObject("SELECT COL_LENGTH('dbo.coach_reservation','share_snapshot')",Integer.class)==null)
@@ -134,7 +175,7 @@ class BookingDetailSqlTest {
         assertEquals(780000,db.queryForObject("SELECT amount_due FROM dbo.orders WHERE order_id=?",Integer.class,order));
     }
 
-    private void verifyEarlyEnd(JdbcTemplate db,BookingViews views,long id,long rid) {
+    private void verifyEarlyEnd(JdbcTemplate db,BookingReadRepository views,long id,long rid) {
         long branch=db.queryForObject("SELECT branch_id FROM dbo.booking WHERE booking_id=?",Long.class,id);
         var start=LocalDateTime.parse("2098-01-01T01:00:00");
         var actor=new Actor(1L,"admin",null);
@@ -144,7 +185,7 @@ class BookingDetailSqlTest {
         var decision=mock(CourtSchedule.Decision.class);
         var schedule=mock(CourtSchedule.class);
         var service=spy(new BookingService(null,mock(BookingHistoryRepository.class),null,null,schedule,null,null,
-                mock(OrderBookingPort.class),null,mock(LoyaltyEventPort.class),mock(BookingViews.class),db,null,null,false,null));
+                mock(OrderBookingPort.class),null,mock(LoyaltyEventPort.class),mock(BookingViews.class),operations,null,null,false,null));
         doReturn(new BookingService.Locked(booking,decision,List.of())).when(service).lock(id,List.of());
         when(decision.nowUtc()).thenReturn(start.plusMinutes(70));
         db.update("UPDATE dbo.coach_reservation SET reservation_status='confirmed',hold_expires_at=NULL WHERE booking_id=?",id);
