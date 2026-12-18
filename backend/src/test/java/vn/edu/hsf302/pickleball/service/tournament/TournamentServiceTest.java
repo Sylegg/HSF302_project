@@ -100,24 +100,6 @@ class TournamentServiceTest {
         verifyNoInteractions(tournaments, branches);
     }
 
-    @Test
-    void rejectsBackdatingButPreservesUnchangedRegistrationDates() {
-        var tournament = new Tournament(5L, 1L);
-        ReflectionTestUtils.setField(tournament, "id", 8L);
-        when(tournaments.findForUpdate(8L, 5L)).thenReturn(Optional.of(tournament));
-        var start = Instant.parse("2020-01-01T01:00:00Z");
-        var end = start.plusSeconds(3600);
-        var request = new TournamentRequest(start, end, 16, "Cúp");
-        assertThatThrownBy(() -> service.saveTournament(admin, 5L, 8L, request))
-                .isInstanceOf(ContractException.class).hasMessageContaining("Mốc đăng ký");
-        tournament.configure(java.time.LocalDateTime.ofInstant(start, java.time.ZoneOffset.UTC),
-                java.time.LocalDateTime.ofInstant(end, java.time.ZoneOffset.UTC), 8, null);
-        when(tournaments.save(tournament)).thenReturn(tournament);
-        assertThat(service.saveTournament(admin, 5L, 8L, request).maxTeams()).isEqualTo(16);
-        assertThatThrownBy(() -> service.publishTournament(admin, 5L, 8L))
-                .isInstanceOf(ContractException.class).hasMessageContaining("hết hạn");
-    }
-
     /** Kiểm tra sửa giải đã đóng mà vẫn giữ trạng thái hiện tại. */
     @Test
     void closedTournamentCanBeEditedWithoutReopeningRegistration() {

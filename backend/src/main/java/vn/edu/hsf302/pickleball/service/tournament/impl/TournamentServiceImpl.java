@@ -80,11 +80,6 @@ public class TournamentServiceImpl implements TournamentService {
                 throw ContractException.stateConflict("Số đội tối đa không thể thấp hơn số đội đang giữ suất.");
             }
         }
-        var now = LocalDateTime.now(ZoneOffset.UTC);
-        if (start != null && ((!start.equals(tournament.getRegistrationStart()) && !start.isAfter(now))
-                || (!end.equals(tournament.getRegistrationEnd()) && !end.isAfter(now)))) {
-            throw ContractException.validation("Mốc đăng ký mới phải sau thời điểm hiện tại.");
-        }
         tournament.configure(start, end, capacity, prize);
         return view(tournaments.save(tournament));
     }
@@ -114,10 +109,6 @@ public class TournamentServiceImpl implements TournamentService {
         requireStatus(tournament, "draft");
         if (tournament.getMaxTeams() < 2) {
             throw ContractException.validation("Chỉnh sức chứa lên tối thiểu 2 đội trước khi công bố giải.");
-        }
-        if (tournament.getRegistrationEnd() != null
-                && !tournament.getRegistrationEnd().isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
-            throw ContractException.validation("Đã hết hạn đăng ký. Hãy cập nhật thời gian trước khi công bố.");
         }
         tournament.openRegistration();
         return view(tournament);
