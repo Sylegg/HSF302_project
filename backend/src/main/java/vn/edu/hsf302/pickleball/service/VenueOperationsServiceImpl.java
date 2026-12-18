@@ -269,6 +269,9 @@ class VenueOperationsServiceImpl implements VenueOperationsService {
         var reason = text(request.reason(), 1000);
         var selection = new CourtSchedule.SpecificCourts(courts);
         var decision = schedule.lock(branchId, List.of(selection));
+        if (!period.utcStart().isAfter(decision.nowUtc())) {
+            throw ContractException.validation("Thời gian bắt đầu bảo trì phải sau thời điểm hiện tại.");
+        }
         long id = store.sql().queryForObject("""
                 INSERT dbo.maintenance (reason,maintenance_status,created_by_account_id)
                 OUTPUT INSERTED.maintenance_id VALUES (?,'scheduled',?)

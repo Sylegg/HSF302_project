@@ -1,3 +1,4 @@
+import { useVenueClock } from '../../utils/useVenueClock';
 import { useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { api, apiMessage, adminBranch, localDate, opsBranch, vnd } from '../../api/tv2';
@@ -89,12 +90,15 @@ function Hours({branch, onSaved}: {branch: Branch; onSaved: () => void}) {
   const [showBoundaryError, setShowBoundaryError] = useState(false);
   const write = useWrite();
   const invalidBoundary = hours.some(row => !onHalfHour.test(row.openTime) || !onHalfHour.test(row.closeTime));
+  const invalidHours = hours.some((row, i) => row.openTime >= row.closeTime ||
+    hours.slice(i + 1).some(other => row.isoWeekday === other.isoWeekday &&
+      row.openTime < other.closeTime && other.openTime < row.closeTime));
   function update(index: number, change: Partial<Hour>) {
     setHours(current => current.map((row, i) => i === index ? {...row, ...change} : row));
   }
   return <form className="card-surface p-5 space-y-4" onSubmit={submit(() => {
     setShowBoundaryError(invalidBoundary);
-    if (invalidBoundary) {
+    if (invalidBoundary || invalidHours) {
       write.reset();
       return;
     }
@@ -118,7 +122,10 @@ function Hours({branch, onSaved}: {branch: Branch; onSaved: () => void}) {
     {showBoundaryError && invalidBoundary &&
       <InlineBanner tone="danger" title="Giờ mở cửa và giờ đóng cửa phải ở phút 00 hoặc 30." />}
     <Notice error={write.error}/>
-    <Button type="submit" variant="primary" loading={write.pending}>Lưu giờ hoạt động</Button>
+    {invalidHours && <p role="alert" className="text-sm text-state-danger">
+      Giờ mở cửa phải trước giờ đóng cửa. Các khung giờ trong cùng ngày không được trùng nhau.
+    </p>}
+    <Button type="submit" variant="primary" disabled={invalidHours} loading={write.pending}>Lưu giờ hoạt động</Button>
   </form>;
 }
 
@@ -199,6 +206,7 @@ function Courts() {
 }
 
 function Prices() {
+  const {today} = useVenueClock();
   const { catalog: branches, branchId, chooseBranch } = useBranchScope();
   const types = useList<CourtType>(typesPath);
   const branch = branches.data?.find(row => row.branchId === branchId);
@@ -215,6 +223,14 @@ function Prices() {
   const options = typeOptions(types.data ?? []);
   const previewBranch = branches.data?.find(row => row.branchId === previewId);
   const editing = Boolean(editor?.id);
+  const original = prices.data?.find(row => row.priceId === editor?.id)?.rule;
+  const rule = editor?.rule;
+  const minUntil = rule && rule.effectiveFrom > today ? rule.effectiveFrom : today;
+  const priceError = !rule ? '' : rule.startTime >= rule.endTime ? 'Giờ kết thúc phải sau giờ bắt đầu.'
+    : rule.effectiveFrom < today && rule.effectiveFrom !== original?.effectiveFrom ? 'Chọn ngày bắt đầu từ hôm nay.'
+    : limited && (!rule.effectiveUntil || rule.effectiveUntil < rule.effectiveFrom ||
+      (rule.effectiveUntil < today && rule.effectiveUntil !== original?.effectiveUntil))
+      ? 'Kiểm tra lại ngày kết thúc hiệu lực.' : '';
   const activeGroups = !editor ? [] : editing ? [editor.rule.dayGroup] : samePrice
     ? ['weekday', 'weekend'] as const
     : [editor.rule.blockPrice.trim() && 'weekday', weekendPrice.trim() && 'weekend'].filter(
@@ -266,8 +282,9 @@ function Prices() {
     <Modal open={!!editor} title={editor?.id ? 'Chỉnh sửa biểu giá' : 'Thêm quy tắc giá'} size="lg"
       onClose={() => {if (!save.pending) setEditor(null);}}
       footer={<><Button variant="secondary" disabled={save.pending} onClick={() => setEditor(null)}>Hủy</Button>
-        <Button variant="primary" form="price-editor" type="submit" loading={save.pending}>Lưu quy tắc giá</Button></>}>
+        <Button variant="primary" form="price-editor" type="submit" disabled={!!priceError} loading={save.pending}>Lưu quy tắc giá</Button></>}>
       {editor && branch && path && <form id="price-editor" className="space-y-4" onSubmit={submit(() => {
+        if (priceError) return;
         const rule = {...editor.rule, effectiveUntil: limited ? editor.rule.effectiveUntil : null};
         const amount = parseMoneyDraft(rule.blockPrice, false).amount;
         const weekend = samePrice ? amount : parseMoneyDraft(weekendPrice, false).amount;
@@ -289,13 +306,13 @@ function Prices() {
           onChange={e => edit({dayGroup:e.target.value as PriceRule['dayGroup']})}/>}
         <VenueTimeInput label="Bắt đầu" halfHour value={editor.rule.startTime} onChange={startTime => edit({startTime})}/>
         <VenueTimeInput label="Kết thúc" halfHour value={editor.rule.endTime} onChange={endTime => edit({endTime})}/>
-        <VenueDateInput label="Từ ngày" value={editor.rule.effectiveFrom}
+        <VenueDateInput label="Từ ngày" min={today} original={original?.effectiveFrom} value={editor.rule.effectiveFrom}
           hint="Biểu giá mới mặc định có hiệu lực từ hôm nay." onChange={effectiveFrom => edit({effectiveFrom})}/>
         <label className="flex items-center gap-2 text-sm text-ink">
           <input type="checkbox" checked={limited} onChange={event => setLimited(event.target.checked)}/>
           Giới hạn ngày kết thúc hiệu lực
         </label>
-        {limited ? <VenueDateInput label="Đến ngày" min={editor.rule.effectiveFrom}
+        {limited ? <VenueDateInput label="Đến ngày" min={minUntil} original={original?.effectiveUntil}
           value={editor.rule.effectiveUntil ?? ''} hint="Biểu giá áp dụng đến hết ngày này."
           onChange={effectiveUntil => edit({effectiveUntil})}/>
           : <p className="text-sm text-ink-secondary">Biểu giá có hiệu lực không giới hạn kể từ ngày bắt đầu.</p>}
@@ -311,6 +328,7 @@ function Prices() {
             onChange={value => {setWeekendPrice(value); setEmptyAmounts(false);}}/>
           <p className="text-xs text-ink-secondary">Để trống nhóm ngày chưa muốn áp dụng.</p>
         </>}
+        {priceError && <p role="alert" className="text-sm text-state-danger">{priceError}</p>}
         {emptyAmounts && <p role="alert" className="text-sm text-state-danger">Nhập giá cho ít nhất một nhóm ngày.</p>}
         {outsideHours && <InlineBanner tone="warning" title="Khung giá nằm ngoài giờ hoạt động"
           description="Vẫn có thể lưu để chuẩn bị thay đổi giờ mở cửa. Khách chỉ đặt được trong giờ hoạt động hiện hành."/>}

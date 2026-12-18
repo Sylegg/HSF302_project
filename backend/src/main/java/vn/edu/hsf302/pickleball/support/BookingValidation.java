@@ -73,15 +73,8 @@ public final class BookingValidation {
         return value;
     }
 
-    /** Strips spaces/dots/dashes and converts +84 to 0. Vietnamese numbers have 10 digits. */
     public static String phone(String value) {
-        if (value == null || value.isBlank()) throw ContractException.validation("Cần số điện thoại liên hệ.");
-        String normalized = value.replaceAll("[\\s.\\-()]", "");
-        if (normalized.startsWith("+84")) normalized = "0" + normalized.substring(3);
-        if (!normalized.matches("0[0-9]{9}") || normalized.length() > 32) {
-            throw ContractException.validation("Số điện thoại phải gồm 10 chữ số, bắt đầu bằng 0 hoặc +84.");
-        }
-        return normalized;
+        return PhoneValidation.requireValid(value);
     }
 
     public static String name(String value) {

@@ -277,9 +277,16 @@ class VenueConfigurationServiceImpl implements VenueConfigurationService {
         }
         store.branch(branchId, true);
         requireType(typeId);
-        if (priceId != null) VenueStore.required(store.sql().queryForList(
-                "SELECT pricing_rule_id FROM dbo.pricing_rule WHERE branch_id=? AND pricing_rule_id=?",
-                Long.class, branchId, priceId));
+        record Dates(LocalDate from, LocalDate until) {}
+        var previous = priceId == null ? null : VenueStore.required(store.sql().query(
+                "SELECT effective_from,effective_until FROM dbo.pricing_rule WHERE branch_id=? AND pricing_rule_id=?",
+                (row, index) -> new Dates(row.getObject(1, LocalDate.class), row.getObject(2, LocalDate.class)),
+                branchId, priceId));
+        var today = VenueSlot.local(store.now()).toLocalDate();
+        if ((from.isBefore(today) && (previous == null || !from.equals(previous.from())))
+                || (until != null && until.isBefore(today) && (previous == null || !until.equals(previous.until())))) {
+            throw ContractException.validation("Không thể đặt ngày hiệu lực mới trong quá khứ.");
+        }
         if (store.sql().queryForObject("""
                 SELECT COUNT(*) FROM dbo.pricing_rule
                 WHERE branch_id=? AND court_type_id=? AND day_group=?

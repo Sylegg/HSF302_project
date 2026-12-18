@@ -30,6 +30,7 @@ import vn.edu.hsf302.pickleball.service.booking.BookingService;
 import vn.edu.hsf302.pickleball.service.booking.RecurringBookingService;
 
 @SpringBootTest(properties = {
+        "booking.simulated-payment.enabled=true",
         "REFUND_PAYOUT_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
         "spring.datasource.url=${DB_TEST_URL}",
         "spring.datasource.username=${DB_TEST_USER:}",
@@ -48,6 +49,7 @@ class BookingLifecycleSqlServerTest {
     @Autowired VenueStore store;
     @Autowired VenueConfigurationService venue;
     @Autowired BookingService bookings;
+    @Autowired vn.edu.hsf302.pickleball.repository.booking.BookingRepository bookingRepository;
     @Autowired vn.edu.hsf302.pickleball.service.order.OrderService orders;
     @Autowired RecurringBookingService recurring;
     private long branch;
@@ -102,7 +104,9 @@ class BookingLifecycleSqlServerTest {
                 java.time.LocalTime.of(15,0),java.time.LocalTime.of(16,0)));
         long booked=Long.parseLong(bookings.create(customer,request).bookingId());
         sql.update("UPDATE dbo.court_allocation SET hold_expires_at=DATEADD(second,-1,SYSUTCDATETIME()) WHERE booking_id=?",booked);
+        assertThat(bookingRepository.findExpiredHeld()).contains(booked);
         assertThat(bookings.expireOne(booked)).isTrue();
+        assertThat(bookingRepository.findExpiredHeld()).doesNotContain(booked);
         assertThat(sql.queryForObject("SELECT reservation_status FROM dbo.coach_reservation WHERE booking_id=?",String.class,booked)).isEqualTo("expired");
         assertThat(portal.stats(coach,day,day,"day")).isEmpty();
     }
@@ -172,9 +176,105 @@ class BookingLifecycleSqlServerTest {
 
     private record AvailabilityCoach(long account, long coach) {}
 
+    // For older SQL Server test catalogs only. All DDL participates in the test rollback.
+    private void prepareRollbackSchema() {
+        assertThat(org.springframework.test.context.transaction.TestTransaction.isFlaggedForRollback()).isTrue();
+        applyIfMissing("COL_LENGTH('dbo.coach','bio')", "V6__coach_portal.sql");
+        applyIfMissing("COL_LENGTH('dbo.branch_service_offering','image_url')", "V9__service_image_url.sql");
+        applyIfMissing("COL_LENGTH('dbo.coach','share_pct')", "V10__coach_payroll.sql");
+        applyIfMissing("OBJECT_ID('dbo.coach_branch_transfer')", "V11__coach_branch_transfer.sql");
+        applyIfMissing("COL_LENGTH('dbo.coach_reservation','ended_at')", "V12__coach_session_time.sql");
+    }
+
+    private void applyIfMissing(String probe, String script) {
+        if (sql.queryForObject("SELECT " + probe, Integer.class) != null) return;
+        var resource = new org.springframework.core.io.ClassPathResource("db/migration/" + script);
+        try {
+            for (var batch : resource.getContentAsString(java.nio.charset.StandardCharsets.UTF_8).split("(?m)^GO\\s*$")) {
+                if (!batch.isBlank()) sql.execute(batch);
+            }
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    @Test
+    void onlineBookingSurvivesRetriesAndRescheduleThroughCheckout() {
+        var day = today.plusDays(2);
+        var req = new BookingRequest(Long.toString(branch), type, day, "08:00", "09:00", 1, "online",
+                UUID.randomUUID().toString(), null);
+        var held = bookings.create(customer, req);
+        assertThat(held.status()).isEqualTo("held");
+        long id = Long.parseLong(held.bookingId());
+        assertThat(sql.queryForObject("""
+                SELECT ABS(DATEDIFF(second, created_at, SYSUTCDATETIME())) FROM dbo.orders WHERE booking_id=?
+                """, Integer.class, id)).isLessThan(60);
+        assertThat(held.holdExpiresAt()).isEqualTo(sql.queryForObject("""
+                SELECT hold_expires_at FROM dbo.court_allocation WHERE booking_id=? AND allocation_status='held'
+                """, LocalDateTime.class, id).toInstant(java.time.ZoneOffset.UTC));
+        assertThat(bookings.create(customer, req).bookingId()).isEqualTo(held.bookingId());
+        var moved = bookings.reschedule(customer, id, new RescheduleRequest(day, "10:00", "11:00"));
+        assertThat(moved.holdExpiresAt()).isNotNull().isEqualTo(held.holdExpiresAt());
+        var paid = bookings.pay(customer, id);
+        assertThat(paid.paid()).isTrue();
+        assertThat(paid.status()).isEqualTo("confirmed");
+        assertThat(bookings.pay(customer, id).orderId()).isEqualTo(paid.orderId());
+        assertThat(sql.queryForObject("SELECT COUNT(*) FROM dbo.orders WHERE booking_id=?", Integer.class, id))
+                .isEqualTo(1);
+
+        // Move this fixture into the check-in window.
+        sql.update("""
+                UPDATE dbo.booking SET starts_at=DATEADD(minute,-5,SYSUTCDATETIME()),
+                    ends_at=DATEADD(minute,55,SYSUTCDATETIME()) WHERE booking_id=?
+                """, id);
+        entityManager.clear();
+        bookings.checkIn(staff, branch, id);
+        bookings.startCourtUse(staff, branch, id);
+        assertThat(bookings.checkOut(staff, branch, id).status()).isEqualTo("completed");
+        assertThat(sql.queryForObject("""
+                SELECT ABS(DATEDIFF(second, service_completed_at, SYSUTCDATETIME()))
+                FROM dbo.orders WHERE booking_id=? AND order_status='completed'
+                """, Integer.class, id)).isLessThan(60);
+        assertThat(sql.queryForObject("SELECT COUNT(*) FROM dbo.court_allocation WHERE booking_id=? AND allocation_status <> 'released'",
+                Integer.class, id)).isZero();
+    }
+
+    @Test
+    void rolledBackBookingDoesNotConsumeRequestOrLeaveOrder() {
+        var req = request(today.plusDays(2));
+        sql.execute("SAVE TRANSACTION beforeRequest");
+        var first = bookings.create(customer, req);
+        entityManager.flush();
+        sql.execute("ROLLBACK TRANSACTION beforeRequest");
+        entityManager.clear();
+        assertThat(sql.queryForObject("SELECT COUNT(*) FROM dbo.orders WHERE booking_id=?", Integer.class,
+                Long.parseLong(first.bookingId()))).isZero();
+        var retry = bookings.create(customer, req);
+        assertThat(retry.bookingId()).isNotEqualTo(first.bookingId());
+        assertThat(bookings.create(customer, req).bookingId()).isEqualTo(retry.bookingId());
+    }
+
+    @Test
+    void walkInRetryReusesBookingAndRejectsChangedIntent() {
+        var day = today.plusDays(2);
+        String key = UUID.randomUUID().toString();
+        var req = new WalkInRequest(type, day, "18:00", "19:00", 1, "Test", "0901999923", key);
+        var first = bookings.createWalkIn(staff, branch, req);
+        assertThat(sql.queryForObject("""
+                SELECT service_guest_name FROM dbo.orders WHERE booking_id=? AND service_guest_phone=?
+                """, String.class, Long.parseLong(first.bookingId()), req.contactPhone())).isEqualTo(req.contactName());
+        assertThat(bookings.createWalkIn(staff, branch, req).bookingId()).isEqualTo(first.bookingId());
+        var changed = new WalkInRequest(type, day, "19:00", "20:00", 1, "Test", "0901999923", key);
+        assertThatThrownBy(() -> bookings.createWalkIn(staff, branch, changed))
+                .isInstanceOfSatisfying(ContractException.class, e -> assertThat(e.code()).isEqualTo("IDEMPOTENCY_CONFLICT"));
+    }
+
     @BeforeEach
     void fixture() {
         assertThat(sql.queryForObject("SELECT DB_NAME()", String.class)).isEqualTo("HSF302_Foundation_Test");
+        if (Boolean.getBoolean("booking.rollbackSchema")) {
+            prepareRollbackSchema();
+        }
         today = VenueSlot.local(store.now()).toLocalDate();
         branch = Long.parseLong(venue.saveBranch(null, new BranchRequest("TV3 lifecycle", "active")).branchId());
         type = venue.saveCourtType(null, new CourtTypeRequest("TV3 court", null)).courtTypeId();

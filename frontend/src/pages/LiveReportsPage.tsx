@@ -61,7 +61,9 @@ export function ReportsPage() {
   const query = new URLSearchParams({ fromDate, toDate, granularity });
   if (adminRoute && branch) query.set('branchId', branch);
   let path: string | null = null;
-  if (account && (branch || viewAll)) {
+  const days = (Date.parse(toDate) - Date.parse(fromDate)) / 86_400_000;
+  const validRange = days >= 0 && days <= 365;
+  if (validRange && account && (branch || viewAll)) {
     path = (adminRoute ? '/admin/reports' : opsBranch(branch) + '/reports') + '?' + query;
   }
   const report = useJson<Report>(path);
@@ -77,11 +79,12 @@ export function ReportsPage() {
       }} options={[...(!branch && !viewAll ? [{ value: '', label: 'Chọn chi nhánh' }] : []),
         ...(adminRoute ? [{ value: 'all', label: 'Toàn hệ thống' }] : []),
         ...(catalog.data ?? []).map(item => ({ value: item.branchId, label: item.name }))]} />}
-        <TextInput label="Từ ngày" type="date" value={fromDate} onChange={event => setFromDate(event.target.value)} />
-        <TextInput label="Đến ngày" type="date" value={toDate} onChange={event => setToDate(event.target.value)} />
+        <TextInput label="Từ ngày" type="date" max={toDate} value={fromDate} onChange={event => setFromDate(event.target.value)} />
+        <TextInput label="Đến ngày" type="date" min={fromDate} value={toDate} onChange={event => setToDate(event.target.value)} />
         <SelectInput label="Tổng hợp" value={granularity} onChange={event => setGranularity(event.target.value)}
           options={[{ value: 'day', label: 'Theo ngày' }, { value: 'month', label: 'Theo tháng' }]} />
     </div>
+    {!validRange && <p role="alert">Chọn ngày kết thúc từ ngày bắt đầu đến tối đa 365 ngày sau đó.</p>}
     <Notice error={catalog.error} retry={catalog.refresh} />
     <Notice error={report.error} retry={report.refresh} />
     {(catalog.loading || report.loading) && <p role="status">Đang tải báo cáo…</p>}

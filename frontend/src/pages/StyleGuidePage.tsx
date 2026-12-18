@@ -191,9 +191,9 @@ export const StyleGuidePage: React.FC = () => {
             <h2 className="text-lg font-semibold text-ink">Ô nhập liệu, Mật khẩu & OTP 6 số</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <TextInput
-                label="Số điện thoại khách hàng"
-                placeholder="0908 112 233…"
-                defaultValue="0908 112 233"
+                label="Số điện thoại khách hàng" type="tel"
+                placeholder="0908112233…"
+                defaultValue="0908112233"
                 hint="Định dạng 10 số di động Việt Nam"
               />
               <TextInput

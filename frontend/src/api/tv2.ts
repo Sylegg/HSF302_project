@@ -168,8 +168,8 @@ export function vnd(amount: Money) {
   return `${integer.replace(/\B(?=(\d{3})+(?!\d))/g, '.')}${decimals ? ',' + decimals : ''} ₫`;
 }
 
-export function localDate() {
+export function localDate(now = Date.now()) {
   const parts = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric',
-    month: '2-digit', day: '2-digit' }).formatToParts();
+    month: '2-digit', day: '2-digit' }).formatToParts(now);
   return ['year', 'month', 'day'].map(type => parts.find(p => p.type === type)?.value).join('-');
 }

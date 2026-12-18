@@ -1,3 +1,5 @@
+import { useVenueClock } from '../../utils/useVenueClock';
+import { futureSlot, validPhone } from '../../utils/inputValidation';
 import { bookingCode, seriesCode } from '../../utils/format';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -43,7 +45,7 @@ function BranchDay({ branchId }: { branchId: string }) {
   const scopedLink = !requestedBranch || requestedBranch === branchId;
   const walkInLink = scopedLink && requestedBranch === branchId && params.get('walkIn') === '1';
   const [date, setDate] = useState(() => params.get('date') || localDate());
-  const rows = useRemote<Booking[]>(`${opsBranch(branchId)}/bookings?date=${date}`, page);
+  const rows = useRemote<Booking[]>(date ? `${opsBranch(branchId)}/bookings?date=${encodeURIComponent(date)}` : null, page);
   const courts = useList<Court>(opsBranch(branchId) + '/courts');
   const action = useWrite();
   const [pending, setPending] = useState<Pending>();
@@ -246,15 +248,10 @@ function WalkInModal({ branchId, date: initialDate, initialTime, initialType, on
   const [typeChoice, setType] = useState(initialType ?? '');
   const type = typeChoice ? types.data?.find(row => row.courtTypeId === typeChoice) : types.data?.[0];
   const courtTypeId = type?.courtTypeId ?? '';
-  const [date, setDate] = useState(initialDate);
+  const {today, now} = useVenueClock();
+  const [date, setDate] = useState(initialDate >= today ? initialDate : today);
   const [preferredStart, setStart] = useState(initialTime ?? '');
   const [preferredDuration, setDuration] = useState(60);
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 15000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const today = localDate();
   const through = bookingThrough(today);
   const day = useJson<DayAvailability>(courtTypeId && date >= today && date <= through
     ? '/branches/' + encodeURIComponent(branchId) + '/availability?' + new URLSearchParams({
@@ -262,7 +259,7 @@ function WalkInModal({ branchId, date: initialDate, initialTime, initialType, on
       }) : null);
   const hours = day.data?.hours ?? [];
   const open = (time: string) => hours.some(h => h.openTime <= time && time < h.closeTime);
-  const starts = bookingStartTimes.filter(time => Date.parse(date + 'T' + time + ':00+07:00') > now
+  const starts = bookingStartTimes.filter(time => futureSlot(date, time, now)
     && open(time) && open(addMinutes(time, 30)));
   // Never silently move a deliberately chosen time when the clock advances.
   const startTime = preferredStart ? (starts.includes(preferredStart) ? preferredStart : '') : starts[0] ?? '';
@@ -287,8 +284,8 @@ function WalkInModal({ branchId, date: initialDate, initialTime, initialType, on
   }) : null);
   return <Modal open onClose={onClose} title="Booking walk-in" description="Khách đặt trực tiếp tại quầy. Booking được xác nhận ngay; thu tiền trước khi check-in."
     footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button>
-      <Button loading={save.pending} disabled={!quote.data?.available || !contactName.trim() || !contactPhone.trim()}
-        onClick={() => save.write(() => staffApi.walkIn(branchId, { ...payload, bookingRequestId }), onDone)}>Tạo booking</Button></>}>
+      <Button loading={save.pending} disabled={!valid || !quote.data?.available || !contactName.trim() || !validPhone(contactPhone)}
+        onClick={() => futureSlot(date, startTime) && save.write(() => staffApi.walkIn(branchId, { ...payload, bookingRequestId }), onDone)}>Tạo booking</Button></>}>
     <div className="grid sm:grid-cols-2 gap-3">
       <SelectInput label="Loại sân" value={courtTypeId} onChange={e => setType(e.target.value)}
         options={[...(!courtTypeId ? [{ value: '', label: 'Chọn loại sân' }] : []),
@@ -300,7 +297,7 @@ function WalkInModal({ branchId, date: initialDate, initialTime, initialType, on
         options={durations.map(m => ({ value: String(m), label: `${m} phút` }))} />
       <TextInput label="Số sân" type="number" min={1} max={20} value={courtCount} onChange={e => setCourts(e.target.value)} />
       <TextInput label="Tên khách" value={contactName} maxLength={160} onChange={e => setName(e.target.value)} required />
-      <TextInput label="Số điện thoại" value={contactPhone} placeholder="09xxxxxxxx" onChange={e => setPhone(e.target.value)} required />
+      <TextInput label="Số điện thoại" type="tel" value={contactPhone} placeholder="09xxxxxxxx" onChange={e => setPhone(e.target.value)} required />
     </div>
     <div className="mt-3 space-y-2">
       {quote.loading && <p role="status">Đang kiểm tra sân trống…</p>}

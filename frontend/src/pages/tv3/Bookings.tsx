@@ -1,9 +1,11 @@
+import { useVenueClock } from '../../utils/useVenueClock';
+import { futureSlot } from '../../utils/inputValidation';
 import { bookingCode, transactionCode, seriesCode, orderCode, orderStatusLabels } from '../../utils/format';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CalendarClock, CalendarPlus, Repeat } from 'lucide-react';
 import { applyMyVoucher, voucherUnusableReason } from '../../api/finance';
-import { api, ApiError, bookBranch, localDate, opsBranch, quotePath, vnd } from '../../api/tv2';
+import { api, ApiError, bookBranch, opsBranch, quotePath, vnd } from '../../api/tv2';
 import type { Availability, BranchOption, CourtType } from '../../api/tv2';
 import { badgeKey, bookingApi, fmtDate, fmtDateTime, addMinutes, newRequestId, page, slotText,
   STATUS_LABEL } from '../../api/tv3';
@@ -82,8 +84,8 @@ function NewBookingForm({schedule, bookingRequestId}: {schedule: BookingSelectio
   const branch = branches.data?.find(row => row.branchId === branchId);
   const types = useList<CourtType>(branch ? bookBranch(branchId) + '/court-types' : null);
   const type = types.data?.find(row => row.courtTypeId === courtTypeId);
-  const today = localDate();
-  const validDate = date >= today && date <= bookingThrough(today);
+  const {today, now} = useVenueClock();
+  const validDate = date >= today && date <= bookingThrough(today) && futureSlot(date, startTime, now);
   const [mode, setMode] = useState<CollectionMode>('at_venue');
   const ready = !!type && validDate;
   const quote = useJson<Availability>(ready ? quotePath(branchId, { courtTypeId, date, startTime, endTime, courtCount:String(courtCount),
@@ -106,7 +108,7 @@ function NewBookingForm({schedule, bookingRequestId}: {schedule: BookingSelectio
   const search = new URLSearchParams({branch:branchId, date, startTime, endTime});
 
   function book() {
-    if (!ready || !quote.data?.available || !quote.data.quote || save.pending) return;
+    if (!ready || !futureSlot(date, startTime) || !quote.data?.available || !quote.data.quote || save.pending) return;
     if (!review) {
       if (selected && (gateway.data?.enabled || import.meta.env.DEV)) setMode('online');
       setReview(true);
@@ -797,7 +799,7 @@ function RescheduleModal({ booking, onClose, onDone }: { booking: Booking; onClo
   const [duration, setDuration] = useState(minutes);
   const save = useWrite();
   const endTime = addMinutes(startTime, duration);
-  const today = localDate();
+  const {today, now} = useVenueClock();
   const through = bookingThrough(today);
   const durations = bookingDurations(startTime);
   const shifted = (booking.coachSessions ?? []).filter(c => ['held','confirmed'].includes(c.status)).map(c => ({
@@ -806,8 +808,8 @@ function RescheduleModal({ booking, onClose, onDone }: { booking: Booking; onClo
   const tooShort = shifted.some(c => c.end > duration);
   return <Modal open onClose={onClose} title="Đổi lịch booking" description="Giữ nguyên số sân và loại sân. Nếu đã thanh toán, khung giờ mới phải cùng giá."
     footer={<><Button variant="secondary" onClick={onClose}>Đóng</Button>
-      <Button loading={save.pending} disabled={tooShort || date < today || date > through || !durations.includes(duration)}
-        onClick={() => save.write(() => bookingApi.reschedule(booking.bookingId, { date, startTime, endTime }), onDone)}>
+      <Button loading={save.pending} disabled={tooShort || !futureSlot(date, startTime, now) || date < today || date > through || !durations.includes(duration)}
+        onClick={() => futureSlot(date, startTime) && save.write(() => bookingApi.reschedule(booking.bookingId, { date, startTime, endTime }), onDone)}>
         Đổi sang {startTime}–{endTime}</Button></>}>
     <div className="space-y-4">
       <TextInput label="Ngày" type="date" min={today} max={through} value={date} onChange={e => setDate(e.target.value)} />
@@ -816,10 +818,11 @@ function RescheduleModal({ booking, onClose, onDone }: { booking: Booking; onClo
           const time = e.target.value;
           setStart(time);
           if (!bookingDurations(time).includes(duration)) setDuration(60);
-        }} options={bookingStartTimes.map(t => ({ value: t, label: t }))} />
+        }} options={bookingStartTimes.map(t => ({ value: t, label: t, disabled: !futureSlot(date, t, now) }))} />
         <SelectInput label="Thời lượng" value={String(duration)} onChange={e => setDuration(Number(e.target.value))}
           options={durations.map(m => ({ value: String(m), label: `${m} phút` }))} />
       </div>
+      {!futureSlot(date, startTime, now) && <p role="alert">Chọn khung giờ chưa bắt đầu.</p>}
       {!!shifted.length && <div className="rounded-lg bg-surface-muted p-4 text-sm">
         <strong>Giờ dạy dự kiến</strong>
         {shifted.map(c => <p key={c.reservationId}>{c.name} · {addMinutes(startTime,c.start)}–{addMinutes(startTime,c.end)}</p>)}
