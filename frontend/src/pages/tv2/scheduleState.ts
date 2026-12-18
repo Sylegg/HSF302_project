@@ -31,15 +31,12 @@ export function scheduleCellIsOpen(schedule: CourtSchedule, court: ScheduleCourt
   return false;
 }
 
-export function scheduleRangeIsFree(schedule: CourtSchedule, court: ScheduleCourt, start: number, duration: number,
-  movingMatch?: { tournamentId: string; matchNo: number }) {
+export function scheduleRangeIsFree(schedule: CourtSchedule, court: ScheduleCourt, start: number, duration: number) {
   if (!scheduleCellIsOpen(schedule, court, start, duration)) return false;
   const startsAt = Date.parse(schedule.dayStartsAt) + start * 60_000;
   const endsAt = startsAt + duration * 60_000;
   return !schedule.allocations.some(row => row.courtId === court.courtId
-    && Date.parse(row.startsAt) < endsAt && Date.parse(row.endsAt) > startsAt
-    && !(movingMatch && row.status === 'allocated'
-      && row.tournamentId === movingMatch.tournamentId && row.matchNo === movingMatch.matchNo));
+    && Date.parse(row.startsAt) < endsAt && Date.parse(row.endsAt) > startsAt);
 }
 
 export function backendTime(checkedAt: string, timing: RequestTiming, monotonicNow: number) {

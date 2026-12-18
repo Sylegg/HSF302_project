@@ -46,9 +46,16 @@ spring:
 app:
   ai:
     gemini-api-key: ${GEMINI_API_KEY:}
-    gemini-model: ${GEMINI_MODEL:gemini-flash-latest}
+    gemini-model: ${GEMINI_MODEL:gemini-flash-lite-latest}
   upload:
     dir: ${UPLOAD_DIR:uploads}
+coach:
+  reminders:
+    enabled: ${COACH_REMINDERS_ENABLED:true}
+    cron: "${COACH_REMINDERS_CRON:0 0 9 * * *}"
+    time-zone: ${COACH_REMINDERS_TIME_ZONE:Asia/Ho_Chi_Minh}
+    days-before: ${COACH_REMINDERS_DAYS_BEFORE:1}
+    manual-days-before: ${COACH_REMINDERS_MANUAL_DAYS_BEFORE:1}
 server:
   servlet:
     session:

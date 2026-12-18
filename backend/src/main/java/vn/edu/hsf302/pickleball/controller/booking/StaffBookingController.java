@@ -69,6 +69,12 @@ class StaffBookingController {
         return retry.run(() -> bookings.checkIn(principal.actor(), branch, booking));
     }
 
+    @PostMapping("/bookings/{bookingId}/coaches/{reservationId}/end")
+    BookingView endCoach(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
+                         @PathVariable String bookingId, @PathVariable String reservationId) {
+        return retry.run(() -> bookings.endCoach(principal.actor(), id(branchId), id(bookingId), id(reservationId)));
+    }
+
     @PostMapping("/bookings/{bookingId}/check-out")
     BookingView checkOut(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
                          @PathVariable String bookingId) {

@@ -18,6 +18,12 @@ public interface AccountService {
 
     OtpChallengeView resendOtp(ResendOtpRequest request);
 
+    record CoachActivation(long accountId, String email, byte[] fingerprint) {}
+    OtpChallengeView resendCoachOtp(CoachActivation activation);
+    void completeCoachActivation(CoachActivation activation, ResetPasswordRequest request);
+
+    OtpChallengeView sendLoginOtp(long accountId, String email, String verifiedPasswordHash);
+
     OtpChallengeView requestPasswordReset(ForgotPasswordRequest request);
 
     void resetPassword(ResetPasswordRequest request);
@@ -25,6 +31,10 @@ public interface AccountService {
     List<AccountView> listManagedAccounts();
 
     AccountView createStaff(CreateStaffRequest request);
+
+    AccountView provisionCoach(long coachId, RegisterRequest request);
+
+    void reissueCoachPassword(long coachId);
 
     AccountView assignStaffBranch(Long accountId, Long branchId);
 

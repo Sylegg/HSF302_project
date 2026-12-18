@@ -22,10 +22,12 @@ import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.util.HtmlUtils;
+import vn.edu.hsf302.pickleball.config.AccountPrincipal;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.AccountView;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.CreateStaffRequest;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.ForgotPasswordRequest;
@@ -165,26 +167,65 @@ public class AccountServiceImpl implements AccountService {
         return toChallengeView(email, PURPOSE_REGISTRATION, expiresAt, otp);
     }
 
+    @Override
     @Transactional
-    public OtpChallengeView provisionCoach(long coachId, RegisterRequest request) {
+    public AccountView provisionCoach(long coachId, RegisterRequest request) {
         if (accountRepository.activeCoach(coachId) != 1) throw ContractException.notFound();
+        String name = normalizeName(request.name());
         String phone = normalizePhone(request.phone());
         String email = normalizeEmail(request.email());
         validatePassword(request.password());
-        var coach = Account.pendingCoach(normalizeName(request.name()), phone, email,
-                passwordEncoder.encode(request.password()), coachId);
+        if (accountRepository.findByPhone(phone).isPresent()) {
+            throw ContractException.stateConflict("Số điện thoại đã được đăng ký.");
+        }
+        if (accountRepository.findByEmail(email).isPresent()) {
+            throw ContractException.stateConflict("Email đã được đăng ký.");
+        }
+        var coach = Account.coach(name, phone, email, passwordEncoder.encode(request.password()), coachId);
         try {
             accountRepository.saveAndFlush(coach);
         } catch (org.springframework.dao.DataIntegrityViolationException collision) {
             throw ContractException.stateConflict("HLV hoặc thông tin đăng nhập đã được liên kết.");
         }
+        return toView(coach);
+    }
+
+    @Override
+    @Transactional
+    public void reissueCoachPassword(long coachId) {
+        var account = accountRepository.findByCoachId(coachId)
+                .filter(a -> "coach".equals(a.getRole()) && (a.isActive() || "pending_verification".equals(a.getStatus())))
+                .filter(a -> accountRepository.activeCoach(coachId) == 1)
+                .orElseThrow(() -> ContractException.stateConflict("Không thể cấp lại mật khẩu cho HLV này."));
+        String temporary = temporaryPassword();
+        account.requireCoachActivation(passwordEncoder.encode(temporary));
+        inviteCoach(account, temporary);
+    }
+
+    private String temporaryPassword() {
+        return String.format(Locale.ROOT, "%08d", secureRandom.nextInt(100_000_000));
+    }
+
+    private void inviteCoach(Account account, String temporary) {
+        String email = normalizeEmail(account.getEmail());
         LocalDateTime now = LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS);
-        String otp = generateOtp();
-        var verification = AccountVerification.issue(coach.getId(), email, PURPOSE_REGISTRATION,
-                hashOtp(otp), now, now.plus(OTP_TTL));
-        verificationRepository.save(verification);
-        sendOtpEmail(email, PURPOSE_REGISTRATION, otp, coach.getDisplayName());
-        return toChallengeView(email, PURPOSE_REGISTRATION, now.plus(OTP_TTL), otp);
+        for (String purpose : List.of(PURPOSE_REGISTRATION, PURPOSE_PASSWORD_RESET)) {
+            for (var old : verificationRepository.findByAccountIdAndPurposeAndConsumedAtIsNull(account.getId(), purpose)) {
+                if (!now.isBefore(old.getIssuedAt()) && now.isBefore(old.getExpiresAt())) old.markConsumed(now);
+            }
+        }
+        verificationRepository.saveAndFlush(AccountVerification.coachInvitation(account.getId(), email, now));
+        String html = """
+                <div style="font:16px/1.6 Arial;color:#17352C">
+                <h2>Đăng nhập CourtLine dành cho huấn luyện viên</h2>
+                <p>Email đăng nhập <strong>%s</strong></p>
+                <p>Mật khẩu tạm CourtLine gồm 8 chữ số, có hiệu lực 24 giờ.</p>
+                <p style="font: bold 18px monospace;background:#E6F4EE;padding:16px">%s</p>
+                <p>Đăng nhập CourtLine bằng mật khẩu trên. Sau đó, kiểm tra email để lấy mã OTP
+                và đặt mật khẩu mới. Không chia sẻ mật khẩu hoặc mã OTP với bất kỳ ai.</p>
+                <p>Nếu bạn không yêu cầu cấp tài khoản, hãy liên hệ quản trị viên.</p></div>
+                """.formatted(HtmlUtils.htmlEscape(email), temporary);
+        sendMail(email, "Mật khẩu tạm cho tài khoản HLV CourtLine", html, true);
     }
 
     private boolean isPendingRegistration(Account account) {
@@ -220,10 +261,62 @@ public class AccountServiceImpl implements AccountService {
 
     private Account pendingAccountForOtp(String email, AccountVerification verification) {
         return accountRepository.findByEmail(email)
-                .filter(a -> isPendingRegistration(a) || ("coach".equals(a.getRole())
-                        && "pending_verification".equals(a.getStatus()) && a.getCoachId() != null))
+                .filter(this::isPendingRegistration)
                 .filter(account -> Objects.equals(account.getId(), verification.getAccountId()))
                 .orElseThrow(() -> ContractException.validation("Không tìm thấy yêu cầu OTP đăng ký cho email này."));
+    }
+
+    private Account lockedCoach(CoachActivation activation) {
+        return accountRepository.findByIdForUpdate(activation.accountId())
+                .filter(a -> "coach".equals(a.getRole()) && "pending_verification".equals(a.getStatus()))
+                .filter(a -> Objects.equals(a.getEmail(), activation.email()) && a.getCoachId() != null
+                        && accountRepository.activeCoach(a.getCoachId()) == 1
+                        && MessageDigest.isEqual(activation.fingerprint(), AccountPrincipal.fingerprint(a.getPasswordHash())))
+                .orElseThrow(() -> ContractException.stateConflict("Vui lòng đăng nhập lại bằng mật khẩu tạm mới nhất."));
+    }
+
+    @Override
+    @Transactional
+    public OtpChallengeView resendCoachOtp(CoachActivation activation) {
+        return resend(activation.email(), PURPOSE_REGISTRATION, lockedCoach(activation));
+    }
+
+    @Override
+    @Transactional(noRollbackFor = ContractException.class)
+    public void completeCoachActivation(CoachActivation activation, ResetPasswordRequest request) {
+        var coach = lockedCoach(activation);
+        validatePassword(request.newPassword());
+        if (!activation.email().equals(request.email())) throw ContractException.forbidden("Email không khớp.");
+        if (passwordEncoder.matches(request.newPassword(), coach.getPasswordHash())) {
+            throw ContractException.validation("Mật khẩu mới phải khác mật khẩu tạm.");
+        }
+        var verification = verificationRepository
+                .findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(activation.email(), PURPOSE_REGISTRATION)
+                .filter(v -> Objects.equals(v.getAccountId(), coach.getId()) && v.getLastSentAt() != null)
+                .orElseThrow(() -> ContractException.stateConflict("Vui lòng đăng nhập lại để nhận mã OTP."));
+        var now = LocalDateTime.now();
+        checkInvitation(verification, now);
+        validateAndConsumeOtp(verification, request.otp(), now);
+        coach.changePassword(passwordEncoder.encode(request.newPassword()));
+        coach.activate(now);
+    }
+
+    private void checkInvitation(AccountVerification verification, LocalDateTime now) {
+        if (!now.isBefore(verification.getIssuedAt().plusHours(24))) {
+            throw ContractException.stateConflict("Mật khẩu tạm đã hết hạn. Hãy liên hệ quản trị viên để cấp lại.");
+        }
+    }
+
+    @Override
+    @Transactional
+    public OtpChallengeView sendLoginOtp(long accountId, String email, String verifiedPasswordHash) {
+        var account = accountRepository.findByIdForUpdate(accountId)
+                .filter(a -> Objects.equals(a.getEmail(), email) && Objects.equals(a.getPasswordHash(), verifiedPasswordHash))
+                .filter(a -> isPendingRegistration(a) || ("coach".equals(a.getRole())
+                        && "pending_verification".equals(a.getStatus()) && a.getCoachId() != null
+                        && accountRepository.activeCoach(a.getCoachId()) == 1))
+                .orElseThrow(() -> new BadCredentialsException("Invalid credentials"));
+        return resend(email, PURPOSE_REGISTRATION, account);
     }
 
     @Override
@@ -235,21 +328,36 @@ public class AccountServiceImpl implements AccountService {
             throw ContractException.validation("Mục đích gửi mã OTP không hợp lệ.");
         }
 
+        return resend(email, purpose, null);
+    }
+
+    private OtpChallengeView resend(String email, String purpose, Account loginAccount) {
         AccountVerification verification = verificationRepository
                 .findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(email, purpose)
                 .orElseThrow(() -> ContractException.validation("Không tìm thấy yêu cầu OTP cho email này."));
-        Account account = PURPOSE_REGISTRATION.equals(purpose)
+        Account account = loginAccount != null ? loginAccount : PURPOSE_REGISTRATION.equals(purpose)
                 ? pendingAccountForOtp(email, verification)
                 : accountRepository.findById(verification.getAccountId()).orElse(null);
 
+        if (loginAccount != null && !Objects.equals(verification.getAccountId(), loginAccount.getId())) {
+            throw new BadCredentialsException("Invalid credentials");
+        }
         if (verification.getConsumedAt() != null) {
             throw ContractException.stateConflict("Mã OTP đã được sử dụng.");
         }
+        LocalDateTime now = LocalDateTime.now();
+        boolean coachActivation = loginAccount != null && "coach".equals(loginAccount.getRole());
+        if (coachActivation) checkInvitation(verification, now);
+        if (loginAccount != null && verification.getLastSentAt() != null) {
+            long millis = Duration.between(now, verification.getLastSentAt().plus(RESEND_COOLDOWN)).toMillis();
+            if (millis > 0 && now.isBefore(verification.getExpiresAt())) {
+                return new OtpChallengeView(email, purpose, verification.getExpiresAt(), (int) ((millis + 999) / 1000), null);
+            }
+        }
         if (verification.getResendCount() >= MAX_RESENDS) {
-            throw ContractException.stateConflict("Bạn đã vượt quá số lần gửi lại OTP. Vui lòng thử lại sau.");
+            throw ContractException.stateConflict("Đã hết lượt gửi lại OTP. Vui lòng liên hệ quản trị viên.");
         }
 
-        LocalDateTime now = LocalDateTime.now();
         if (verification.getLastSentAt() != null
                 && Duration.between(verification.getLastSentAt(), now).compareTo(RESEND_COOLDOWN) < 0) {
             throw ContractException.stateConflict("Vui lòng đợi hết thời gian đếm ngược trước khi gửi mã mới.");
@@ -257,9 +365,18 @@ public class AccountServiceImpl implements AccountService {
 
         LocalDateTime expiresAt = now.plus(OTP_TTL);
         String otp = generateOtp();
-        verification.refreshOtp(hashOtp(otp), now, expiresAt);
+        if (coachActivation) {
+            var deadline = verification.getIssuedAt().plusHours(24);
+            if (expiresAt.isAfter(deadline)) expiresAt = deadline;
+            verification.sendCoachOtp(hashOtp(otp), now, expiresAt);
+        } else {
+            verification.refreshOtp(hashOtp(otp), now, expiresAt);
+        }
         verificationRepository.save(verification);
 
+        if (PURPOSE_REGISTRATION.equals(purpose)) {
+            return sendRegistrationOtp(account, email, otp, expiresAt);
+        }
         sendOtpEmail(email, purpose, otp, account == null ? null : account.getDisplayName());
         log.info("Resent {} OTP for email={}", purpose, email);
         return toChallengeView(email, purpose, expiresAt, otp);
@@ -400,7 +517,7 @@ public class AccountServiceImpl implements AccountService {
         if ("admin".equals(account.getRole())) {
             throw ContractException.stateConflict("Không thể thay đổi trạng thái tài khoản Admin tại đây.");
         }
-        if (("customer".equals(account.getRole()) || "coach".equals(account.getRole()))
+        if ("customer".equals(account.getRole())
                 && ("pending_verification".equals(account.getStatus()) || account.getEmailVerifiedAt() == null)) {
             throw ContractException.stateConflict("Customer phải xác minh email trước khi mở khóa.");
         }
@@ -408,11 +525,16 @@ public class AccountServiceImpl implements AccountService {
         return toView(accountRepository.save(account));
     }
 
+    private OtpChallengeView sendRegistrationOtp(Account account, String email, String otp, LocalDateTime expiresAt) {
+        sendOtpEmail(email, PURPOSE_REGISTRATION, otp, account.getDisplayName(), true);
+        return new OtpChallengeView(email, PURPOSE_REGISTRATION, expiresAt, (int) RESEND_COOLDOWN.toSeconds(), null);
+    }
+
     private void sendOtpEmail(String recipientEmail, String purpose, String otp, String displayName) {
-        if (mailSender == null || mailFrom.isEmpty()) {
-            log.info("SMTP not configured (MAIL_USERNAME empty); skipping email delivery for {}", recipientEmail);
-            return;
-        }
+        sendOtpEmail(recipientEmail, purpose, otp, displayName, false);
+    }
+
+    private void sendOtpEmail(String recipientEmail, String purpose, String otp, String displayName, boolean requireDelivery) {
         String subject = PURPOSE_REGISTRATION.equals(purpose)
                 ? "[CourtLine Pickleball] Mã xác minh tài khoản của bạn"
                 : "[CourtLine Pickleball] Mã OTP đặt lại mật khẩu";
@@ -445,6 +567,14 @@ public class AccountServiceImpl implements AccountService {
                 </body>
                 </html>
                 """.formatted(greetingName, purposeDescription, otp);
+        sendMail(recipientEmail, subject, html, requireDelivery);
+    }
+
+    private void sendMail(String recipientEmail, String subject, String html, boolean requireDelivery) {
+        if (mailSender == null || mailFrom.isEmpty()) {
+            if (requireDelivery) throw ContractException.validation("Chưa cấu hình SMTP. Vui lòng liên hệ quản trị viên.");
+            return;
+        }
         try {
             var message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, StandardCharsets.UTF_8.name());
@@ -453,11 +583,10 @@ public class AccountServiceImpl implements AccountService {
             helper.setSubject(subject);
             helper.setText(html, true);
             mailSender.send(message);
-            log.info("Sent {} OTP email via Google SMTP to {}", purpose, recipientEmail);
         } catch (MailException | MessagingException | java.io.UnsupportedEncodingException ex) {
-            log.error("Failed to send {} OTP email to {}: {}", purpose, recipientEmail, ex.getMessage());
-            if (!environment.acceptsProfiles(Profiles.of("dev", "test"))) {
-                throw ContractException.validation("Không thể gửi email OTP lúc này. Vui lòng thử lại sau.");
+            log.error("Mail delivery failed ({})", ex.getClass().getSimpleName());
+            if (requireDelivery || !environment.acceptsProfiles(Profiles.of("dev", "test"))) {
+                throw ContractException.validation("Không thể gửi email lúc này. Vui lòng thử lại sau.");
             }
         }
     }

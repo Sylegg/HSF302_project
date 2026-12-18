@@ -10,12 +10,21 @@ export type Slot = { date: string; startTime: string; endTime: string };
 export type BookingSelection = Slot & { branchId: Id; courtTypeId: Id; courtCount: number };
 export type CourtRef = { courtId: Id; courtCode: string; allocationStatus: string };
 export type PriceBlock = { startsAt: string; localTime: string; courtQuantity: number; unitPrice: Money; amount: Money };
-export type HistoryEntry = { eventKind: string; happenedAt: string; actorAccountId?: Id | null;
+export type HistoryEntry = { operatorName?: string | null; eventKind: string; happenedAt: string; actorAccountId?: Id | null;
   statusBefore?: string | null; statusAfter?: string | null; startsBefore?: string | null; startsAfter?: string | null;
   endsBefore?: string | null; endsAfter?: string | null; priceBefore?: Money | null; priceAfter?: Money | null;
   reason?: string | null };
 
+export type BookingCoach = {
+  samePriceOnly?: boolean;
+  endedAt?: string | null; reservationId: Id; coachId: Id; name: string; bio: string | null; specialization: string | null;
+  experienceYears: number | null; hourlyPrice: Money | null; fee: Money | null;
+  startsAt: string; endsAt: string; status: 'held' | 'confirmed' | 'completed' | 'cancelled' | 'expired';
+};
 export type Booking = {
+  outstandingRentals?: number | null;
+  coachSessions?: BookingCoach[] | null;
+  payments?: {orderId: Id; transactionId: Id; method: string | null; creditedAt: string; amount: Money | null}[] | null;
   bookingId: Id; branchId: Id; branchName: string; courtTypeId: Id; courtTypeName: string; courtCount: number;
   slot: Slot; startsAt: string; endsAt: string; status: BookingStatus; sourceKind: string;
   collectionMode: CollectionMode; total?: Money | null; currency: string; orderId?: Id | null;

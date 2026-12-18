@@ -34,10 +34,11 @@ function rememberDemoIdentity(identity: DemoIdentity | null) {
 }
 
 const sessionPaths = new Set([
+  '/admin/profile', '/ops/bookings/recurring-preview',
   '/availability', '/admin/branches', '/admin/courts', '/admin/court-types',
   '/admin/prices', '/admin/services', '/ops/maintenance', '/ops/schedule',
   '/admin/accounts', '/admin/tournaments', '/ops/tournaments', '/tournaments',
-  '/admin/reports', '/ops/reports', '/ops/dashboard', '/admin/coaches', '/ops/coaches',
+  '/admin/reports', '/ops/reports', '/ops/dashboard', '/admin/coaches', '/admin/coach-payroll', '/ops/coaches',
   '/demo/admin/tournaments', '/demo/ops/tournaments',
   '/bookings', '/bookings/new', '/recurring/new', '/ops/bookings',
 ]);

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import './AuthPages.css';
 import { useApp } from '../context/AppContext';
-import { api, apiMessage, type Account } from '../api/tv2';
+import { api, ApiError, apiMessage, type Account } from '../api/tv2';
 import { LOGIN_ACCOUNTS } from '../data/loginAccounts';
 import type { LoginAccount } from '../data/loginAccounts';
 import {
@@ -31,6 +31,9 @@ type OtpChallengeView = {
 };
 
 type VerifyNavState = {
+  coachActivation?: boolean;
+  fromLogin?: boolean;
+  deliveryError?: string;
   email?: string;
   purpose?: string;
   resendCooldownSeconds?: number;
@@ -177,6 +180,19 @@ export const LoginPage: React.FC = () => {
         });
       }
     } catch (error) {
+      const problem = error instanceof ApiError ? error.problem : undefined;
+      if (problem?.code === 'ACCOUNT_PENDING_VERIFICATION' && problem.email) {
+        navigate('/register/verify', {
+          replace: true,
+          state: {
+            fromLogin: true, email: problem.email, purpose: 'registration',
+            coachActivation: problem.coachActivation,
+            expiresAt: problem.expiresAt, resendCooldownSeconds: problem.resendCooldownSeconds ?? 0,
+            deliveryError: problem.deliveryError,
+          } satisfies VerifyNavState,
+        });
+        return;
+      }
       setSubmitError(apiMessage(error));
     } finally {
       setSubmitting(false);
@@ -480,6 +496,10 @@ export const VerifyOtpPage: React.FC = () => {
   const { addToast } = useApp();
 
   const navState = (location.state ?? {}) as VerifyNavState;
+  const [deliveryError, setDeliveryError] = useState(navState.deliveryError);
+  const coachActivation = navState.coachActivation === true;
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
   const [email, setEmail] = useState(navState.email ?? searchParams.get('email') ?? '');
   const [purpose, setPurpose] = useState(navState.purpose ?? 'registration');
   const [otp, setOtp] = useState('');
@@ -524,10 +544,15 @@ export const VerifyOtpPage: React.FC = () => {
     setSubmitting(true);
     setOtpError(undefined);
     try {
-      await api('/auth/register/verify', 'POST', {
-        email: normalizedEmail,
-        otp,
-      });
+      if (coachActivation && newPassword !== confirmation) {
+        setOtpError('Hai mật khẩu chưa khớp.');
+        return;
+      }
+      await api(coachActivation ? '/auth/coach-activation/confirm' : '/auth/register/verify', 'POST',
+        { email: normalizedEmail, otp, ...(coachActivation ? { newPassword } : {}) });
+      setNewPassword('');
+      setConfirmation('');
+      setOtp('');
       setVerified(true);
       addToast('Xác minh tài khoản thành công', 'success');
     } catch (error) {
@@ -547,12 +572,12 @@ export const VerifyOtpPage: React.FC = () => {
     setResending(true);
     setOtpError(undefined);
     try {
-      const challenge = await api<OtpChallengeView>('/auth/otp/resend', 'POST', {
-        email: normalizedEmail,
-        purpose,
-      });
+      const challenge = coachActivation
+        ? await api<OtpChallengeView>('/auth/coach-activation/resend', 'POST')
+        : await api<OtpChallengeView>('/auth/otp/resend', 'POST', { email: normalizedEmail, purpose });
       setOtp('');
       setPurpose(challenge.purpose);
+      setDeliveryError(undefined);
       setOtpExpiresAt(challenge.expiresAt);
       setOtpRemaining(challenge.expiresAt ? secondsUntil(challenge.expiresAt) : null);
       setCountdown(challenge.resendCooldownSeconds || OTP_COOLDOWN_SECONDS);
@@ -568,16 +593,18 @@ export const VerifyOtpPage: React.FC = () => {
   return (
     <AccountShell>
       {verified ? (
-        <AccountSuccess title="Xác minh thành công" message="Tài khoản của bạn đã được kích hoạt."/>
+        <AccountSuccess title="Xác minh thành công" message={coachActivation ? 'Đã đặt mật khẩu mới. Hãy đăng nhập lại bằng mật khẩu này.' : 'Tài khoản của bạn đã được kích hoạt.'}/>
       ) : (
         <>
-          <Link to="/register" className="inline-flex items-center gap-2 text-sm font-semibold text-brand hover:underline">
-            <ArrowLeft size={16}/> Quay lại đăng ký
+          <Link to={navState.fromLogin ? '/login' : '/register'} className="inline-flex items-center gap-2 text-sm font-semibold text-brand hover:underline">
+            <ArrowLeft size={16}/> {navState.fromLogin ? 'Quay lại đăng nhập' : 'Quay lại đăng ký'}
           </Link>
           <div className="space-y-2">
-            <h1 className="text-[28px] font-bold tracking-tight">Xác thực email</h1>
+            <h1 className="text-[28px] font-bold tracking-tight">{coachActivation ? 'Xác minh và đặt mật khẩu mới' : navState.fromLogin ? 'Tài khoản chưa xác minh' : 'Xác thực email'}</h1>
+            {deliveryError && <div role="alert"><InlineBanner tone="danger" title={deliveryError}/></div>}
             <p className="text-sm text-ink-secondary">
-              {knownEmail ? <>Nhập mã đã gửi đến <strong className="break-all text-ink">{email}</strong>.</>
+              {deliveryError ? <>Chưa gửi được mã mới đến <strong className="break-all text-ink">{email}</strong>. Nếu còn mã hợp lệ, bạn có thể nhập bên dưới.</>
+                : knownEmail ? <>Nhập mã đã gửi đến <strong className="break-all text-ink">{email}</strong>.</>
                 : 'Nhập email đăng ký và mã OTP bạn đã nhận.'}
             </p>
           </div>
@@ -588,9 +615,15 @@ export const VerifyOtpPage: React.FC = () => {
             )}
             <OtpFields value={otp} onChange={setOtp} error={otpError} remaining={otpRemaining}
               countdown={countdown} submitting={submitting} resending={resending} onResend={handleResend}/>
+            {coachActivation && <>
+              <PasswordInput label="Mật khẩu mới" autoComplete="new-password" required minLength={8} maxLength={72}
+                value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="8–72 ký tự, có chữ và số"/>
+              <PasswordInput label="Nhập lại mật khẩu mới" autoComplete="new-password" required maxLength={72}
+                value={confirmation} onChange={e => setConfirmation(e.target.value)} placeholder="Xác nhận mật khẩu"/>
+            </>}
             <Button type="submit" variant="primary" size="lg" fullWidth loading={submitting}
               disabled={resending || submitting || otpRemaining === 0} rightIcon={<ArrowRight size={18}/>}>
-              Xác nhận mã OTP
+              {coachActivation ? 'Xác minh và lưu mật khẩu' : 'Xác nhận mã OTP'}
             </Button>
           </form>
         </>

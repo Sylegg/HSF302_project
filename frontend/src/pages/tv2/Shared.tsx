@@ -37,7 +37,7 @@ export function useRemote<T>(path: string | null, load: (path: string, signal: A
     loading: pending && displayed?.data === undefined, refreshing: pending && displayed?.data !== undefined, refresh };
 }
 
-export const useList = <T,>(path: string | null) => useRemote<T[]>(path, list);
+export const useList = <T,>(path: string | null, keepPrevious=false) => useRemote<T[]>(path, list,0,keepPrevious);
 export const useJson = <T,>(path: string | null, selection?: number | string, keepPrevious?: boolean) =>
   useRemote<T>(path, getJson, selection, keepPrevious);
 function getJson<T>(path: string, signal: AbortSignal) {
@@ -68,20 +68,6 @@ export function Notice({ error, retry }: { error: unknown; retry?: () => void })
       title={apiMessage(error)} />
     {retry && <Button onClick={retry} variant="secondary">Thử lại</Button>}
   </div>;
-}
-
-export function OperationError({ title, error, issues = [], notFound, retry }: {
-  title: string; error?: unknown; issues?: string[]; notFound?: string; retry?: () => void;
-}) {
-  const status = error instanceof ApiError ? error.status : undefined;
-  const messages = [...issues];
-  if (error != null) messages.push(status === 404 && notFound ? notFound : apiMessage(error));
-  if (!messages.length) return null;
-  return <InlineBanner tone={status === 409 ? 'warning' : 'danger'} title={title}
-    description={messages.length === 1 ? messages[0] : <ul className="list-disc space-y-1 pl-4">
-      {messages.map(message => <li key={message}>{message}</li>)}
-    </ul>}
-    action={retry && <Button variant="secondary" onClick={retry}>Thử lại</Button>} />;
 }
 
 export function VenueNotice({error, retry, role}: {error: unknown; retry?: () => void; role?: Account['role']}) {

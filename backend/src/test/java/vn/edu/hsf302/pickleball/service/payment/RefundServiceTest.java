@@ -1,121 +1,72 @@
 package vn.edu.hsf302.pickleball.service.payment;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.math.BigDecimal;
-import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import vn.edu.hsf302.pickleball.dto.Actor;
+import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.Payout;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundRequest;
-import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundResultRequest;
 import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundView;
 import vn.edu.hsf302.pickleball.exception.ContractException;
-import vn.edu.hsf302.pickleball.service.payment.RefundLedger.GatewayLookup;
-import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway;
-import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.Outcome;
-import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.RefundDescriptor;
-import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.RefundResult;
-import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway.VerifiedPaymentNotice;
+import vn.edu.hsf302.pickleball.service.payment.RefundLedger.SettledRefund;
 
 class RefundServiceTest {
-    private static final Instant T = Instant.parse("2026-12-13T03:00:00Z");
     private static final Actor ADMIN = new Actor(1, "admin", null);
-    private static final RefundDescriptor DESCRIPTOR =
-            new RefundDescriptor(200, "HSF30", "TX1", new BigDecimal("150000"), false, T, null);
+    private static final Payout ACCOUNT = new Payout("transfer", "Vietcombank", "001234567", "Nguyễn Văn A");
 
     private final RefundLedger ledger = mock(RefundLedger.class);
-    private final PaymentGateway gateway = mock(PaymentGateway.class);
-    private final RefundService service = new RefundService(ledger, gateway);
+    private final RefundMailer mailer = mock(RefundMailer.class);
+    private final RefundService service = new RefundService(ledger, mailer);
 
     @Test
-    void customerCannotSetAmountOrApprove() {
+    void customerMustNameAListedBankAndCannotSetTheAmount() {
         Actor customer = new Actor(9, "customer", null);
-        assertThatThrownBy(() -> service.requestMine(customer, 10, new RefundRequest("Thu sai", "1")))
+        assertThatThrownBy(() -> service.requestMine(customer, 10, new RefundRequest("Thu sai", "1", ACCOUNT)))
                 .isInstanceOf(ContractException.class);
-        assertThatThrownBy(() -> service.requestMine(customer, 10, new RefundRequest(" ", null)))
+        assertThatThrownBy(() -> service.requestMine(customer, 10, new RefundRequest("Thu sai", null)))
                 .isInstanceOf(ContractException.class);
         assertThatThrownBy(() -> service.approve(customer, 200))
                 .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
-        service.requestMine(customer, 10, new RefundRequest(" Thu sai ", null));
-        verify(ledger).request(10, null, "Thu sai", 9L, null);
-        verify(gateway, never()).refund(any());
-    }
-
-    @Test
-    void manualApprovalNeverCallsGateway() {
-        when(gateway.enabled()).thenReturn(true);
-        when(ledger.approve(200, 1)).thenReturn(view("approved"));
-
-        service.approve(ADMIN, 200);
-        verify(ledger).approve(200, 1);
-
-        verify(gateway, never()).refund(any());
-    }
-
-    @Test
-    void unattributableLookupIsNotTakenAsThisRefund() {
-        when(gateway.enabled()).thenReturn(true);
-        when(ledger.read(200)).thenReturn(view("approved"));
-        when(ledger.gatewayLookup(200)).thenReturn(new GatewayLookup(DESCRIPTOR, false));
-
-        service.recordResult(ADMIN, 200, null);
-
-        verify(gateway, never()).queryRefund(any());
-        verify(ledger, never()).complete(anyLong(), any(), any(), any(), any());
-        verify(ledger).markGatewayResult(200, false, null);
-    }
-
-    @Test
-    void unverifiedLookupReportsProblemWithoutResendingOrChangingTheRefund() {
-        when(gateway.enabled()).thenReturn(true);
-        when(ledger.read(200)).thenReturn(view("reconciliation"));
-        when(ledger.gatewayLookup(200)).thenReturn(new GatewayLookup(DESCRIPTOR, true));
-        when(gateway.queryRefund(DESCRIPTOR))
-                .thenReturn(new RefundResult(Outcome.UNKNOWN, null, null, null, "Thiếu chữ ký"));
-        var result = service.recordResult(ADMIN, 200, null);
-        org.assertj.core.api.Assertions.assertThat(result.notice()).isEqualTo("Thiếu chữ ký");
-        org.assertj.core.api.Assertions.assertThat(result.outcome()).isEqualTo("reconciliation");
-        verify(gateway, never()).refund(any());
-        verify(ledger, never()).complete(anyLong(), any(), any(), any(), any());
-    }
-
-    @Test
-    void attributableLookupCompletesWithTheProviderAmount() {
-        when(gateway.enabled()).thenReturn(true);
-        when(gateway.scope()).thenReturn("vnpay");
-        when(ledger.read(200)).thenReturn(view("approved"));
-        when(ledger.gatewayLookup(200)).thenReturn(new GatewayLookup(DESCRIPTOR, true));
-        when(gateway.queryRefund(DESCRIPTOR))
-                .thenReturn(new RefundResult(Outcome.SUCCEEDED, "R1", new BigDecimal("150000"), "vnpay:refund:q"));
-
-        service.recordResult(ADMIN, 200, null);
-
-        verify(ledger).complete(200, new BigDecimal("150000"), "vnpay:refund:q", "vnpay", "R1");
-    }
-
-    @Test
-    void manualPaymentRequiresProofAndAdministrator() {
-        assertThatThrownBy(() -> service.recordResult(ADMIN, 200, null)).isInstanceOf(ContractException.class);
-        assertThatThrownBy(() -> service.recipient(new Actor(9, "customer", null), 200))
+        assertThatThrownBy(() -> service.confirmCash(new Actor(4, "staff", 8L), 7, 200))
                 .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
-        service.recordResult(ADMIN, 200, new RefundResultRequest(" slip-1 "));
-        verify(ledger).paid(200, 1, "slip-1", false);
-        verify(gateway, never()).refund(any());
-        verify(gateway, never()).queryRefund(any());
+
+        service.requestMine(customer, 10, new RefundRequest(" Thu sai ", null, ACCOUNT));
+        service.requestMine(customer, 10, new RefundRequest("Thu sai", null, new Payout("cash", null, null, null)));
+
+        verify(ledger).request(10, null, "Thu sai", 9L, ACCOUNT);
+        verify(ledger).request(10, null, "Thu sai", 9L, new Payout("cash", null, null, null));
+    }
+
+    @Test
+    void approvalClosesTheRefundAndEmailsTheAccount() {
+        var settled = new SettledRefund(view("completed"), ACCOUNT);
+        when(ledger.settle(200, 1)).thenReturn(settled);
+        when(mailer.notify(settled.view(), ACCOUNT)).thenReturn(null);
+
+        var result = service.approve(ADMIN, 200);
+
+        assertThat(result.outcome()).isEqualTo("completed");
+        assertThat(result.notice()).isNull();
+        verify(mailer).notify(settled.view(), ACCOUNT);
+    }
+
+    @Test
+    void emailFailureDoesNotUndoTheSettlement() {
+        var settled = new SettledRefund(view("completed"), ACCOUNT);
+        when(ledger.settle(200, 1)).thenReturn(settled);
+        when(mailer.notify(settled.view(), ACCOUNT)).thenReturn("Đã duyệt hoàn tiền nhưng chưa gửi được email cho khách.");
+
+        var result = service.approve(ADMIN, 200);
+
+        assertThat(result.outcome()).isEqualTo("completed");
+        assertThat(result.notice()).contains("email");
     }
 
     private static RefundView view(String outcome) {
-        return new RefundView("200", "10", "150000", null, "VND", outcome, null, null, null, null, null);
-    }
-
-    private static VerifiedPaymentNotice notice(Outcome outcome) {
-        return new VerifiedPaymentNotice("vnpay", "HSF30", "TX1", outcome, new BigDecimal("300000"), "VND", T, "q");
+        return new RefundView("200", "10", "150000", "150000", "VND", outcome, null, null, null, null, null);
     }
 }

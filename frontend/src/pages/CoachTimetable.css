@@ -1,0 +1,61 @@
+.tt-nav,.tt-key,.tt-total {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.tt-nav .tt-date {position:relative;font-size:.92rem;cursor:pointer;padding:7px 2px}
+.tt-date input {position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+.tt-date input::-webkit-calendar-picker-indicator {position:absolute;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.tt-date:focus-within {outline:2px solid #0c7956}
+.tt-nav .tt-check {display:flex;align-items:center;font-weight:500;color:#48675b;cursor:pointer}
+.tt-check input {min-height:0;width:16px;height:16px;accent-color:#086749}
+.tt-switch {display:flex;gap:2px;padding:3px;border-radius:8px;background:#e6eee9}
+.tt-switch button {border:0;min-height:33px;padding:6px 12px;background:transparent;color:#48675b;border-radius:6px}
+.tt-switch button[aria-pressed=true] {background:#086749;color:white}
+.pay-ledger>.tt {margin:0}
+.tt-key {justify-content:flex-start;padding:0 16px 12px;font-size:.75rem;color:#52695e;gap:6px 14px}
+.tt-key span {display:inline-flex;align-items:center;gap:6px}
+.tt-key span:before {content:"";height:8px;width:8px;border-radius:50%;background:var(--ink)}
+.tt-key button.link {margin-left:auto;font-size:.78rem}
+.tt .planned {--ink:#1759a0;--tint:#e8f2ff}
+.tt .earned {--ink:#086246;--tint:#ddf6ea}
+.tt .review {--ink:#914e05;--tint:#fff1d5}
+.tt .paid {--ink:#6436a3;--tint:#f1eaff}
+.tt .late {--ink:#aa2937;--tint:#ffebeb}
+.tt .void {--ink:#57645e;--tint:#ecf0ee}
+.tt-scroll {overflow:auto;max-height:65vh;border-block:1px solid #dfebe5}
+.tt-grid,.tt-month {display:grid;isolation:isolate}
+.tt-grid.week,.tt-month {min-width:845px}
+.tt-grid>* {border-right:1px solid #e3ebe7;min-width:0}
+.tt-grid .tt-head,.tt-month>b {position:sticky;top:0;z-index:3;border:0;border-radius:0;background:#f2f7f5;color:#254b3b;padding:10px 3px;font-size:.8rem;text-align:center;display:block;font-weight:650}
+.tt .tt-today {background:#f3fbf7}
+.tt-grid button.tt-head.tt-today {background:#086749;color:white}
+.tt-head.tt-today small {color:white}
+.tt-head small {font-size:.68rem}
+.tt .tt-out {background:repeating-linear-gradient(135deg,#f7f9f8,#f7f9f8 5px,#edf1ee 5px,#edf1ee 6px)}
+.tt-grid>.tt-head:first-child,.tt-axis {position:sticky;left:0;background:white;z-index:2}
+.tt-grid>.tt-head:first-child {z-index:4}
+.tt-track {position:relative}
+.tt-track>div:not(.tt-block,.tt-now),.tt-time {border-top:1px solid #e7eee9}
+.tt-track>div.tt-skip {border-top:2px dashed #bccfc5}
+.tt-time {color:#587064;text-align:center;font-size:.73rem;padding-top:3px}
+.tt-block {position:absolute;z-index:1;padding:2px}
+.tt button.tt-event {background:var(--tint);color:var(--ink);border:none;border-left:3px solid var(--ink);width:100%;height:100%;min-height:0;padding:4px 6px;display:flex;align-items:stretch;justify-content:center;flex-direction:column;gap:1px;font-size:.72rem;text-align:left;line-height:1.35;overflow:hidden}
+.tt .tt-event>* {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit}
+.tt .tt-event strong {font-size:.8rem}
+.tt .tt-event:hover {filter:brightness(.97);box-shadow:inset 0 0 0 1px var(--ink)}
+.tt-now {position:absolute;left:0;right:0;z-index:2;height:2px;background:#dd3737;pointer-events:none}
+.tt-now:before {content:"";position:absolute;top:-3px;width:8px;height:8px;border-radius:50%;background:inherit}
+.tt-foot {padding:9px 2px;background:#f5f9f7;text-align:center;font-size:.74rem;border-top:1px solid #dce6e1}
+.tt-foot strong,.tt-month strong {display:block;color:#086749}
+.tt-total {font-size:.84rem;padding:14px 16px}
+.tt-empty {padding:8px 16px 16px}
+.tt-month {grid-template-columns:repeat(7,minmax(0,1fr))}
+.tt-month>div {border:1px solid #e7eee9;border-width:1px 1px 0 0;padding:5px;min-height:92px;font-size:.74rem}
+.tt-month button.tt-number {border:0;min-height:26px;background:transparent;padding:2px 6px}
+.tt-month .tt-today .tt-number {color:white;background:#086749}
+.tt-month button.tt-event {flex-direction:row;gap:4px;height:auto;justify-content:flex-start;margin-block:3px}
+@media(max-width:640px){
+  .tt-nav .pay-actions {gap:5px}
+  .tt-nav .pay-actions button {padding:6px}
+  .tt-switch {width:100%}
+  .tt-switch button {flex:auto;padding:6px 4px}
+  .tt-nav .tt-date {font-size:.8rem}
+  .tt-total {display:grid;gap:4px}
+}

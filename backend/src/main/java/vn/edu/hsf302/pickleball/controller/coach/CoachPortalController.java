@@ -6,8 +6,9 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.http.*;
 import vn.edu.hsf302.pickleball.config.AccountPrincipal;
+import vn.edu.hsf302.pickleball.dto.account.AccountApi.AccountView;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.RegisterRequest;
-import vn.edu.hsf302.pickleball.service.account.AccountServiceImpl;
+import vn.edu.hsf302.pickleball.service.account.AccountService;
 import vn.edu.hsf302.pickleball.service.coach.CoachPortal;
 import java.time.LocalDate;
 import java.util.List;
@@ -17,19 +18,24 @@ import vn.edu.hsf302.pickleball.service.coach.Coaches;
 @RequestMapping("/api/v1")
 public class CoachPortalController {
     private final CoachPortal portal;
-    private final AccountServiceImpl accounts;
+    private final AccountService accounts;
     private final Coaches coaches;
 
-    CoachPortalController(CoachPortal portal, AccountServiceImpl accounts, Coaches coaches) {
+    CoachPortalController(CoachPortal portal, AccountService accounts, Coaches coaches) {
         this.coaches = coaches;
         this.portal = portal;
         this.accounts = accounts;
     }
 
     @PostMapping("/admin/coaches/{id}/account")
-    @ResponseStatus(HttpStatus.CREATED)
-    Object provision(@PathVariable long id,@Valid @RequestBody RegisterRequest request) {
-        return accounts.provisionCoach(id,request);
+    AccountView provision(@PathVariable long id, @Valid @RequestBody RegisterRequest request) {
+        return accounts.provisionCoach(id, request);
+    }
+
+    @PostMapping("/admin/coaches/{id}/temporary-password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void reissue(@PathVariable long id) {
+        accounts.reissueCoachPassword(id);
     }
 
     @GetMapping("/coach/me")
@@ -54,6 +60,11 @@ public class CoachPortalController {
     @PutMapping("/coach/me/availability")
     Availability updateAvailability(@AuthenticationPrincipal AccountPrincipal user, @RequestBody Availability request) {
         return new Availability(coaches.updateOwnAvailability(user.accountId(), user.coachId(), request.slots()));
+    }
+
+    @GetMapping("/coach/me/updates")
+    Object updates(@AuthenticationPrincipal AccountPrincipal user) {
+        return portal.updates(user.coachId());
     }
 
     @GetMapping("/coach/me/sessions")

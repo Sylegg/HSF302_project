@@ -1,8 +1,10 @@
 package vn.edu.hsf302.pickleball.service.tournament;
 
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,6 +20,7 @@ import vn.edu.hsf302.pickleball.service.CourtSchedule;
 
 @Service
 public class TournamentMatches {
+    private static final SecureRandom DRAW_RANDOM = new SecureRandom();
     private final JdbcTemplate jdbc;
     private final TournamentRepository tournaments;
     private final CourtSchedule courts;
@@ -40,13 +43,16 @@ public class TournamentMatches {
         if (!"registration_closed".equals(event.getStatus())) {
             throw ContractException.stateConflict("Giải phải đóng đăng ký trước khi xếp nhánh.");
         }
-        var teams = jdbc.queryForList("""
+        var confirmed = jdbc.queryForList("""
                 SELECT team_no FROM dbo.team
                 WHERE tournament_id = ? AND registration_status = 'confirmed' ORDER BY team_no
                 """, Integer.class, tournament);
-        if (teams.size() < 2) {
+        if (confirmed.size() < 2) {
             throw ContractException.stateConflict("Cần ít nhất hai đội đã xác nhận.");
         }
+        // Mỗi đội có cơ hội như nhau vào các vị trí BYE, bất kể thứ tự đăng ký.
+        var teams = new ArrayList<>(confirmed);
+        Collections.shuffle(teams, DRAW_RANDOM);
         int width = 1;
         while (width < teams.size()) {
             width *= 2;
@@ -104,24 +110,10 @@ public class TournamentMatches {
         MatchView current = match(tournament, match);
         boolean moving = "scheduled".equals(current.status()) && current.startsAt() != null
                 && current.startsAt().isAfter(decision.nowUtc().toInstant(ZoneOffset.UTC)) && old.size() == 1;
-        if (!old.equals(assigned(tournament, match))) {
-            throw ContractException.stateConflict("Sân của trận vừa thay đổi. Hãy tải lại nhánh đấu trước khi xếp lịch.");
-        }
-        if (!"in_progress".equals(event.getStatus())) {
-            throw ContractException.stateConflict("Giải phải ở trạng thái Đang diễn ra mới được xếp lịch trận.");
-        }
-        if (current.teamNos().size() != 2) {
-            throw ContractException.stateConflict("Trận cần có đủ hai đội. Hãy ghi kết quả các trận trước để xác định đội vào vòng.");
-        }
-        if (!slot.utcStart().isAfter(decision.nowUtc())) {
-            throw ContractException.stateConflict("Giờ bắt đầu của lịch mới phải ở tương lai.");
-        }
-        if (!(moving || ("unscheduled".equals(current.status()) && old.isEmpty()))) {
-            if ("scheduled".equals(current.status()) && current.startsAt() != null
-                    && !current.startsAt().isAfter(decision.nowUtc().toInstant(ZoneOffset.UTC))) {
-                throw ContractException.stateConflict("Lịch hiện tại đã đến giờ thi đấu. Trận không thể đổi lịch.");
-            }
-            throw ContractException.stateConflict("Trạng thái trận hoặc sân đã phân đã thay đổi. Hãy tải lại nhánh đấu.");
+        if (!old.equals(assigned(tournament, match)) || !"in_progress".equals(event.getStatus())
+                || !(moving || ("unscheduled".equals(current.status()) && old.isEmpty()))
+                || current.teamNos().size() != 2 || !slot.utcStart().isAfter(decision.nowUtc())) {
+            throw ContractException.stateConflict("Trận chưa đủ điều kiện xếp lịch.");
         }
         var players = jdbc.queryForList("""
                 SELECT a.account_id FROM dbo.account a WITH (UPDLOCK, HOLDLOCK)
@@ -141,7 +133,7 @@ public class TournamentMatches {
                       AND m.scheduled_start < ? AND m.scheduled_end > ?
                     """, Integer.class, player, tournament, match, slot.utcEnd(), slot.utcStart());
             if (busy != null && busy > 0) {
-                throw ContractException.stateConflict("Một người chơi của hai đội đã có trận trùng giờ. Hãy chọn khung giờ khác.");
+                throw ContractException.stateConflict("Người chơi đã có trận trong khoảng giờ này.");
             }
         }
         if (moving) courts.release(decision, List.of(old.getFirst().allocation()));
@@ -164,18 +156,15 @@ public class TournamentMatches {
                 jdbc.queryForObject("SELECT SYSUTCDATETIME()", LocalDateTime.class).toInstant(ZoneOffset.UTC)))) {
             throw ContractException.stateConflict("Chưa đến giờ thi đấu.");
         }
-        if (score == null || score.isBlank() || score.length() > 1000) {
-            throw ContractException.validation("Nhập tỉ số từ 1 đến 1.000 ký tự.");
-        }
-        if (!current.teamNos().contains(winner)) {
-            throw ContractException.validation("Đội thắng phải là một trong hai đội của trận này.");
+        if (score == null || score.isBlank() || score.length() > 1000 || !current.teamNos().contains(winner)) {
+            throw ContractException.validation("Điểm hoặc đội thắng không hợp lệ.");
         }
         score = score.strip();
         if (Objects.equals(current.winnerTeamNo(), winner) && score.equals(current.score())) {
             return current;
         }
         if (!List.of("scheduled", "in_play", "result_recorded", "finalized").contains(current.status())) {
-            throw ContractException.stateConflict("Hãy xếp lịch và đợi đến giờ bắt đầu trước khi ghi kết quả.");
+            throw ContractException.stateConflict("Trận chưa thể ghi kết quả.");
         }
         var destinations = jdbc.query("""
                 SELECT target_match_no, target_slot FROM dbo.match_progression
@@ -184,8 +173,7 @@ public class TournamentMatches {
         for (var target : destinations) {
             if (!Objects.equals(current.winnerTeamNo(), winner)) {
                 if (!"unscheduled".equals(match(tournament, target.match()).status())) {
-                    throw ContractException.stateConflict("Không thể đổi đội thắng vì trận tiếp theo #" + target.match()
-                            + " đã có lịch hoặc kết quả.");
+                    throw ContractException.stateConflict("Trận kế tiếp đã có lịch hoặc kết quả.");
                 }
                 jdbc.update("DELETE FROM dbo.match_team WHERE tournament_id = ? AND match_no = ? AND team_slot = ?",
                         tournament, target.match(), target.slot());

@@ -54,6 +54,15 @@ class CoachController {
         return coaches.save(principal.actor(), id(branchId), id(coachId), request);
     }
 
+    record Transfer(@jakarta.validation.constraints.NotBlank String destinationId) {}
+
+    @PostMapping(ADMIN + "/{coachId}/transfer")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void transfer(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
+                  @PathVariable String coachId, @jakarta.validation.Valid @RequestBody Transfer request) {
+        coaches.transfer(principal.actor(), id(branchId), id(coachId), id(request.destinationId()));
+    }
+
     /** Lưu các khung giờ khả dụng của HLV theo tuần. */
     @PutMapping(OPS + "/{coachId}/availability")
     CoachView availability(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String branchId,
@@ -79,6 +88,17 @@ class CoachController {
     }
 
     record Hours(List<Hour> slots) {}
+    record SwapRequest(String previousCoachId, String coachId, java.math.BigDecimal hourlyPrice) {}
+
+    @PutMapping({"/bookings/{bookingId}/coach/{reservationId}",
+                 "/ops/branches/{branchId}/bookings/{bookingId}/coach/{reservationId}"})
+    BookingView swap(@AuthenticationPrincipal AccountPrincipal principal,
+                     @PathVariable(required=false) String branchId, @PathVariable String bookingId,
+                     @PathVariable String reservationId, @RequestBody SwapRequest request) {
+        schedule.swap(principal.actor(), branchId == null ? null : id(branchId), id(bookingId),
+                id(reservationId), id(request.previousCoachId()), id(request.coachId()), request.hourlyPrice());
+        return bookings.get(principal.actor(), id(bookingId));
+    }
 
     /** Thêm HLV vào Booking do khách sở hữu. */
     @PostMapping("/bookings/{bookingId}/coach")

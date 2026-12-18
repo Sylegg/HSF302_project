@@ -65,7 +65,7 @@ function BranchDay({ branchId }: { branchId: string }) {
   const [task, setTask] = useState(params.get('task') ?? '');
   const list = rows.data ?? [];
   const visible = list.filter(row => {
-    if (task === 'check-in') return row.status === 'confirmed' && now <= Date.parse(row.startsAt) + 15 * 60_000;
+    if (task === 'check-in') return row.status === 'confirmed' && Math.abs(now-Date.parse(row.startsAt)) <= 15 * 60_000;
     if (task === 'check-out') return row.status === 'checked_in';
     return true;
   });
@@ -86,7 +86,7 @@ function BranchDay({ branchId }: { branchId: string }) {
       <div className="max-w-xs"><TextInput label="Ngày" type="date" value={date} onChange={e => setDate(e.target.value)} /></div>
       <div className="flex flex-wrap gap-2">
         {branchInactive ? <p className="self-center text-sm text-ink-secondary">Chi nhánh đã ngừng hoạt động.</p> :
-          <Link to={`/recurring/new?branch=${encodeURIComponent(branchId)}`}
+          <Link to={`/ops/bookings/recurring-preview?branch=${encodeURIComponent(branchId)}`}
             className="px-3 py-2 text-sm font-semibold text-brand hover:underline">Xem trước lịch định kỳ</Link>}
         <Button variant="secondary" onClick={() => setShowSeries(value => !value)}>
           {showSeries ? 'Ẩn chuỗi định kỳ' : 'Danh sách chuỗi định kỳ'}
@@ -125,7 +125,8 @@ function BranchDay({ branchId }: { branchId: string }) {
           const start = Date.parse(b.startsAt);
           const end = Date.parse(b.endsAt);
           const courtInUse = b.courts?.some(court => court.allocationStatus === 'in_use');
-          const inCheckInWindow = now <= start + 15 * 60_000;
+          const inCheckInWindow = Math.abs(now-start) <= 15 * 60_000;
+          const handedOver = b.courts?.filter(c=>c.allocationStatus==='in_use').length === b.courtCount;
           return <tr key={b.bookingId}>
           <Cell>
             <button
@@ -166,11 +167,14 @@ function BranchDay({ branchId }: { branchId: string }) {
               }}>Thu tiền</Button>}
             {b.status === 'checked_in' && b.collectionMode === 'at_venue' && !b.paid && b.orderId &&
               <Button size="sm" variant="secondary" onClick={() => navigate(`/ops/orders/${b.orderId}/collections?branchId=${encodeURIComponent(branchId)}`)}>Thu tiền</Button>}
+            {b.status === 'confirmed' && now < start - 900000 && <span className="self-center text-xs text-ink-secondary">Mở check-in lúc {new Date(start-900000).toLocaleTimeString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})}</span>}
             {b.status === 'confirmed' && b.paid && inCheckInWindow &&
               <Button size="sm" onClick={() => setPending({ booking: b, action: 'check-in' })}>Check-in</Button>}
+            {b.status === 'checked_in' && !handedOver && now>=end &&
+              <span className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">Đã quá giờ, thiếu bàn giao sân · Cần kiểm tra</span>}
             {b.status === 'checked_in' && !courtInUse && start <= now && now < end &&
               <Button size="sm" onClick={() => setPending({ booking: b, action: 'start-use' })}>Bàn giao sân</Button>}
-            {b.status === 'checked_in' && <Button size="sm" onClick={() => setPending({ booking: b, action: 'check-out' })}>Check-out</Button>}
+            {b.status === 'checked_in' && handedOver && now>=start && <Button size="sm" onClick={() => setPending({ booking: b, action: 'check-out' })}>{now<end?'Trả sân sớm':'Check-out'}</Button>}
             {(b.status === 'confirmed' || b.status === 'checked_in') && <Button size="sm" variant="ghost" onClick={() => setReplace(b)}>Đổi sân</Button>}
             {b.status === 'confirmed' && now > start + 15 * 60_000 &&
               <Button size="sm" variant="ghost" onClick={() => setPending({ booking: b, action: 'no-show' })}>Vắng mặt</Button>}
@@ -196,7 +200,13 @@ function BranchDay({ branchId }: { branchId: string }) {
     <ConfirmModal open={!!pending && pending.action !== 'collect'} onClose={() => setPending(undefined)} danger={pending?.action === 'cancel' || pending?.action === 'no-show'}
       title={pending ? ACTION_TEXT[pending.action][0] : ''} confirmLabel={pending ? ACTION_TEXT[pending.action][0] : ''}
       description={pending ? `${bookingCode(pending.booking.bookingId)} · ${pending.booking.slot.startTime}–${pending.booking.slot.endTime} ${fmtDate(pending.booking.slot.date)}. ${ACTION_TEXT[pending.action][1]}` : ''}
-      onConfirm={() => pending && run(pending)} />
+      consequenceNote={pending?.action==='check-out' ? (now<Date.parse(pending.booking.endsAt)
+        ? 'Trả sân sớm sẽ kết thúc các lượt HLV còn lại và chuyển phần dạy thiếu giờ sang đối soát. Hãy kiểm tra dụng cụ đã trả.'
+        : 'Hãy kiểm tra các dụng cụ cho thuê trước khi trả sân.') : undefined}
+      onConfirm={() => pending && run(pending)}>
+      {pending?.action==='check-out' && !!pending.booking.outstandingRentals &&
+        <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-900">Còn {pending.booking.outstandingRentals} dụng cụ chưa trả. Kiểm tra đơn thuê trước khi xác nhận.</p>}
+      <Notice error={action.error}/></ConfirmModal>
     {!branchInactive && walkIn && (!walkInLink || !courts.loading) && <WalkInModal branchId={branchId} date={date}
       initialTime={walkInLink ? params.get('startTime') ?? undefined : undefined}
       initialType={walkInLink ? courts.data?.find(item => item.courtId === params.get('courtId'))?.courtTypeId : undefined}

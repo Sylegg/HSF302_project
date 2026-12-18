@@ -74,7 +74,7 @@ public final class VenueApi {
     public record QuoteView(String courtFee, String coachFee, String total, String currency, List<PriceBlockView> blocks) {}
     public record AvailabilityView(String branchId, String courtTypeId, boolean available, int availableCourtCount,
                             int maxCourtsPerBooking,
-                            QuoteView quote, Boolean coachAvailable, String coachUnavailableReason, Instant checkedAt) {}
+                            QuoteView quote, Boolean coachAvailable, Instant checkedAt) {}
 
     public record DayAvailability(List<Hour> hours, List<StartOption> starts, Instant checkedAt) {}
     public record StartOption(String startTime, String endTime, int availableCourtCount, String status, String pricePerCourt) {}

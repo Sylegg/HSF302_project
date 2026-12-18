@@ -106,7 +106,7 @@ function BranchDashboard({ branch, today, admin }: { branch: string; today: stri
   const now = schedule.data ? Date.parse(schedule.data.checkedAt) : Date.now();
   const counts = schedule.data && courtCounts(schedule.data);
   const rows = bookings.data;
-  const waiting = rows?.filter(row => row.status === 'confirmed' && now <= Date.parse(row.startsAt) + 900_000);
+  const waiting = rows?.filter(row => row.status === 'confirmed' && Math.abs(now-Date.parse(row.startsAt)) <= 900_000);
   const checkedIn = rows?.filter(row => row.status === 'checked_in');
   const upcoming = rows?.filter(row => ['confirmed', 'checked_in'].includes(row.status) && Date.parse(row.startsAt) >= now)
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt)).slice(0, 5);

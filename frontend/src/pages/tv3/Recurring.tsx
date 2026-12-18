@@ -120,9 +120,10 @@ function RecurringForm({operator, staffBranchId}: {operator: boolean; staffBranc
   return <div className="space-y-6">
     <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
       <div>
-        <h1 className="text-[28px] font-semibold text-ink">Đặt lịch cố định hàng tuần</h1>
+        <h1 className="text-[28px] font-semibold text-ink">{operator ? 'Xem trước lịch định kỳ' : 'Đặt lịch cố định hàng tuần'}</h1>
         <p className="text-sm text-ink-secondary mt-1">
-          Đăng ký khung giờ cố định mỗi tuần (tối đa 1 tháng), kiểm tra sân trống từng buổi và linh hoạt đổi giờ hoặc bỏ buổi trùng.
+          {operator ? 'Kiểm tra sân trống và chi phí dự kiến theo tuần tại chi nhánh.' :
+            'Đăng ký khung giờ cố định mỗi tuần (tối đa 1 tháng), kiểm tra sân trống từng buổi và linh hoạt đổi giờ hoặc bỏ buổi trùng.'}
         </p>
       </div>
       <Link to={operator ? `/ops/bookings?branchId=${encodeURIComponent(branchId)}` : '/bookings'}
@@ -131,8 +132,10 @@ function RecurringForm({operator, staffBranchId}: {operator: boolean; staffBranc
       </Link>
     </div>
 
-    <InlineBanner tone="info" title="Cách hoạt động"
-      description="Chọn khung giờ cố định mỗi tuần (tối đa 1 tháng). Hệ thống kiểm tra từng buổi; buổi bị trùng bạn có thể bỏ qua hoặc đổi giờ. Các buổi được xác nhận ngay và thanh toán tại sân từng buổi." />
+    {operator ? <InlineBanner tone="info" title="Chế độ xem trước"
+      description="Xem trước tối đa một tháng. Thao tác này không giữ sân hoặc tạo đơn." /> :
+      <InlineBanner tone="info" title="Cách hoạt động"
+        description="Chọn khung giờ cố định mỗi tuần (tối đa 1 tháng). Hệ thống kiểm tra từng buổi; buổi bị trùng bạn có thể bỏ qua hoặc đổi giờ. Các buổi được xác nhận ngay và thanh toán tại sân từng buổi." />}
 
     <DataPanel {...branches} empty={!branches.data?.length}>
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -311,7 +314,7 @@ function RecurringForm({operator, staffBranchId}: {operator: boolean; staffBranc
                     <span className="text-sm font-medium text-ink-secondary">Tạm tính các buổi trống</span>
                     <span className="text-2xl font-bold text-brand num-tabular">{vnd(preview.availableTotal)}</span>
                   </div>
-                  <p className="text-[11px] text-ink-secondary">Thanh toán tại sân theo từng buổi khi đến chơi.</p>
+                  {!operator && <p className="text-[11px] text-ink-secondary">Thanh toán tại sân theo từng buổi khi đến chơi.</p>}
                 </div>
 
                 {!operator && <Button

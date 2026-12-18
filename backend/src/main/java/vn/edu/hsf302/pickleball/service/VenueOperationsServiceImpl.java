@@ -88,20 +88,13 @@ class VenueOperationsServiceImpl implements VenueOperationsService {
         CoachQuoteReader coachReader = null;
         long requestedCoach = 0;
         if (hasCoach) {
-            if (coachId == null || coachStart == null || coachEnd == null) {
-                throw ContractException.validation("Chọn HLV và nhập đủ giờ bắt đầu, kết thúc thuê.");
-            }
             requestedCoach = id(coachId);
             coachSlot = slot(slot.start().toLocalDate(), coachStart, coachEnd);
-            if (coachSlot.start().isBefore(slot.start()) || coachSlot.end().isAfter(slot.end())) {
-                throw ContractException.validation("Khung giờ thuê HLV phải nằm trọn trong giờ đặt sân.");
-            }
-            if (Duration.between(coachSlot.start(), coachSlot.end()).toMinutes() < 60) {
-                throw ContractException.validation("Thời gian thuê HLV tối thiểu 60 phút.");
-            }
-            if (!PricingServiceImpl.onBlock(coachSlot.start().toLocalTime())
+            if (coachSlot.start().isBefore(slot.start()) || coachSlot.end().isAfter(slot.end())
+                    || Duration.between(coachSlot.start(), coachSlot.end()).toMinutes() < 60
+                    || !PricingServiceImpl.onBlock(coachSlot.start().toLocalTime())
                     || !PricingServiceImpl.onBlock(coachSlot.end().toLocalTime())) {
-                throw ContractException.validation("Giờ thuê HLV phải ở mốc phút 00 hoặc 30.");
+                throw ContractException.validation("Khoảng HLV phải hợp lệ và nằm trong khoảng đặt sân.");
             }
             coachReader = coaches.getIfAvailable();
             if (coachReader == null) throw ContractException.temporarilyUnavailable();
@@ -110,7 +103,6 @@ class VenueOperationsServiceImpl implements VenueOperationsService {
         boolean courtsAvailable = availability.count() >= count;
         QuoteView quote = null;
         Boolean coachAvailable = null;
-        String coachUnavailableReason = null;
         if (courtsAvailable && !capacityOnly) {
             var court = pricing.quote(branchId, typeId, slot, count);
             var blocks = court.blocks().stream().map(block -> new PriceBlockView(
@@ -120,7 +112,6 @@ class VenueOperationsServiceImpl implements VenueOperationsService {
             if (hasCoach) {
                 var coach = coachReader.quote(branchId, requestedCoach, coachSlot);
                 coachAvailable = coach.available();
-                coachUnavailableReason = coach.unavailableReason();
                 if (coach.available()) {
                     quote = new QuoteView(court.total().toPlainString(), coach.fee().toPlainString(),
                             court.total().add(coach.fee()).toPlainString(), court.currency(), blocks);
@@ -131,7 +122,7 @@ class VenueOperationsServiceImpl implements VenueOperationsService {
         }
         return new AvailabilityView(Long.toString(branchId), Long.toString(typeId),
                 courtsAvailable && !Boolean.FALSE.equals(coachAvailable), availability.count(),
-                BookingPolicy.MAX_COURTS_PER_BOOKING, quote, coachAvailable, coachUnavailableReason,
+                BookingPolicy.MAX_COURTS_PER_BOOKING, quote, coachAvailable,
                 availability.checkedAtUtc().toInstant(ZoneOffset.UTC));
     }
 

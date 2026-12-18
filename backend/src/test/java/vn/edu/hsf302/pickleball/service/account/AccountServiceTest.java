@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -181,6 +182,13 @@ class AccountServiceTest {
         assertTrue(error.getMessage().contains("hết hạn"));
     }
 
+    private AccountServiceImpl coachService(JavaMailSender sender) {
+        MockEnvironment env = new MockEnvironment();
+        env.setActiveProfiles("dev");
+        return new AccountServiceImpl(accountRepository, verificationRepository, branchRepository,
+                passwordEncoder, env, sender, "noreply@example.com");
+    }
+
     @Test
     void registrationSendsBrandedHtmlOtpEmail() throws Exception {
         var mailSender = mock(JavaMailSender.class);
@@ -329,6 +337,71 @@ class AccountServiceTest {
     }
 
     @Test
+    void adminCanUnlockDirectlyProvisionedCoachWithoutOtpVerification() {
+        Account coach = Account.coach("Huấn luyện viên", "0907654321", "coach@gmail.com", "hash", 701L);
+        ReflectionTestUtils.setField(coach, "id", 72L);
+        coach.lock();
+        when(accountRepository.findById(72L)).thenReturn(Optional.of(coach));
+        when(accountRepository.save(any(Account.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        AccountView unlocked = service.unlockAccount(72L);
+
+        assertEquals("active", unlocked.status());
+    }
+
+    @Test
+    void adminProvisionedCoachIsActiveWithoutOtpOrEmail() {
+        var mailSender = mock(JavaMailSender.class);
+        var env = new MockEnvironment();
+        env.setActiveProfiles("dev");
+        AtomicReference<Account> savedCoach = new AtomicReference<>();
+        var provisioner = new AccountServiceImpl(
+                accountRepository,
+                verificationRepository,
+                branchRepository,
+                passwordEncoder,
+                env,
+                mailSender,
+                "courtline@example.com"
+        );
+        when(accountRepository.activeCoach(701L)).thenReturn(1);
+        when(accountRepository.findByPhone("0907654321")).thenReturn(Optional.empty());
+        when(accountRepository.findByEmail("coach@gmail.com")).thenReturn(Optional.empty());
+        when(accountRepository.saveAndFlush(any(Account.class))).thenAnswer(invocation -> {
+            Account saved = invocation.getArgument(0);
+            ReflectionTestUtils.setField(saved, "id", 72L);
+            savedCoach.set(saved);
+            return saved;
+        });
+
+        AccountView created = provisioner.provisionCoach(
+                701L, new RegisterRequest("Huấn luyện viên", "0907654321", "Coach@Gmail.com", "CoachPass123")
+        );
+
+        assertEquals("coach", created.role());
+        assertEquals("active", created.status());
+        assertEquals("coach@gmail.com", created.email());
+        assertTrue(savedCoach.get().isActive());
+        assertTrue(passwordEncoder.matches("CoachPass123", savedCoach.get().getPasswordHash()));
+        verify(verificationRepository, never()).save(any(AccountVerification.class));
+        verify(mailSender, never()).send(any(MimeMessage.class));
+    }
+
+    @Test
+    void coachProvisioningRejectsExistingEmailOrPhone() {
+        when(accountRepository.activeCoach(701L)).thenReturn(1);
+        when(accountRepository.findByPhone("0907654321")).thenReturn(Optional.empty());
+        when(accountRepository.findByEmail("coach@gmail.com"))
+                .thenReturn(Optional.of(Account.coach("Existing", "0900000000", "coach@gmail.com", "hash", 702L)));
+
+        ContractException ex = assertThrows(ContractException.class, () -> service.provisionCoach(
+                701L, new RegisterRequest("Huấn luyện viên", "0907654321", "Coach@Gmail.com", "CoachPass123")
+        ));
+
+        assertEquals(HttpStatus.CONFLICT, ex.status());
+    }
+
+    @Test
     void adminAccountListIncludesAdminAccounts() {
         Account admin = Account.pendingCustomer("Quản trị", "0900000001", "admin@example.com", "hash");
         ReflectionTestUtils.setField(admin, "id", 1L);
@@ -405,7 +478,9 @@ class AccountServiceTest {
         when(verificationRepository.save(any(AccountVerification.class))).thenAnswer(inv -> inv.getArgument(0));
         LocalDateTime before = LocalDateTime.now();
 
-        OtpChallengeView challenge = service.resendOtp(
+        var sender = mock(JavaMailSender.class);
+        when(sender.createMimeMessage()).thenReturn(new MimeMessage(Session.getInstance(new Properties())));
+        OtpChallengeView challenge = coachService(sender).resendOtp(
                 new ResendOtpRequest("resend@example.com", "registration")
         );
 
@@ -428,6 +503,36 @@ class AccountServiceTest {
             }
         }
         return "";
+    }
+
+    @Test
+    void pendingLoginSendsOnceAndReusesRecentCodeForBothRoles() throws Exception {
+        for (boolean coach : List.of(false, true)) {
+            String email = coach ? "coach@example.test" : "customer@example.test";
+            long id = coach ? 41L : 42L;
+            Account account = coach ? Account.pendingCoach("An", "0901234567", email, "hash", 7L)
+                    : Account.pendingCustomer("0901234567", email, "hash");
+            ReflectionTestUtils.setField(account, "id", id);
+            when(accountRepository.findByIdForUpdate(id)).thenReturn(Optional.of(account));
+            when(accountRepository.findByEmail(email)).thenReturn(Optional.of(account));
+            when(accountRepository.activeCoach(7L)).thenReturn(1);
+            var past = LocalDateTime.now().minusMinutes(2);
+            var previous = AccountVerification.issue(id, email, "registration", new byte[32], past, past.plusMinutes(1));
+            when(verificationRepository.findTopByTargetEmailAndPurposeOrderByIssuedAtDesc(email, "registration"))
+                    .thenReturn(Optional.of(previous));
+            var sender = mock(JavaMailSender.class);
+            var message = new MimeMessage(Session.getInstance(new Properties()));
+            when(sender.createMimeMessage()).thenReturn(message);
+            var mailService = coachService(sender);
+            var issued = mailService.sendLoginOtp(id, email, "hash");
+            var retry = mailService.sendLoginOtp(id, email, "hash");
+            verify(sender).send(message);
+            assertEquals(email, message.getAllRecipients()[0].toString());
+            assertEquals(issued.expiresAt(), retry.expiresAt());
+            assertNull(issued.devOtp());
+            assertNull(retry.devOtp());
+            assertEquals(1, previous.getResendCount());
+        }
     }
 
     private void stubPendingOtpAccount(String email, Long id) {

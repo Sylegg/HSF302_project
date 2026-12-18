@@ -29,8 +29,7 @@ public class TournamentRegistrationServiceImpl implements TournamentRegistration
     @Transactional
     public TeamRegistrationView registerTeam(Actor actor, long tournamentId, TeamRequest request) {
         long customerId = customerId(actor);
-        long legacyPartner = request.members() == null ? partnerId(customerId, request.memberAccountIds()) : 0;
-
+        long partner = partnerId(customerId, request.memberAccountIds());
         String teamName = request.teamName() == null ? null : request.teamName().strip();
         if (teamName != null && teamName.length() > 160) {
             throw ContractException.validation("Tên đội vượt quá 160 ký tự.");
@@ -42,48 +41,29 @@ public class TournamentRegistrationServiceImpl implements TournamentRegistration
         }
         if (tournament.getRegistrationStart() != null) {
             var now = teams.nowUtc();
-            if (now.isBefore(tournament.getRegistrationStart())) {
-                throw ContractException.stateConflict("Giải chưa đến giờ mở đăng ký. Hãy xem mốc mở đăng ký trong thông tin giải.");
-            }
-            if (!now.isBefore(tournament.getRegistrationEnd())) {
-                throw ContractException.stateConflict("Đã qua giờ đóng đăng ký của giải.");
+            if (now.isBefore(tournament.getRegistrationStart()) || !now.isBefore(tournament.getRegistrationEnd())) {
+                throw ContractException.stateConflict("Hiện ngoài thời gian đăng ký của giải.");
             }
         }
-        var members = request.members();
-        if (members != null && (request.memberAccountIds() != null || members.size() != 2)) {
-            throw ContractException.validation("Nhập thông tin của đúng hai thành viên.");
-        }
-        var first = members == null ? new Entrant(customerId, null) : resolveMember(members.get(0), 1);
-        var second = members == null ? new Entrant(legacyPartner, null)
-                : resolveMember(members.get(1), 2);
-        if (first.id() == second.id()) {
-            throw ContractException.validation("Hai thành viên phải có số điện thoại khác nhau.");
-        }
-        if (!teams.lockActiveCustomer(Math.min(first.id(), second.id()))
-                || !teams.lockActiveCustomer(Math.max(first.id(), second.id()))) {
+        if (!teams.lockActiveCustomer(Math.min(customerId, partner))
+                || !teams.lockActiveCustomer(Math.max(customerId, partner))) {
             throw ContractException.validation("Cả hai thành viên phải là Customer đang hoạt động.");
         }
-        if (teams.findRegistration(tournamentId, first.id()).isPresent()
-                || teams.findRegistration(tournamentId, second.id()).isPresent()) {
+        if (teams.findRegistration(tournamentId, customerId).isPresent()
+                || teams.findRegistration(tournamentId, partner).isPresent()) {
             throw ContractException.stateConflict("Một thành viên đã thuộc đội khác trong giải.");
         }
         if (tournaments.countOccupiedTeamSlots(tournamentId) >= tournament.getMaxTeams()) {
-            throw ContractException.stateConflict("Giải đã đủ " + tournament.getMaxTeams() + " đội. Không còn suất đăng ký.");
+            throw ContractException.stateConflict("Giải đã đủ số đội đăng ký.");
         }
-        return members == null
-                ? teams.insertConfirmed(tournamentId, customerId, second.id(), teamName)
-                : teams.insertConfirmed(tournamentId, customerId, first.id(), first.name(),
-                        second.id(), second.name(), teamName);
+        return teams.insertConfirmed(tournamentId, customerId, partner, teamName);
     }
 
     /** Lấy đăng ký gắn với Customer đang đăng nhập. */
     @Override
     @Transactional(readOnly = true)
     public TeamRegistrationView readOwnRegistration(Actor actor, long tournamentId) {
-        long id = customerId(actor);
-        return teams.findSubmittedRegistration(tournamentId, id)
-                .or(() -> teams.findRegistration(tournamentId, id))
-                .orElseThrow(ContractException::notFound);
+        return teams.findRegistration(tournamentId, customerId(actor)).orElseThrow(ContractException::notFound);
     }
 
     /** Lấy ID Customer từ phiên đã xác thực. */
@@ -92,22 +72,6 @@ public class TournamentRegistrationServiceImpl implements TournamentRegistration
             throw new AccessDeniedException("Chỉ Customer được đăng ký đội.");
         }
         return actor.accountId();
-    }
-
-    private record Entrant(long id, String name) {}
-
-    /** Kiểm tra thông tin nhập và tìm hội viên tương ứng. */
-    private Entrant resolveMember(TeamRequest.Member member, int position) {
-        String name = member == null || member.name() == null ? "" : member.name().strip();
-        String phone = member == null || member.phone() == null ? "" : member.phone().replaceAll("\\s+", "");
-        if (name.isEmpty() || name.length() > 160) {
-            throw ContractException.validation("Nhập họ tên hợp lệ cho thành viên " + position + ".");
-        }
-        if (!phone.matches("(?:0\\d{9}|\\+[1-9]\\d{1,14})")) {
-            throw ContractException.validation("Số điện thoại thành viên " + position + " không hợp lệ.");
-        }
-        return new Entrant(teams.findCustomerIdByPhone(phone).orElseThrow(() ->
-                ContractException.validation("Số điện thoại thành viên " + position + " chưa có tài khoản hội viên hoạt động.")), name);
     }
 
     /** Kiểm tra danh sách đội và lấy ID đồng đội. */

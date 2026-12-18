@@ -24,5 +24,9 @@ public final class AiChatApi {
             @Size(max = 2000)
             String content) {}
 
-    public record ChatResponse(String reply, String source, List<String> suggestions) {}
+    public record ChatResponse(String reply, String source, List<String> suggestions, String action) {
+        public ChatResponse(String reply, String source, List<String> suggestions) {
+            this(reply, source, suggestions, null);
+        }
+    }
 }

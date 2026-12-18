@@ -56,6 +56,18 @@ public class Account {
         return account;
     }
 
+    public static Account coach(String name, String phone, String email, String hash, long id) {
+        Account account = new Account();
+        account.displayName = name;
+        account.phone = phone;
+        account.email = email;
+        account.passwordHash = hash;
+        account.role = "coach";
+        account.coachId = id;
+        account.status = "active";
+        return account;
+    }
+
     protected Account() {}
 
     public static Account newPendingCustomer(String phone, String email, String passwordHash) {
@@ -162,6 +174,13 @@ public class Account {
     public void activate(LocalDateTime verifiedAt) {
         this.status = "active";
         this.emailVerifiedAt = verifiedAt;
+    }
+
+    public void requireCoachActivation(String temporaryHash) {
+        if (!"coach".equals(role) || "locked".equals(status)) throw new IllegalStateException();
+        passwordHash = temporaryHash;
+        emailVerifiedAt = null;
+        status = "pending_verification";
     }
 
     public void changePassword(String newPasswordHash) {

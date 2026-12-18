@@ -1,20 +1,32 @@
-import { WeeklyAvailabilityEditor } from './WeeklyAvailabilityEditor';
-import { AvatarEditor } from './CoachPortalPage';
-import { useState, type FormEvent } from 'react';
-import { useLocation } from 'react-router-dom';
-import { adminBranch, api, opsBranch, type Hour } from '../api/tv2';
+import { useBranchScope } from '../context/BranchScope';
+import { ArrowRightLeft } from 'lucide-react';
+import { Modal } from '../components/ui/Overlays';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { CalendarDays, Camera, Check, Pencil, Plus, Search, UserRound } from 'lucide-react';
+import { adminBranch, api, opsBranch, vnd, type Hour } from '../api/tv2';
 import { Button, SelectInput, TextInput } from '../components/ui/Primitives';
 import { Access, DataPanel, Notice, useList, useWrite } from './tv2/Shared';
 import { OperatorBranch } from './tv2/Operations';
+import { WeeklyAvailabilityEditor, weekdays } from './WeeklyAvailabilityEditor';
 
-type Profile = { coachId: string; name: string; coachStatus: 'active' | 'inactive'; hourlyPrice: string; slots: Hour[]; bio: string; specialization:string; experienceYears:number; linkedStatus:string|null };
+type Profile = {
+  coachId: string; name: string; coachStatus: 'active' | 'inactive'; hourlyPrice: string; sharePct?: number;
+  slots: Hour[]; bio: string | null; specialization: string | null;
+  experienceYears: number | null; linkedStatus: string | null; linkedEmail: string | null;
+};
+type Action = 'transfer' | 'create' | 'edit' | 'account' | 'schedule';
+const accountLabels: Record<string, string> = {
+  active: 'Đang hoạt động', pending_verification: 'Chưa sẵn sàng', locked: 'Đã khóa', inactive: 'Ngừng hoạt động',
+};
+const normalize = (text: string) => text.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd');
 
-/** Mở trang hồ sơ hoặc lịch HLV theo vai trò của phiên hiện tại. */
 export function LiveCoachesPage() {
   const admin = useLocation().pathname.startsWith('/admin/');
   return <Access roles={admin ? ['admin'] : ['admin', 'staff']}>
-    {account => <main className="space-y-5">
-      <h1 className="text-2xl font-semibold">Huấn luyện viên</h1>
+    {account => <main className="grid min-w-0 grid-cols-1 items-center gap-5 md:grid-cols-[1fr_minmax(16rem,20rem)]">
+      <div className="flex flex-wrap items-center gap-4"><h1 className="text-2xl font-semibold tracking-tight">Huấn luyện viên</h1>
+        {admin && <Link className="text-sm font-semibold text-brand underline" to="/admin/coach-payroll">Bảng lương & đề xuất giá</Link>}</div>
       <OperatorBranch account={account}>
         {branch => <Coaches key={branch} branch={branch} admin={admin} />}
       </OperatorBranch>
@@ -22,7 +34,17 @@ export function LiveCoachesPage() {
   </Access>;
 }
 
-/** Điều phối chọn chi nhánh, đọc hồ sơ và cập nhật lịch. */
+function Portrait({ coach, preview, large }: { coach?: Profile; preview?: string; large?: boolean }) {
+  const src = preview || (coach && '/api/v1/coach-avatars/' + coach.coachId);
+  const initials = coach?.name.trim().split(/\s+/).slice(-2).map(word => word[0]).join('').toUpperCase();
+  return <span className={'relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-brand-soft font-semibold text-brand ' +
+    (large ? 'size-20 text-xl' : 'size-10 text-sm')}>
+    {initials || <UserRound aria-hidden="true" />}
+    {src && <img key={src} src={src} alt={preview ? 'Xem trước ảnh đại diện' : ''} loading={large ? 'eager' : 'lazy'}
+      className="absolute inset-0 size-full object-cover" onError={event => { event.currentTarget.style.display = 'none'; }} />}
+  </span>;
+}
+
 function Coaches({ branch, admin }: { branch: string; admin: boolean }) {
   const profilePath = (admin ? adminBranch(branch) : opsBranch(branch)) + '/coaches';
   const profiles = useList<Profile>(profilePath);
@@ -80,7 +102,8 @@ function Coaches({ branch, admin }: { branch: string; admin: boolean }) {
           },profiles.refresh);
         }}>
           <TextInput label="Tên hiển thị tài khoản" name="name" defaultValue={coach.name.slice(0,100)} minLength={2} maxLength={100} required/>
-          <TextInput label="Điện thoại" name="phone" type="tel" pattern="(0[0-9]{9}|\+[1-9][0-9]{1,14})" maxLength={32} required/><TextInput label="Email nhận OTP" name="email" type="email" maxLength={150} required/>
+          <TextInput label="Điện thoại" name="phone" type="tel" pattern="(0[0-9]{9}|\\+[1-9][0-9]{1,14})" maxLength={32} required/>
+          <TextInput label="Email nhận OTP" name="email" type="email" maxLength={150} required/>
           <TextInput label="Mật khẩu ban đầu" name="password" type="password" autoComplete="new-password" pattern="(?=.*[0-9])(?=.*[A-Za-zÀ-ỹ]).{8,72}" minLength={8} maxLength={72} required/>
           <Button type="submit" loading={save.pending}>Cấp tài khoản</Button>
         </form>}
@@ -89,7 +112,7 @@ function Coaches({ branch, admin }: { branch: string; admin: boolean }) {
       {!adding && coach && <WeeklyAvailabilityEditor key={branch + ':' + coach.coachId}
         initialSlots={coach.slots} title={'Lịch khả dụng của ' + coach.name}
         onSave={slots => api(opsBranch(branch) + '/coaches/' + coach.coachId + '/availability', 'PUT', { slots })}
-        onSaved={profiles.refresh} />}
+        onSaved={() => finish(coach.coachId, 'Đã lưu lịch rảnh.')}/>}
     </DataPanel>
   </div>;
 }
