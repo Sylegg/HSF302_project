@@ -14,11 +14,11 @@ import { WeeklyAvailabilityEditor, weekdays } from './WeeklyAvailabilityEditor';
 type Profile = {
   coachId: string; name: string; coachStatus: 'active' | 'inactive'; hourlyPrice: string; sharePct?: number;
   slots: Hour[]; bio: string | null; specialization: string | null;
-  experienceYears: number | null; linkedStatus: string | null;
+  experienceYears: number | null; linkedStatus: string | null; linkedEmail: string | null;
 };
 type Action = 'transfer' | 'create' | 'edit' | 'account' | 'schedule';
 const accountLabels: Record<string, string> = {
-  active: 'Đã kích hoạt', pending_verification: 'Chờ xác thực email', locked: 'Đã khóa', inactive: 'Ngừng hoạt động',
+  active: 'Đang hoạt động', pending_verification: 'Chưa sẵn sàng', locked: 'Đã khóa', inactive: 'Ngừng hoạt động',
 };
 const normalize = (text: string) => text.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd');
 
@@ -125,10 +125,15 @@ function Coaches({ branch, admin }: { branch: string; admin: boolean }) {
                 <div className="min-w-0 break-words">
                   <h3 className="font-medium">Tài khoản đăng nhập</h3>
                   <p className="mt-1 text-ink-secondary">{coach.linkedStatus ? accountLabels[coach.linkedStatus] ?? coach.linkedStatus : 'Chưa liên kết'}</p>
-                  {coach.linkedStatus === 'pending_verification' && <p className="mt-1 text-ink-secondary">Chờ HLV xác minh OTP và đổi mật khẩu.</p>}
+                  {coach.linkedStatus === 'active' && coach.linkedEmail && <>
+                    <p className="mt-1">Gmail: <span className="font-medium">{coach.linkedEmail}</span></p>
+                    <p className="mt-1 text-ink-secondary">Gmail chỉ dùng để gửi nhắc lịch dạy trước 1 ngày.</p>
+                  </>}
+                  {coach.linkedStatus && coach.linkedStatus !== 'active' &&
+                    <p className="mt-1 text-ink-secondary">Tài khoản chưa sẵn sàng sử dụng.</p>}
                 </div>
-                {coach.coachStatus === 'active' && (!coach.linkedStatus || ['active', 'pending_verification'].includes(coach.linkedStatus)) &&
-                  <Button variant="secondary" onClick={() => open('account')}>{coach.linkedStatus ? 'Cấp lại mật khẩu' : 'Cấp tài khoản'}</Button>}
+                {coach.coachStatus === 'active' && !coach.linkedStatus &&
+                  <Button variant="secondary" onClick={() => open('account')}>Cấp tài khoản</Button>}
               </div>}
             </div>
           </section>
@@ -156,7 +161,7 @@ function Coaches({ branch, admin }: { branch: string; admin: boolean }) {
       {admin && action === 'transfer' && coach && <TransferCoach coach={coach} path={path} close={() => open(undefined)}
         done={name => finish('', 'Đã chuyển ' + coach.name + ' sang ' + name + '. Lịch rảnh được giữ nguyên.')}/>}
       {admin && action === 'account' && coach && <AccountForm coach={coach} close={() => open(undefined)}
-        done={() => finish(coach.coachId, 'Đã gửi mật khẩu tạm tới email của HLV. Mật khẩu có hiệu lực 24 giờ.')}/>}
+        done={email => finish(coach.coachId, 'Đã tạo tài khoản HLV hoạt động ngay. Gmail ' + email + ' chỉ dùng để gửi nhắc lịch dạy trước 1 ngày.')}/>}
       {action === 'schedule' && coach && <WeeklyAvailabilityEditor grouped initialSlots={coach.slots} title={'Lịch rảnh của ' + coach.name}
         onClose={() => open(undefined)}
         onSave={slots => api(opsBranch(branch) + '/coaches/' + coach.coachId + '/availability', 'PUT', { slots })}
@@ -367,31 +372,32 @@ function ProfileForm({ coach, path, close, finish }: {
   </Modal>;
 }
 
-function AccountForm({ coach, close, done }: { coach: Profile; close: () => void; done: () => void }) {
+function AccountForm({ coach, close, done }: { coach: Profile; close: () => void; done: (email: string) => void }) {
   const save = useWrite();
-  const reissue = !!coach.linkedStatus;
-  const title = reissue ? 'Cấp lại mật khẩu' : 'Cấp tài khoản';
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const payload = reissue ? undefined : Object.fromEntries(new FormData(event.currentTarget));
-    const path = '/admin/coaches/' + coach.coachId + (reissue ? '/temporary-password' : '/account');
-    void save.write(() => api(path, 'POST', payload), done);
+    const payload = Object.fromEntries(new FormData(event.currentTarget));
+    let accountEmail = '';
+    void save.write(async () => {
+      const result = await api<{ email: string; status: string }>(
+        '/admin/coaches/' + coach.coachId + '/account', 'POST', payload);
+      if (result.status !== 'active') throw new Error('Tài khoản HLV chưa ở trạng thái hoạt động.');
+      accountEmail = result.email;
+    }, () => done(accountEmail));
   }
-  return <Modal open title={title} description={'HLV ' + coach.name + ' sẽ nhận mật khẩu tạm qua email, có hiệu lực 24 giờ.'}
+  return <Modal open title="Cấp tài khoản HLV" description={'Tài khoản của ' + coach.name + ' sẽ hoạt động ngay sau khi tạo.'}
     onClose={() => { if (!save.pending) close(); }} footer={<>
       <Button variant="secondary" disabled={save.pending} onClick={close}>Hủy</Button>
-      <Button form="coach-account" type="submit" loading={save.pending}>{reissue ? 'Gửi mật khẩu tạm' : title}</Button>
+      <Button form="coach-account" type="submit" loading={save.pending}>Tạo tài khoản hoạt động ngay</Button>
     </>}>
     <form id="coach-account" onSubmit={submit}>
       <fieldset disabled={save.pending} className="min-w-0 space-y-4">
-        {reissue ? <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-          Mật khẩu, phiên và OTP cũ sẽ hết hiệu lực. Chỉ gửi đến email đã liên kết.
-        </p> : <>
         <TextInput label="Tên hiển thị" name="name" autoFocus defaultValue={coach.name.slice(0,100)} minLength={2} maxLength={100} required/>
         <TextInput label="Điện thoại" name="phone" type="tel" pattern="(0[0-9]{9}|\+[1-9][0-9]{1,14})" maxLength={32} required/>
-        <TextInput label="Email của HLV" name="email" type="email" maxLength={150} required/>
-        </>}
-        <p className="text-sm text-ink-secondary">Sau khi đăng nhập, HLV nhận OTP qua email để đổi mật khẩu.</p>
+        <TextInput label="Gmail của HLV" name="email" type="email" maxLength={150} required
+          hint="Dùng để nhận thông báo nhắc lịch dạy trước 1 ngày."/>
+        <TextInput label="Mật khẩu ban đầu" name="password" type="password" autoComplete="new-password"
+          pattern="(?=.*[0-9])(?=.*[A-Za-zÀ-ỹ]).{8,72}" minLength={8} maxLength={72} required/>
         <Notice error={save.error}/>
       </fieldset>
     </form>

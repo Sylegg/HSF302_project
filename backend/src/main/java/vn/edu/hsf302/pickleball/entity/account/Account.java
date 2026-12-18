@@ -56,6 +56,18 @@ public class Account {
         return account;
     }
 
+    public static Account coach(String name, String phone, String email, String hash, long id) {
+        Account account = new Account();
+        account.displayName = name;
+        account.phone = phone;
+        account.email = email;
+        account.passwordHash = hash;
+        account.role = "coach";
+        account.coachId = id;
+        account.status = "active";
+        return account;
+    }
+
     protected Account() {}
 
     public static Account newPendingCustomer(String phone, String email, String passwordHash) {
