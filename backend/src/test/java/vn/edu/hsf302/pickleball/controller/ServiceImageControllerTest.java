@@ -35,7 +35,7 @@ import vn.edu.hsf302.pickleball.repository.account.AccountRepository;
 import vn.edu.hsf302.pickleball.service.ServiceImageService;
 import vn.edu.hsf302.pickleball.service.ServiceImageService.ImageUrlView;
 
-@ActiveProfiles("dev")
+@ActiveProfiles({"dev","legacy-api"})
 @WebMvcTest(ServiceImageController.class)
 @Import(SecurityConfiguration.class)
 class ServiceImageControllerTest {

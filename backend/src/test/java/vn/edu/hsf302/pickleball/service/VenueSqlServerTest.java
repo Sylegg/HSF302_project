@@ -42,6 +42,7 @@ import vn.edu.hsf302.pickleball.repository.account.AccountRepository;
         "spring.datasource.username=${DB_TEST_USER:}",
         "spring.datasource.password=${DB_TEST_PASSWORD:}"
 })
+@org.springframework.test.context.ActiveProfiles({"dev","legacy-api"})
 @AutoConfigureMockMvc
 @EnabledIfEnvironmentVariable(named = "DB_TEST_URL",
         matches = "(?i)jdbc:sqlserver://[^;]*;(?:(?!database(?:Name)?=)[^;]+;)*"

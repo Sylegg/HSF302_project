@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Tìm sân', ~{::main})}">
+<body><main>
+<h1>Tìm sân trống</h1>
+<form method="get" class="panel row">
+<label th:replace="~{fragments :: branch}"></label><label th:replace="~{fragments :: type}"></label>
+<th:block th:replace="~{fragments :: date}"/><label>Thời lượng<select name="durationMinutes">
+<option th:each="n : ${#numbers.sequence(60,240,30)}" th:value="${n}" th:selected="${duration == n}" th:text="|${n} phút|"></option></select></label>
+<label th:replace="~{fragments :: count}"></label><button>Tìm sân</button></form>
+<p th:if="${day == null or #lists.isEmpty(slots)}">Chưa có khung giờ khả dụng. Hãy thử ngày khác.</p>
+<p th:if="${missingTime}" role="alert">Giờ đã chọn không còn khả dụng. Vui lòng xem các giờ khác trong ngày.</p>
+<div class="grid" th:if="${day != null}">
+<form th:each="s : ${slots}" th:classappend="${chosen == s.startTime ? 'chosen' : ''}" th:action="@{/availability/select}" method="post" class="card" th:attr="data-slot=|${date}T${s.startTime}:00+07:00|">
+<h2 th:text="|${s.startTime} – ${s.endTime}|"></h2>
+<p th:text="|${type.name} · ${s.availableCourtCount} sân trống|"></p>
+<strong th:if="${s.pricePerCourt != null}" th:text="|${s.pricePerCourt} đ/sân|"></strong>
+<input type="hidden" name="branchId" th:value="${branchId}"><input type="hidden" name="courtTypeId" th:value="${type.courtTypeId}">
+<input type="hidden" name="date" th:value="${date}"><input type="hidden" name="courtCount" th:value="${count}">
+<input type="hidden" name="startTime" th:value="${s.startTime}"><input type="hidden" name="endTime" th:value="${s.endTime}">
+<div class="actions" th:if="${s.pricePerCourt != null and s.availableCourtCount >= count}">
+<th:block th:if="${role == 'guest' or role == 'customer'}"><button>Đặt sân</button><button name="recurring" value="true" class="secondary">Đặt lặp theo tuần</button></th:block>
+<a th:if="${role == 'admin' or role == 'staff'}" th:href="@{/ops/bookings(branchId=${branchId},date=${date},startTime=${s.startTime},endTime=${s.endTime},courtTypeId=${type.courtTypeId})}">Đặt tại quầy →</a>
+</div><span th:if="${s.pricePerCourt == null or s.availableCourtCount < count}">Không đủ sân hoặc chưa có giá</span></form></div>
+</main></body></html>

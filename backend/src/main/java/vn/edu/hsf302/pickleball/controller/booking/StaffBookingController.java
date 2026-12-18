@@ -25,6 +25,7 @@ import vn.edu.hsf302.pickleball.service.booking.RecurringBookingService;
  * Front-desk endpoints (UC-010, UC-014..UC-016). The security filter already limits
  * /api/v1/ops/branches/{branchId}/** to admins and the staff of that branch; services check again.
  */
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1/ops/branches/{branchId}")
 class StaffBookingController {

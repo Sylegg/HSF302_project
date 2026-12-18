@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Lịch của tôi', ~{::main})}">
+<body><main>
+<div class="actions"><h1>Lịch của tôi</h1><a class="btn" href="/availability">Đặt sân</a><a href="/recurring/new">Đặt định kỳ</a></div>
+<section><h2>Các lượt đặt sân</h2><p th:if="${rows.items.empty}">Bạn chưa có lịch đặt sân.</p>
+<table><thead><tr><th>Booking</th><th>Chi nhánh</th><th>Ngày chơi</th><th>Giờ chơi</th><th>Trạng thái</th><th>Tổng tiền</th></tr></thead><tbody>
+<tr th:each="b : ${rows.items}"><td><a th:href="@{/bookings/{id}(id=${b.bookingId})}" th:text="|BK-${b.bookingId} →|"></a></td>
+<td th:text="${b.branchName}"></td><td th:text="${b.slot.date}"></td><td th:text="|${b.slot.startTime} – ${b.slot.endTime}|"></td>
+<td th:text="${b.status}"></td><td th:text="|${b.total} đ|"></td></tr></tbody></table>
+<th:block th:replace="~{fragments :: pager(${rows})}"/></section>
+<section><h2>Lịch định kỳ</h2>
+<a th:each="s : ${series.items}" th:href="|${role == 'customer' ? '' : '/ops'}/recurring/${s.seriesId}|" th:text="|#${s.seriesId} · ${s.branchName} · ${s.periodStart} – ${s.periodEnd} · ${s.status}|"></a>
+<p th:if="${series.items.empty}">Chưa có chuỗi lịch.</p><th:block th:replace="~{fragments :: pager(${series})}"/></section>
+</main></body></html>

@@ -13,7 +13,7 @@ public class ZaloPayProperties {
     private String refundUrl = "https://sb-openapi.zalopay.vn/v2/refund";
     private String queryRefundUrl = "https://sb-openapi.zalopay.vn/v2/query_refund";
     private String callbackUrl = "";
-    private String redirectUrl = "http://localhost:5173/payment/result";
+    private String redirectUrl = "http://localhost:8080/payment/result";
     /** Dev-only. When the sandbox does not confirm, an admin confirmation is stored as a local success. */
     private boolean simulateRefundSuccess;
 

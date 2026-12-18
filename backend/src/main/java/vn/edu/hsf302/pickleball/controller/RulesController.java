@@ -6,9 +6,10 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 public class RulesController {
-    private static final RulesView RULES = new RulesView(
+    static final RulesView RULES = new RulesView(
             "https://usapickleball.org/docs/rules/USAP-Official-Rulebook.pdf",
             "2026",
             new RulesContent(

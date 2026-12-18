@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Bảng giá', ~{::main})}">
+<body><main>
+<h1>Bảng giá</h1><form th:replace="~{fragments :: choose}"></form><section>
+<a th:href="@{/availability(branchId=${branchId})}">Kiểm tra giá theo lịch sân →</a>
+<div th:each="t : ${ready.courtTypes}"><strong th:text="|${t.name} · ${t.activeCourtCount} sân|"></strong>
+<p th:each="g : ${t.gaps}" th:text="|${g.date} · ${g.startTime} – ${g.endTime} · ${g.reason}|"></p></div></section>
+<section><h2>Thêm giá cả tuần</h2><form method="post" class="row" th:action="@{/admin/prices/weekly}"><input type="hidden" name="branchId" th:value="${branchId}"><label th:replace="~{fragments :: type}"/><label>Từ giờ<input type="time" name="startTime" required step="1800"></label>
+<label>Đến giờ<input type="time" name="endTime" required step="1800"></label>
+<label>Hiệu lực từ<input type="date" name="effectiveFrom" th:min="${today}" required></label>
+<label>Đến ngày<input type="date" name="effectiveUntil"></label>
+<label>Trong tuần<input type="number" name="weekdayPrice" required min="1"></label>
+<label>Cuối tuần<input type="number" name="weekendPrice" required min="1"></label><button>Lưu giá tuần</button></form></section>
+<section><h2>Giá theo nhóm ngày</h2>
+<form method="post" class="row" th:action="@{/admin/prices}"><input type="hidden" name="branchId" th:value="${branchId}"><label th:replace="~{fragments :: type}"/><label>Từ giờ<input type="time" name="startTime" required step="1800"></label>
+<label>Đến giờ<input type="time" name="endTime" required step="1800"></label>
+<label>Hiệu lực từ<input type="date" name="effectiveFrom" th:min="${today}" required></label>
+<label>Đến ngày<input type="date" name="effectiveUntil"></label>
+<label>Nhóm ngày<select name="dayGroup" required><option value="weekday">Trong tuần</option><option value="weekend">Cuối tuần</option></select></label>
+<label>Giá mỗi 30 phút<input type="number" name="blockPrice" required min="1"></label><button>Thêm giá</button></form>
+<form method="post" class="row" th:each="r : ${rows.items}" th:with="type=${r.rule}" th:action="@{/admin/prices}"><input type="hidden" name="branchId" th:value="${branchId}"><input type="hidden" name="priceId" th:value="${r.priceId}"><label th:replace="~{fragments :: type}"/><label>Từ giờ<input type="time" name="startTime" required th:value="${r.rule.startTime}" step="1800"></label>
+<label>Đến giờ<input type="time" name="endTime" required th:value="${r.rule.endTime}" step="1800"></label>
+<label>Hiệu lực từ<input type="date" name="effectiveFrom" required th:value="${r.rule.effectiveFrom}"></label>
+<label>Đến ngày<input type="date" name="effectiveUntil" th:value="${r.rule.effectiveUntil}"></label>
+<label>Nhóm ngày<select name="dayGroup" required><option value="weekday" th:selected="${r.rule.dayGroup == 'weekday'}">Trong tuần</option><option value="weekend" th:selected="${r.rule.dayGroup == 'weekend'}">Cuối tuần</option></select></label>
+<label>Giá mỗi 30 phút<input type="number" name="blockPrice" required min="1" th:value="${r.rule.blockPrice}"></label><button>Lưu</button></form>
+<th:block th:replace="~{fragments :: pager(${rows})}"/></section>
+</main></body></html>

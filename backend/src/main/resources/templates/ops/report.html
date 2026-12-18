@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Vận hành và báo cáo', ~{::main})}">
+<body><main>
+<th:block th:if="${summary != null}"><h1>Tổng quan hôm nay</h1>
+<form th:replace="~{fragments :: choose}"></form><div class="grid"><section><h2>Thực thu</h2><strong th:each="n : ${summary.netCashByCurrency}" th:text="|${n.value} ${n.key}|"></strong></section>
+<section><h2>Lượt đặt</h2><a th:each="n : ${summary.bookingCountsByStatus}" th:href="@{/ops/bookings(branchId=${branchId})}" th:text="|${n.key} · ${n.value}|"></a></section></div>
+<div class="actions"><a th:href="@{/ops/bookings(branchId=${branchId})}">Check-in và check-out →</a><a th:href="@{/ops/orders(branchId=${branchId})}">Xử lý đơn hàng →</a></div></th:block>
+<th:block th:if="${periods != null}"><h1>Báo cáo</h1>
+<form class="panel row" method="get">
+<label>Chi nhánh<select name="branchId"><option th:if="${all}" value="">Toàn hệ thống</option>
+<option th:each="br : ${branches}" th:value="${br.branchId}" th:selected="${br.branchId == #strings.toString(branchId)}" th:text="${br.name}"></option></select></label>
+<label>Từ<input name="fromDate" type="date" th:value="${from}" required></label><label>Đến<input name="toDate" type="date" th:value="${to}" required></label>
+<label>Tổng hợp<select name="granularity"><option value="day">Ngày</option><option value="month" th:selected="${unit == 'month'}">Tháng</option></select></label>
+<label>Trạng thái<select name="bookingStatus"><option value="">Tất cả</option>
+<option th:each="v : ${ {'confirmed','held','checked_in','completed','cancelled','no_show','expired'} }" th:selected="${param.bookingStatus != null and param.bookingStatus[0]==v}" th:text="${v}"></option></select></label>
+<button>Xem báo cáo</button></form>
+<section><table><thead><tr><th>Kỳ</th><th>Chi nhánh</th><th>Đã thu</th><th>Đã hoàn</th><th>Thực thu</th><th>Lượt đặt</th></tr></thead>
+<tbody><tr th:each="p : ${periods}"><td th:text="${p.periodStart}"></td><td th:text="${p.branchId}"></td>
+<td th:text="${p.creditedAmount}"></td><td th:text="${p.completedRefundAmount}"></td><td th:text="|${p.netCash} ${p.currency ?: ''}|"></td>
+<td><div th:each="entry : ${p.bookingCountsByStatus}" th:text="|${entry.key} · ${entry.value}|"></div></td></tr></tbody></table></section></th:block>
+<section><h2>Lịch sân</h2><p th:if="${#lists.isEmpty(schedule)}">Chưa có lịch.</p>
+<div th:each="s : ${schedule}"><strong th:text="${s.courtCode}"></strong>
+<span th:text="|${#temporals.format(s.start.plusHours(7),'dd/MM/yyyy HH:mm')} – ${#temporals.format(s.end.plusHours(7),'HH:mm')} · ${s.allocationStatus}|"></span></div></section>
+</main></body></html>

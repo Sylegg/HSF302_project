@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Lịch sân', ~{::main})}">
+<body><main>
+<h1>Lịch sân</h1><form class="panel row" method="get"><label th:replace="~{fragments :: branch}"/><label>Ngày<input type="date" name="date" required th:value="${date}"></label><button>Xem lịch</button><time data-clock></time></form>
+<div class="actions"><a th:href="@{/ops/bookings(branchId=${branchId},date=${date})}">Đặt tại quầy và bàn giao</a><a th:href="@{/ops/maintenance(branchId=${branchId},date=${date})}">Lập bảo trì</a></div>
+<section><h2 th:text="${schedule.branchName}"></h2>
+<p th:each="h : ${schedule.hours}" th:text="|Mở cửa ${h.openTime} – ${h.closeTime}|"></p>
+<table><thead><tr><th>Mã sân</th><th>Loại sân</th><th>Trạng thái</th><th>Khung giờ đã phân bổ</th></tr></thead>
+<tbody><tr th:each="c : ${schedule.courts}"><td th:text="${c.courtCode}"></td><td th:text="${c.courtTypeName}"></td><td th:text="${c.courtStatus}"></td>
+<td><div th:each="a : ${schedule.allocations}" th:if="${a.courtId == c.courtId}">
+<time th:text="|${#temporals.format(a.startsAt,'HH:mm','Asia/Ho_Chi_Minh')} – ${#temporals.format(a.endsAt,'HH:mm','Asia/Ho_Chi_Minh')}|"></time>
+<a th:if="${a.bookingId != null}" th:href="|/ops/bookings/${a.bookingId}|" th:text="|BK-${a.bookingId} · ${a.status}|"></a>
+<span th:if="${a.bookingId == null}" th:text="${a.maintenanceReason ?: a.status}"></span></div></td></tr></tbody></table></section>
+</main></body></html>

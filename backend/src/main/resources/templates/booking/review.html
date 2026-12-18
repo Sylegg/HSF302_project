@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Xác nhận đặt sân', ~{::main})}">
+<body><main>
+<section class="narrow"><h1>Xác nhận lịch chơi</h1>
+<h2 th:text="|${s.date} · ${s.startTime} – ${s.endTime} · ${type.name} · ${s.courtCount} sân|"></h2>
+<form method="get"><input type="hidden" name="selectionId" th:value="${key}">
+<label>Thuê huấn luyện viên<select name="coachId"><option value="">Không thuê</option>
+<option th:each="o : ${options}" th:selected="${coachId == o.coachId}" th:value="${o.coachId}" th:text="|${o.name} · ${o.hourlyPrice} đ/giờ|"></option></select></label>
+<div class="row"><label>Từ<input type="time" name="coachStart" step="1800" th:value="${from}"></label>
+<label>Đến<input type="time" name="coachEnd" step="1800" th:value="${to}"></label><button class="secondary">Cập nhật báo giá</button></div></form>
+<form method="post" th:action="@{/bookings/new}" th:if="${result.available and result.quote != null and result.coachAvailable != false}" data-confirm="Xác nhận đặt lịch theo báo giá này?">
+<input type="hidden" name="selectionId" th:value="${key}">
+<input type="hidden" name="coachId" th:value="${coachId}"><input type="hidden" name="coachStart" th:value="${from}"><input type="hidden" name="coachEnd" th:value="${to}">
+<input type="hidden" name="expectedTotal" th:value="${result.quote.total}">
+<p th:text="|Tiền sân ${result.quote.courtFee} đ · HLV ${result.quote.coachFee ?: '0'} đ|"></p><h2 th:text="|Tổng ${result.quote.total} đ|"></h2>
+<label>Thanh toán<select name="collectionMode"><option value="at_venue">Tại sân</option><option th:if="${online}" value="online">Trực tuyến</option></select></label>
+<label th:if="${online and wallet != null}">Voucher (chỉ áp dụng trực tuyến)
+<select name="voucherId" data-voucher><option value="">Không dùng voucher</option>
+<option th:each="v : ${wallet.vouchers}" th:if="${v.status == 'available'}" th:value="${v.voucherId}" th:text="|#${v.voucherId} · Giảm ${v.discountAmount} đ|"></option></select></label>
+<p th:unless="${online}">Hiện chỉ nhận thanh toán tại sân.</p>
+<button>Xác nhận đặt sân</button></form>
+<p th:unless="${result.available and result.quote != null and result.coachAvailable != false}">Sân hoặc HLV không còn khả dụng. Vui lòng chọn lại.</p>
+<a href="/availability">Chọn khung giờ khác</a></section>
+</main></body></html>

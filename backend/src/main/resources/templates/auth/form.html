@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Tài khoản', ~{::main})}">
+<body><main>
+<section class="auth">
+<img th:src="${screen == '/register' ? '/images/court-register.jpg' : '/images/court-login.webp'}" alt="Sân pickleball">
+<div>
+<p role="alert" th:if="${error}" th:text="${error}"></p>
+<form th:if="${screen == '/login'}" th:action="@{/login}" method="post">
+<h1>Đăng nhập</h1><label>Email hoặc số điện thoại<input name="identifier" th:value="${identifier}" autocomplete="username" required maxlength="254"></label>
+<label>Mật khẩu<input type="password" name="password" autocomplete="current-password" maxlength="255" required></label>
+<a href="/forgot-password">Quên mật khẩu?</a><button>Đăng nhập</button><a href="/register">Tạo tài khoản</a></form>
+<form th:if="${screen == '/register'}" th:action="@{/register}" method="post">
+<h1>Tạo tài khoản</h1>
+<label>Họ và tên<input name="name" required minlength="2" maxlength="100" autocomplete="name"></label>
+<label>Số điện thoại<input name="phone" required type="tel" inputmode="numeric" maxlength="10" pattern="0[0-9]{9}" placeholder="0901234567"></label>
+<label>Email<input name="email" type="email" autocomplete="email" required maxlength="150"></label>
+<label>Mật khẩu<input type="password" autocomplete="new-password" name="password" required minlength="8" maxlength="72" placeholder="Tối thiểu 8 ký tự, gồm chữ và số"></label>
+<button>Đăng ký</button><a href="/login">Đã có tài khoản? Đăng nhập</a></form>
+<form th:if="${screen == '/forgot-password'}" th:action="@{/forgot-password}" method="post">
+<h1>Đặt lại mật khẩu</h1><label>Email<input name="email" type="email" required th:value="${email}" maxlength="150"></label><button>Gửi mã OTP</button></form>
+<th:block th:if="${screen == '/register/verify' or screen == '/forgot-password'}" th:with="reset=${screen == '/forgot-password' or coach == true}">
+<form th:action="${reset ? '/forgot-password/confirm' : '/register/verify'}" method="post">
+<h2>Xác minh email</h2><input type="hidden" name="coach" th:value="${coach == true}">
+<label>Email<input type="email" name="email" th:value="${email}" required maxlength="150"></label>
+<label>Mã OTP<input name="otp" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6}" maxlength="6"></label>
+<label th:if="${reset}">Mật khẩu mới<input type="password" name="newPassword" autocomplete="new-password" required minlength="8" maxlength="72"></label>
+<button>Xác nhận</button><button th:if="${!reset or coach == true}" class="secondary" th:formaction="@{/register/resend}" formnovalidate>Gửi lại mã</button>
+</form></th:block>
+</div></section>
+</main></body></html>

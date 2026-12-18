@@ -23,6 +23,7 @@ import vn.edu.hsf302.pickleball.dto.payment.PaymentOperationsApi.RefundView;
 import vn.edu.hsf302.pickleball.service.payment.RefundService;
 
 /** UC-028 refund requests and Admin processing. */
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1")
 class RefundController {

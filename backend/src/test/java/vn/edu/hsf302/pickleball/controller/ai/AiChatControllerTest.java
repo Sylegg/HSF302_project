@@ -26,7 +26,7 @@ import vn.edu.hsf302.pickleball.repository.account.AccountRepository;
 import vn.edu.hsf302.pickleball.service.ai.AiChatService;
 import vn.edu.hsf302.pickleball.support.AiChatRateLimiter;
 
-@ActiveProfiles("dev")
+@ActiveProfiles({"dev","legacy-api"})
 @WebMvcTest(AiChatController.class)
 @Import(SecurityConfiguration.class)
 class AiChatControllerTest {

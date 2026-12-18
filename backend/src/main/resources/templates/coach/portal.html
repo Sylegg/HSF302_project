@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Cổng huấn luyện viên', ~{::main})}">
+<body><main>
+<h1 th:text="${profile.displayName}"></h1><div class="actions">
+<a href="/coach/schedule">Lịch dạy</a><a href="/coach/history">Lịch sử</a><a href="/coach/income">Thu nhập</a><a href="/coach/statistics">Thống kê</a><a href="/coach/profile">Hồ sơ</a></div>
+<section th:if="${tab == 'profile'}">
+<p th:text="|${profile.branchName} · ${profile.phone} · ${profile.email}|"></p>
+<form method="post" th:action="@{/coach/profile}"><label>Tên hiển thị<input type="text" name="displayName" required th:value="${profile.displayName}"></label>
+<label>Giới thiệu<input type="text" name="bio" th:value="${profile.bio}"></label>
+<label>Chuyên môn<input type="text" name="specialization" th:value="${profile.specialization}"></label>
+<label>Năm kinh nghiệm<input type="number" name="experienceYears" min="0" max="80" th:value="${profile.experienceYears}"></label><button>Lưu hồ sơ</button></form>
+<form method="post" enctype="multipart/form-data" class="row" th:action="@{/coach/avatar}"><input name="file" type="file" required accept="image/jpeg,image/png"><button>Tải ảnh</button></form></section>
+<section th:if="${tab == 'availability'}"><h2>Giờ nhận lịch hằng tuần</h2><form method="post" th:action="@{/coach/availability}"><div class="row" th:each="h,i : ${slots}">
+<label>Thứ (1 = T2, 7 = CN)<input type="number" min="1" max="7" th:name="|slots[${i.index}].isoWeekday|" th:value="${h.isoWeekday}" required></label>
+<label>Mở<input type="time" th:name="|slots[${i.index}].openTime|" th:value="${h.openTime}" required></label>
+<label>Đóng<input type="time" th:name="|slots[${i.index}].closeTime|" th:value="${h.closeTime}" required></label><button type="button" data-remove class="danger">Bỏ dòng</button></div>
+<div class="row" th:if="${#lists.isEmpty(slots)}"><label>Thứ (1 = T2, 7 = CN)<input type="number" min="1" max="7" name="slots[0].isoWeekday" required></label><label>Mở<input type="time" name="slots[0].openTime" required></label><label>Đóng<input type="time" name="slots[0].closeTime" required></label></div>
+<button type="button" data-copy class="secondary">Thêm khung giờ</button><button>Lưu lịch</button></form></section>
+<form method="get" class="panel row" th:if="${rows != null or stats != null}"><label>Từ ngày<input type="date" name="fromDate" th:value="${from}" required></label>
+<label>Đến ngày<input type="date" name="toDate" th:value="${to}" required></label>
+<label th:if="${stats != null}">Kỳ<select name="granularity"><option value="day">Ngày</option><option value="month" th:selected="${unit == 'month'}">Tháng</option></select></label><button>Xem</button></form>
+<section th:if="${stats != null}"><h2>Thống kê giảng dạy</h2><p th:each="s : ${stats}" th:text="|${s.period} · ${s.sessions} buổi · ${s.minutes} phút · ${s.knownFeeTotal} ${s.currency}|"></p></section>
+<section th:if="${sessions != null or rows != null}"><h2 th:text="${tab == 'coach' ? 'Buổi dạy tiếp theo' : 'Các buổi dạy'}"></h2>
+<div class="actions" th:each="s : ${rows == null ? sessions : rows.items}"><b th:text="|${s.branchName} · ${s.courts ?: ''}|"></b>
+<time data-instant th:text="${s.startsAt}"></time> – <time data-instant th:text="${s.endsAt}"></time><span th:text="${s.status}"></span></div>
+<div th:if="${rows != null}"><th:block th:replace="~{fragments :: pager(${rows})}"/></div></section>
+<section th:if="${updates != null}"><h2>Thay đổi gần đây</h2><p th:each="u : ${updates}" th:text="|${u.happened} · BK-${u.booking} · ${u.kind}|"></p></section>
+</main></body></html>

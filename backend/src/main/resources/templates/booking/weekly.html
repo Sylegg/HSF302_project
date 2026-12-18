@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Đặt định kỳ', ~{::main})}">
+<body><main>
+<h1>Lịch chơi định kỳ</h1>
+<form th:replace="~{fragments :: choose}"></form>
+<form class="panel" method="post" th:action="${role == 'customer' ? '/recurring/new' : '/ops/bookings/recurring-preview'}">
+<input type="hidden" name="branchId" th:value="${branchId}"><input type="hidden" name="bookingRequestId" th:value="${requestKey}">
+<div class="row"><label th:replace="~{fragments :: type}"/><label th:replace="~{fragments :: count}"/>
+<label>Từ ngày<input type="date" name="periodStart" th:value="${choice?.date ?: today}" th:min="${today}" required></label>
+<label>Đến ngày<input type="date" name="periodEnd" th:min="${today}" required></label></div>
+<div class="row"><label>Ngày trong tuần<select name="weeklySlots[0].isoWeekday">
+<option th:each="n : ${#numbers.sequence(1,7)}" th:value="${n}" th:selected="${choice != null and n == choice.date.dayOfWeek.value}" th:text="${n == 7 ? 'Chủ nhật' : 'Thứ ' + (n+1)}"></option>
+</select></label><label>Bắt đầu<input type="time" name="weeklySlots[0].startTime" th:value="${choice?.startTime}" step="1800" required></label>
+<label>Kết thúc<input type="time" name="weeklySlots[0].endTime" th:value="${choice?.endTime}" step="1800" required></label></div>
+<button type="button" data-copy class="secondary">Thêm khung giờ</button><button>Xem trước lịch</button></form>
+</main></body></html>

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Lịch đấu', ~{::main})}">
+<body><main>
+<h1 th:text="|Giải #${event.tournamentId} · ${event.status}|"></h1><p th:text="${event.prizeDescription}"></p>
+<a href="/login" th:if="${role == 'guest'}">Đăng nhập để đăng ký</a>
+<p th:if="${team != null}" th:text="|Đội ${team.teamNo} · ${team.registrationStatus}|"></p>
+<p th:if="${customerCode != null}" th:text="|Mã tài khoản của bạn · ${customerCode}|"></p>
+<form class="panel row" th:if="${role == 'customer' and team == null and event.status == 'registration_open'}" th:attr="data-from=${event.registrationStart},data-until=${event.registrationEnd}" th:action="|/tournaments/${event.tournamentId}/teams|" method="post">
+<label>Tên đội (tùy chọn)<input type="text" name="teamName" maxlength="160"></label>
+<label>Số điện thoại đồng đội<input type="tel" name="partnerPhone" inputmode="numeric" required pattern="0[0-9]{9}" maxlength="10"></label><button>Đăng ký đội</button></form>
+<form class="panel actions" th:if="${ops}" th:action="|/ops/tournaments/${event.tournamentId}|" method="post" data-confirm="Xác nhận thay đổi giải đấu?"><input type="hidden" name="branchId" th:value="${branchId}">
+<button name="action" value="close">Đóng đăng ký</button><button name="action" value="bracket">Tạo nhánh đấu</button></form>
+<section th:each="r : ${matches}" th:with="path=|/ops/tournaments/${event.tournamentId}/${r.matchNo}|">
+<h2 th:text="|Vòng ${r.roundNo} · Trận ${r.matchNo} · Đội ${r.teamNos}|"></h2>
+<p th:if="${r.startsAt != null}" th:text="|${r.courtCode} · ${#temporals.format(r.startsAt,'dd/MM HH:mm','Asia/Ho_Chi_Minh')} – ${#temporals.format(r.endsAt,'HH:mm','Asia/Ho_Chi_Minh')}|"></p>
+<strong th:text="|${r.status} · ${r.score ?: ''}|"></strong>
+<th:block th:if="${ops}"><form class="row" th:action="${path}" method="post"><input type="hidden" name="branchId" th:value="${branchId}">
+<label>Sân<select name="courtId"><option th:each="c : ${courts}" th:value="${c.courtId}" th:text="${c.courtCode}"></option></select></label>
+<label>Ngày<input name="date" type="date" th:min="${today}" required></label><th:block th:replace="~{fragments :: time}"/><button>Xếp lịch</button></form>
+<form class="row" th:action="|${path}/result|" method="post"><input type="hidden" name="branchId" th:value="${branchId}"><label>Đội thắng<select required name="winnerTeamNo"><option th:each="teamNo : ${r.teamNos}" th:text="${teamNo}"></option></select></label>
+<label>Tỉ số<input name="score" required></label><button>Ghi kết quả</button></form></th:block></section>
+</main></body></html>

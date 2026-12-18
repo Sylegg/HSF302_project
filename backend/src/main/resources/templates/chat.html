@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Hỗ trợ', ~{::main})}">
+<body><main>
+<section class="narrow"><h1>Hỗ trợ CourtLine</h1>
+<div th:if="${answer != null}"><strong th:text="${chatRequest.message}"></strong><p th:text="${answer.reply}"></p></div>
+<form method="post" th:action="@{/chat}"><label>Câu hỏi của bạn<textarea name="message" rows="4" maxlength="1000" required></textarea></label>
+<button>Gửi câu hỏi</button></form>
+<form class="actions" th:if="${answer != null}" method="post" th:action="@{/chat}"><button class="secondary" th:each="s : ${answer.suggestions}" name="message" th:value="${s}" th:text="${s}"></button></form></section>
+</main></body></html>

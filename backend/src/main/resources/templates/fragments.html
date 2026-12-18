@@ -1,0 +1,21 @@
+<html lang="vi" xmlns:th="http://www.thymeleaf.org"><body>
+<label th:fragment="branch">Chi nhánh<select name="branchId" required data-branch>
+<option th:each="br : ${branches}" th:value="${br.branchId}" th:text="${br.name}" th:selected="${br.branchId == #strings.toString(branchId)}"></option>
+</select></label>
+<form th:fragment="choose" class="panel row" method="get"><label th:replace="~{fragments :: branch}"></label><button>Xem chi nhánh</button></form>
+<label th:fragment="type">Loại sân<select name="courtTypeId" required>
+<option th:each="t : ${types}" th:value="${t.courtTypeId}" th:text="${t.name}" th:selected="${type != null and type.courtTypeId == t.courtTypeId}"></option>
+</select></label>
+<th:block th:fragment="time">
+<label>Bắt đầu<input name="startTime" type="time" step="1800" required></label><label>Kết thúc<input name="endTime" type="time" step="1800" required></label>
+</th:block>
+<th:block th:fragment="date">
+<label>Ngày chơi<input type="date" name="date" th:min="${today}" th:max="${through}" required th:value="${date != null and !date.isBefore(today) ? date : today}"></label></th:block>
+<label th:fragment="count">Số sân<input type="number" name="courtCount" min="1" max="20" required th:value="${count ?: 1}"></label>
+<label th:fragment="coach">Huấn luyện viên<select name="coachId" required><option th:each="o : ${options}" th:value="${o.coachId}" th:text="|${o.name} · ${o.hourlyPrice} đ/giờ|"></option></select></label>
+<th:block th:fragment="pager(data)">
+<div class="actions" th:if="${data.page > 0 or (data.page+1)*data.size < data.totalItems}">
+<button type="button" th:if="${data.page > 0}" th:attr="data-page=${data.page - 1}">Trang trước</button>
+<span th:text="|Trang ${data.page + 1}|"></span>
+<button type="button" th:if="${(data.page + 1)*data.size < data.totalItems}" th:attr="data-page=${data.page + 1}">Trang sau</button></div>
+</th:block></body></html>

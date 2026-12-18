@@ -118,4 +118,21 @@ class PaymentCollectionServiceTest {
         assertThatThrownBy(() -> PaymentCollectionService.evidence("x".repeat(501), false))
                 .isInstanceOf(ContractException.class);
     }
+
+    @Test
+    void returnLooksUpOnlyTheSignedInOwnersMatchingProviderReference() {
+        var customer = new Actor(9L,"customer",null);
+        for (long id : new long[]{41L,42L}) {
+            String reference = "HSF" + id;
+            when(ledger.findAttemptByProviderReference(reference)).thenReturn(Optional.of(
+                    new AttemptRow(id,id,"online",BigDecimal.TEN,"req",reference,"pending",Instant.now(),null)));
+            when(ledger.findOrder(id)).thenReturn(Optional.of(
+                    new OrderRow(id,1L,null,9L,"additional","awaiting_collection",BigDecimal.TEN,"VND")));
+        }
+        assertThat(service.returnedStatus(customer,"vnpay","HSF42").orElseThrow().orderId()).isEqualTo("42");
+        assertThat(service.returnedStatus(customer,"vnpay","HSF41").orElseThrow().orderId()).isEqualTo("41");
+        assertThat(service.returnedStatus(customer,"zalopay","HSF41")).isEmpty();
+        assertThat(service.returnedStatus(new Actor(8L,"customer",null),"vnpay","HSF41")).isEmpty();
+        assertThat(service.returnedStatus(customer,"vnpay","other")).isEmpty();
+    }
 }

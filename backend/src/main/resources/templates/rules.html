@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Luật chơi', ~{::main})}">
+<body><main>
+<h1>Luật chơi Pickleball</h1><section><h2>Ghi nhớ khi vào sân</h2>
+<ul><li th:each="tip : ${book.content.highlights}" th:text="${tip}"></li></ul>
+<a th:href="${book.source}" th:text="|Luật thi đấu ${book.edition} ↗|"></a></section>
+<section th:each="s : ${book.content.sections}"><h2 th:text="${s.title}"></h2>
+<p th:each="text : ${s.paragraphs}" th:text="${text}"></p>
+<details th:each="note : ${s.id == 'diagram' ? book.content.courtZones.values() : s.notes}"><summary th:text="${note.title}"></summary><p th:text="${note.detail}"></p></details></section>
+</main></body></html>

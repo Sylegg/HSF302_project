@@ -14,6 +14,7 @@ import vn.edu.hsf302.pickleball.controller.ai.AiChatApi.ChatResponse;
 import vn.edu.hsf302.pickleball.service.ai.AiChatService;
 import vn.edu.hsf302.pickleball.support.AiChatRateLimiter;
 
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping(path = "/api/v1/ai", produces = MediaType.APPLICATION_JSON_VALUE)
 public class AiChatController {

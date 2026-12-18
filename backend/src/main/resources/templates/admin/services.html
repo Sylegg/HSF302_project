@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Dịch vụ', ~{::main})}">
+<body><main>
+<h1>Dịch vụ</h1><form th:replace="~{fragments :: choose}"></form>
+<section th:if="${role == 'admin'}"><h2>Danh mục</h2>
+<form class="row" method="post" th:action="@{/admin/services/save}"><input type="hidden" name="branchId" th:value="${branchId}"><label>Tên dịch vụ<input type="text" name="name" required></label>
+<label>Loại<select name="kind" required><option value="rental">Cho thuê</option><option value="sale">Bán</option></select></label>
+<label>Đơn vị<input type="text" name="unitLabel" required></label><button>Thêm dịch vụ</button></form>
+<form class="row" th:each="s : ${services}"  method="post" th:action="@{/admin/services/save}"><input type="hidden" name="branchId" th:value="${branchId}"><input type="hidden" name="serviceId" th:value="${s.serviceId}"><label>Tên dịch vụ<input type="text" name="name" required th:value="${s.name}"></label>
+<label>Loại<select name="kind" required><option value="rental" th:selected="${s.kind == 'rental'}">Cho thuê</option><option value="sale" th:selected="${s.kind == 'sale'}">Bán</option></select></label>
+<label>Đơn vị<input type="text" name="unitLabel" required th:value="${s.unitLabel}"></label><button>Lưu</button></form>
+<h2>Cung cấp tại chi nhánh</h2><form class="row" th:action="@{/admin/services/offer}" method="post"><input type="hidden" name="branchId" th:value="${branchId}">
+<label>Dịch vụ<select name="serviceId"><option th:each="s : ${services}" th:value="${s.serviceId}" th:text="${s.name}"></option></select></label>
+<label>Giá<input type="number" name="unitPrice" required min="0"></label>
+<label>Tình trạng<select name="availabilityStatus" required><option value="available">Có sẵn</option><option value="unavailable">Ngừng cung cấp</option></select></label><button>Cập nhật</button></form></section>
+<div class="grid"><section th:each="o : ${offers}"><h2 th:text="${o.serviceName}"></h2>
+<img class="cover" th:if="${o.imageUrl != null}" th:src="${o.imageUrl}" alt="">
+<p th:text="|${o.unitPrice} đ / ${o.unitLabel} · ${o.availabilityStatus}|"></p>
+<form th:action="@{/ops/services/image}" method="post" enctype="multipart/form-data"><input type="hidden" name="branchId" th:value="${branchId}">
+<input type="hidden" name="serviceId" th:value="${o.offeringId}"><input type="file" name="file" accept="image/jpeg,image/png,image/webp" required>
+<div class="actions"><button>Tải ảnh</button><button class="secondary" name="reset" value="true" formnovalidate>Bỏ ảnh</button></div></form></section></div>
+</main></body></html>

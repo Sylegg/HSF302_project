@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Đối soát', ~{::main})}">
+<body><main>
+<h1>Đối soát giao dịch</h1><section><form class="row" method="post" th:each="t : ${rows.items}" th:action="|/admin/reconciliation/${t.transactionId}|"><p th:text="|#${t.transactionId} · Đơn ${t.orderId} · ${t.observedAmount} ${t.currency} · ${t.reconciliationStatus} · ${t.verificationStatus}|"></p>
+<button th:if="${t.canRecheck}">Kiểm tra lại</button></form><th:block th:replace="~{fragments :: pager(${rows})}"/></section>
+</main></body></html>

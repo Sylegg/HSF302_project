@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.*;
 import vn.edu.hsf302.pickleball.config.AccountPrincipal;
 import vn.edu.hsf302.pickleball.service.coach.CoachPayroll;
 
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1")
 public class CoachPayrollController {

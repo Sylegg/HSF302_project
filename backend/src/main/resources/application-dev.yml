@@ -27,6 +27,6 @@ zalopay:
   refund-url: ${ZALOPAY_REFUND_URL:https://sb-openapi.zalopay.vn/v2/refund}
   query-refund-url: ${ZALOPAY_QUERY_REFUND_URL:https://sb-openapi.zalopay.vn/v2/query_refund}
   callback-url: ${ZALOPAY_CALLBACK_URL:http://localhost:8080/api/payments/zalopay/callback}
-  redirect-url: ${ZALOPAY_REDIRECT_URL:http://localhost:5173/payment/result}
+  redirect-url: ${ZALOPAY_REDIRECT_URL:http://localhost:8080/payment/result}
   # Temporary, same idea as booking.simulated-payment: admin confirmation still records the refund locally.
   simulate-refund-success: true

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Đơn hàng', ~{::main})}">
+<body><main>
+<h1>Đơn hàng</h1>
+<th:block th:unless="${role == 'customer'}"><form th:replace="~{fragments :: choose}"></form>
+<section><details><summary>Bán tại quầy</summary><form method="post" th:action="@{/ops/orders}"><input type="hidden" name="branchId" th:value="${branchId}">
+<div class="row"><label>Khách lẻ<input type="text" name="guestName"></label>
+<label>Điện thoại<input type="tel" name="guestPhone" pattern="0[0-9]{9}" maxlength="10"></label>
+<label>Mã khách đã đăng ký<input type="number" name="customerAccountId" min="1"></label></div><div class="row"><label>Dịch vụ<select name="items[0].branchServiceOfferingId" required>
+<option th:each="s : ${offers}" th:if="${s.availabilityStatus == 'available'}" th:value="${s.offeringId}" th:text="|${s.serviceName} · ${s.unitPrice} đ|"></option>
+</select></label><label>Số lượng<input name="items[0].quantity" type="number" min="1" max="999" value="1" required></label></div>
+<button type="button" data-copy class="secondary">Thêm dịch vụ</button><button>Xác nhận đơn</button></form></details>
+<details><summary>Thêm dịch vụ cho booking</summary><form method="post" th:action="@{/ops/orders/additional}"><input type="hidden" name="branchId" th:value="${branchId}">
+<label>Mã booking<input type="number" name="bookingId" required min="1"></label><div class="row"><label>Dịch vụ<select name="items[0].branchServiceOfferingId" required>
+<option th:each="s : ${offers}" th:if="${s.availabilityStatus == 'available'}" th:value="${s.offeringId}" th:text="|${s.serviceName} · ${s.unitPrice} đ|"></option>
+</select></label><label>Số lượng<input name="items[0].quantity" type="number" min="1" max="999" value="1" required></label></div>
+<button type="button" data-copy class="secondary">Thêm dịch vụ</button><button>Xác nhận đơn</button></form></details></section></th:block>
+<section><p th:if="${orders.empty}">Chưa có đơn hàng.</p>
+<table><thead><tr><th>Mã đơn</th><th>Ngày tạo</th><th>Khách hàng</th><th>Loại đơn</th><th>Trạng thái</th><th>Thành tiền</th></tr></thead>
+<tbody><tr th:each="o : ${orders}"><td><a th:href="${role == 'customer' ? '/orders/' + o.id : '/ops/orders/' + o.id + '?branchId=' + o.branchId}" th:text="|#${o.id} →|"></a></td>
+<td th:text="${o.createdAt}"></td><td th:text="${o.customerName ?: o.serviceGuestName}"></td><td th:text="${o.orderKind}"></td><td th:text="${o.orderStatus}"></td><td th:text="|${o.amountDue} đ|"></td></tr></tbody></table></section>
+</main></body></html>

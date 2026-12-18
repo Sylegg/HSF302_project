@@ -4,6 +4,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.hsf302.pickleball.service.VenueSummary;
 
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 class HomeController {
     private final VenueSummary branches;

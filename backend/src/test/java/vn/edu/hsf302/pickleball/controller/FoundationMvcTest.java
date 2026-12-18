@@ -44,11 +44,11 @@ import vn.edu.hsf302.pickleball.service.coach.Coaches;
 import vn.edu.hsf302.pickleball.service.coach.CoachReminderService;
 import vn.edu.hsf302.pickleball.service.VenueSummary;
 
-@ActiveProfiles("dev")
+@ActiveProfiles({"dev","legacy-api"})
 @WebMvcTest({AccountController.class, AuthController.class, HomeController.class, RulesController.class,
         CoachReminderAdminController.class, CoachPortalController.class,
         vn.edu.hsf302.pickleball.controller.coach.CoachPayrollController.class})
-@Import(SecurityConfiguration.class)
+@Import({SecurityConfiguration.class, SessionLogin.class})
 class FoundationMvcTest {
     private static final String API = "/api/v1";
     private static final String LOGIN = """

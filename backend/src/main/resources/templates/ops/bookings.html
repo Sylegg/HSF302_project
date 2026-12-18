@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Booking tại chi nhánh', ~{::main})}">
+<body><main>
+<h1>Booking tại chi nhánh</h1><form class="panel row" method="get"><label th:replace="~{fragments :: branch}"/><label>Ngày<input type="date" name="date" required th:value="${date}"></label><button>Xem lịch</button><time data-clock></time></form>
+<section><details th:open="${param.startTime != null}"><summary>Đặt tại quầy</summary>
+<form method="post" th:action="@{/ops/bookings}" class="row">
+<input type="hidden" name="branchId" th:value="${branchId}"><input type="hidden" name="bookingRequestId" th:value="${requestKey}">
+<label>Loại sân<select name="courtTypeId" required><option th:each="t : ${types}" th:value="${t.courtTypeId}" th:selected="${param.courtTypeId != null and param.courtTypeId[0] == t.courtTypeId}" th:text="${t.name}"></option></select></label>
+<th:block th:replace="~{fragments :: date}"/><label>Từ<input type="time" name="startTime" step="1800" th:value="${param.startTime}" required></label>
+<label>Đến<input type="time" name="endTime" step="1800" th:value="${param.endTime}" required></label>
+<label th:replace="~{fragments :: count}"/><label>Tên khách<input name="contactName" required maxlength="100"></label>
+<label>Số điện thoại<input type="tel" name="contactPhone" maxlength="10" pattern="0[0-9]{9}" required></label>
+<button>Tạo booking</button></form></details></section>
+<section>
+<p th:if="${rows.items.empty}">Chưa có lịch đặt trong ngày.</p>
+<table th:unless="${rows.items.empty}"><thead><tr><th>Booking</th><th>Khách hàng</th><th>Sân</th><th>Tiền sân</th><th>Thao tác</th></tr></thead>
+<tbody><tr th:each="b : ${rows.items}" th:with="path=|/ops/bookings/${b.bookingId}|,used=${b.courts != null and b.courts.?[allocationStatus == 'in_use'].size() == b.courtCount}">
+<td><a th:href="${path}" th:text="|BK-${b.bookingId}|"></a><br><span th:text="|${b.slot.startTime}–${b.slot.endTime}|"></span></td>
+<td><strong th:text="${b.customerName ?: b.walkInName}"></strong><br><span th:text="${b.customerPhone ?: b.walkInPhone}"></span></td>
+<td th:text="${#strings.listJoin(b.courtCodes, ', ')}"></td>
+<td><b th:text="|${b.total} đ|"></b><br><span th:text="${b.paid ? 'Đã thu' : 'Chưa thu'}"></span></td>
+<td><strong th:text="${b.status}"></strong>
+<form method="post" th:action="|${path}/collect|" class="actions" th:if="${b.status == 'confirmed' and !b.paid and b.collectionMode == 'at_venue'}" data-confirm="Xác nhận đã thu đủ tiền?">
+<input type="hidden" name="branchId" th:value="${branchId}"><input type="hidden" name="observedAmount" th:value="${b.total}">
+<select name="channel"><option value="cash">Tiền mặt</option><option value="bank_transfer">Chuyển khoản</option></select>
+<input name="evidenceRef" placeholder="Mã chuyển khoản" maxlength="200"><button>Thu tiền</button></form>
+<form method="post" th:action="|${path}/check-in|" class="actions">
+<input type="hidden" name="branchId" th:value="${branchId}">
+<th:block th:if="${b.status == 'confirmed'}">
+<button th:if="${b.paid}" data-confirm="Xác nhận khách đã đến?" th:attr="data-from=${b.startsAt.minusSeconds(900)},data-until=${b.startsAt.plusMillis(900001)}">Check-in</button>
+<button class="secondary" th:formaction="|${path}/no-show|" th:attr="data-from=${b.startsAt.plusMillis(900001)}" data-confirm="Đánh dấu khách vắng mặt?">Vắng mặt</button>
+</th:block>
+<th:block th:if="${b.status == 'checked_in'}">
+<button th:if="${!used}" th:formaction="|${path}/start-use|" th:attr="data-from=${b.startsAt},data-until=${b.endsAt}" data-confirm="Bàn giao đầy đủ sân?">Bàn giao sân</button>
+<span th:if="${!used}" th:attr="data-from=${b.endsAt}">Quá giờ, thiếu bàn giao</span>
+<th:block th:if="${used}">
+<button th:formaction="|${path}/check-out|" th:attr="data-from=${b.startsAt},data-until=${b.endsAt}" data-confirm="Trả sân sớm sẽ kết thúc lượt HLV. Kiểm tra dụng cụ trước khi xác nhận.">Trả sân sớm</button>
+<button th:formaction="|${path}/check-out|" th:attr="data-from=${b.endsAt}" data-confirm="Khách đã trả sân và dụng cụ?">Check-out</button>
+<small th:if="${b.outstandingRentals != null and b.outstandingRentals > 0}" th:text="|Còn ${b.outstandingRentals} dụng cụ chưa trả|"></small>
+</th:block></th:block>
+<button class="danger" th:if="${b.status == 'confirmed' or b.status == 'held'}" th:formaction="|${path}/cancel|" th:attr="data-until=${b.startsAt}" data-confirm="Hủy booking này?">Hủy</button></form>
+<details th:if="${b.status == 'confirmed' or b.status == 'checked_in'}"><summary>Đổi sân</summary>
+<form method="post" th:action="|${path}/replace-court|"><input type="hidden" name="branchId" th:value="${branchId}">
+<select name="currentCourtId"><option th:each="c : ${b.courts}" th:value="${c.courtId}" th:text="${c.courtCode}"></option></select>
+<select name="replacementCourtId"><option th:each="c : ${schedule.courts}" th:value="${c.courtId}" th:text="${c.courtCode}"></option></select><button>Đổi sân</button></form></details></td></tr></tbody></table>
+<th:block th:replace="~{fragments :: pager(${rows})}"/></section>
+<section><a th:href="@{/ops/bookings/recurring-preview(branchId=${branchId})}">Xem trước lịch định kỳ</a>
+<a th:each="s : ${series.items}" th:href="|/ops/recurring/${s.seriesId}|" th:text="|#${s.seriesId} · ${s.periodStart} – ${s.periodEnd} · ${s.status}|"></a><th:block th:replace="~{fragments :: pager(${series})}"/></section>
+</main></body></html>

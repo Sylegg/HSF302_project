@@ -44,7 +44,7 @@ import vn.edu.hsf302.pickleball.service.order.OrderService;
         "spring.flyway.locations=classpath:db/migration,classpath:db/devseed",
         "spring.mail.username="
 })
-@ActiveProfiles("test")
+@ActiveProfiles({"test","legacy-api"})
 @AutoConfigureMockMvc
 @Transactional
 @EnabledIfEnvironmentVariable(named = "DB_TEST_URL",

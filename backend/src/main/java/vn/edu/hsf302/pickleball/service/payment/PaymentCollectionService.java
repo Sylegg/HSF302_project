@@ -189,6 +189,19 @@ public class PaymentCollectionService {
                 "zalopay:create:" + attempt.providerReference(), null);
     }
 
+    /** A browser return is only a lookup hint. Authorize the stored order and use its ledger status. */
+    @Transactional(readOnly = true)
+    public java.util.Optional<PaymentStatusView> returnedStatus(Actor actor, String provider, String reference) {
+        if (actor == null || !"customer".equals(actor.role()) || reference == null
+                || reference.isBlank() || reference.length() > 200) return java.util.Optional.empty();
+        return ledger.findAttemptByProviderReference(reference)
+                .filter(a -> "online".equals(a.channel()) && reference.equals(a.providerReference())
+                        && provider.equals(onlineProvider(a)))
+                .flatMap(a -> ledger.findOrder(a.orderId()))
+                .filter(order -> Objects.equals(actor.accountId(), order.customerAccountId()))
+                .map(order -> readStatus(actor, null, order.orderId()));
+    }
+
     @Transactional(readOnly = true)
     public PaymentStatusView readStatus(Actor actor, Long branchId, long orderId) {
         OrderRow order = ledger.findOrder(orderId).orElseThrow(ContractException::notFound);

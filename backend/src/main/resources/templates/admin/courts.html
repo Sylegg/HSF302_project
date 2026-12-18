@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Sân và loại sân', ~{::main})}">
+<body><main>
+<h1>Sân và loại sân</h1><form th:replace="~{fragments :: choose}"></form>
+<section><h2>Loại sân</h2><form class="row" method="post" th:action="@{/admin/court-types}"><input type="hidden" name="branchId" th:value="${branchId}"><label>Tên loại sân<input type="text" name="name" required></label>
+<label>Mô tả<input type="text" name="description"></label><button>Thêm loại sân</button></form>
+<form class="row" th:each="t : ${types}"  method="post" th:action="@{/admin/court-types}"><input type="hidden" name="branchId" th:value="${branchId}"><input type="hidden" name="typeId" th:value="${t.courtTypeId}"><label>Tên loại sân<input type="text" name="name" required th:value="${t.name}"></label>
+<label>Mô tả<input type="text" name="description" th:value="${t.description}"></label><button>Lưu</button></form></section>
+<section><h2>Sân của chi nhánh</h2><form class="row" method="post" th:action="@{/admin/courts}"><input type="hidden" name="branchId" th:value="${branchId}"><label th:replace="~{fragments :: type}"/><label>Mã sân<input type="text" name="courtCode" required></label>
+<label>Trạng thái<select name="courtStatus" required><option value="active">Hoạt động</option><option value="inactive">Ngừng sử dụng</option></select></label><button>Thêm sân</button></form>
+<form class="row" th:each="c : ${rows.items}" th:with="type=${c}" method="post" th:action="@{/admin/courts}"><input type="hidden" name="branchId" th:value="${branchId}"><input type="hidden" name="courtId" th:value="${c.courtId}"><label th:replace="~{fragments :: type}"/><label>Mã sân<input type="text" name="courtCode" required th:value="${c.courtCode}"></label>
+<label>Trạng thái<select name="courtStatus" required><option value="active" th:selected="${c.courtStatus == 'active'}">Hoạt động</option><option value="inactive" th:selected="${c.courtStatus == 'inactive'}">Ngừng sử dụng</option></select></label><button>Lưu</button></form>
+<th:block th:replace="~{fragments :: pager(${rows})}"/></section>
+</main></body></html>

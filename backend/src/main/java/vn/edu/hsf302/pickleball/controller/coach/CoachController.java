@@ -16,6 +16,7 @@ import vn.edu.hsf302.pickleball.service.coach.CoachSchedule;
 import vn.edu.hsf302.pickleball.service.coach.Coaches;
 import vn.edu.hsf302.pickleball.service.coach.Coaches.*;
 
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1")
 class CoachController {

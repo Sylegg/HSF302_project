@@ -26,6 +26,7 @@ import vn.edu.hsf302.pickleball.service.payment.gateway.PaymentGateway;
 import vn.edu.hsf302.pickleball.service.payment.gateway.ZaloPayGateway;
 
 /** UC-025 (Customer online payment) and UC-026 (collection at the venue by Staff/Admin). */
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1")
 class PaymentController {

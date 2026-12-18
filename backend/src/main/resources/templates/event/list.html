@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Giải đấu', ~{::main})}">
+<body><main>
+<h1>Giải đấu Pickleball</h1><th:block th:if="${mode != '/tournaments'}"><form th:replace="~{fragments :: choose}"></form></th:block>
+<section th:if="${mode == '/admin/tournaments'}"><h2>Tạo giải đấu</h2><form class="row" th:action="@{/admin/tournaments}" method="post"><input type="hidden" name="branchId" th:value="${branchId}">
+<label>Mở đăng ký<input step="0.001" name="registrationStart" type="datetime-local" th:min="|${today}T00:00|"></label>
+<label>Đóng đăng ký<input step="0.001" name="registrationEnd" type="datetime-local" th:min="|${today}T00:00|"></label>
+<label>Số đội<input type="number" name="maxTeams" required min="1"></label>
+<label>Giải thưởng<input type="text" name="prizeDescription" maxlength="1000"></label><button>Tạo giải</button></form></section>
+<p th:if="${rows.items.empty}">Chưa có giải đấu.</p>
+<section th:each="e : ${rows.items}"><h2 th:text="|Giải #${e.tournamentId} · ${e.maxTeams} đội · ${e.status}|"></h2>
+<p th:text="${e.prizeDescription}"></p><p th:if="${e.registrationStart != null}" th:text="|Đăng ký ${#temporals.format(e.registrationStart,'dd/MM/yyyy HH:mm','Asia/Ho_Chi_Minh')} – ${#temporals.format(e.registrationEnd,'dd/MM/yyyy HH:mm','Asia/Ho_Chi_Minh')}|"></p>
+<a th:href="${mode == '/tournaments' ? '/tournaments/' + e.tournamentId : '/ops/tournaments/' + e.tournamentId + '?branchId=' + branchId}">Chi tiết và lịch đấu →</a>
+<details th:if="${mode == '/admin/tournaments'}"><summary>Quản lý giải</summary>
+<form class="row" th:action="@{/admin/tournaments}" method="post"><input type="hidden" name="branchId" th:value="${branchId}"><input type="hidden" name="eventId" th:value="${e.tournamentId}">
+<label>Mở đăng ký<input step="0.001" name="registrationStart" type="datetime-local" th:value="${e.registrationStart == null ? null : #temporals.format(e.registrationStart,&quot;yyyy-MM-dd'T'HH:mm:ss.SSS&quot;,'Asia/Ho_Chi_Minh')}"></label>
+<label>Đóng đăng ký<input step="0.001" name="registrationEnd" type="datetime-local" th:value="${e.registrationEnd == null ? null : #temporals.format(e.registrationEnd,&quot;yyyy-MM-dd'T'HH:mm:ss.SSS&quot;,'Asia/Ho_Chi_Minh')}"></label>
+<label>Số đội<input type="number" name="maxTeams" required min="1" th:value="${e.maxTeams}"></label>
+<label>Giải thưởng<input type="text" name="prizeDescription" maxlength="1000" th:value="${e.prizeDescription}"></label><button>Cập nhật</button></form><form class="actions" th:action="|/admin/tournaments/${e.tournamentId}|" method="post"><input type="hidden" name="branchId" th:value="${branchId}">
+<button name="action" value="publish" data-confirm="Công bố giải đấu này?">Công bố</button><button name="action" value="delete" data-confirm="Xóa giải đấu này?" class="danger">Xóa giải</button></form></details></section>
+<th:block th:replace="~{fragments :: pager(${rows})}"/>
+</main></body></html>

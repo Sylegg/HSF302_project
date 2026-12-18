@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Huấn luyện viên', ~{::main})}">
+<body><main>
+<h1>Huấn luyện viên</h1><form th:replace="~{fragments :: choose}"></form>
+<section th:if="${role == 'admin'}"><details><summary>Thêm huấn luyện viên</summary><form method="post" class="row" th:action="@{/admin/coaches}"><input type="hidden" name="branchId" th:value="${branchId}"><label>Họ tên<input type="text" name="name" required></label>
+<label>Giá mỗi giờ<input type="number" name="hourlyPrice" required min="0"></label>
+<label>Tình trạng<select name="coachStatus" required><option value="active">Hoạt động</option><option value="inactive">Ngừng</option></select></label>
+<label>Giới thiệu<input type="text" name="bio"></label>
+<label>Chuyên môn<input type="text" name="specialization"></label>
+<label>Năm kinh nghiệm<input type="number" name="experienceYears" min="0" max="80"></label>
+<label>Tỷ lệ %<input type="number" name="sharePct" min="0" max="100" step="0.01"></label><button>Tạo hồ sơ</button></form></details></section>
+<section th:each="c : ${rows.items}" th:with="path=|/admin/coaches/${c.coachId}|">
+<h2 th:text="|${c.name} · ${c.hourlyPrice} đ/giờ|"></h2><p th:text="|${c.coachStatus} · ${c.specialization ?: ''}|"></p>
+<details><summary>Giờ nhận lịch</summary><form method="post" th:action="|/ops/coaches/${c.coachId}/availability|" th:with="slots=${c.slots}"><input type="hidden" name="branchId" th:value="${branchId}"><div class="row" th:each="h,i : ${slots}">
+<label>Thứ (1 = T2, 7 = CN)<input type="number" min="1" max="7" th:name="|slots[${i.index}].isoWeekday|" th:value="${h.isoWeekday}" required></label>
+<label>Mở<input type="time" th:name="|slots[${i.index}].openTime|" th:value="${h.openTime}" required></label>
+<label>Đóng<input type="time" th:name="|slots[${i.index}].closeTime|" th:value="${h.closeTime}" required></label><button type="button" data-remove class="danger">Bỏ dòng</button></div>
+<div class="row" th:if="${#lists.isEmpty(slots)}"><label>Thứ (1 = T2, 7 = CN)<input type="number" min="1" max="7" name="slots[0].isoWeekday" required></label><label>Mở<input type="time" name="slots[0].openTime" required></label><label>Đóng<input type="time" name="slots[0].closeTime" required></label></div>
+<button type="button" data-copy class="secondary">Thêm khung giờ</button><button>Lưu lịch</button></form></details>
+<details th:if="${role == 'admin'}"><summary>Sửa hồ sơ và tài khoản</summary>
+<form class="row" method="post" th:action="@{/admin/coaches}"><input type="hidden" name="branchId" th:value="${branchId}"><input type="hidden" name="coachId" th:value="${c.coachId}"><label>Họ tên<input type="text" name="name" required th:value="${c.name}"></label>
+<label>Giá mỗi giờ<input type="number" name="hourlyPrice" required min="0" th:value="${c.hourlyPrice}"></label>
+<label>Tình trạng<select name="coachStatus" required><option value="active" th:selected="${c.coachStatus == 'active'}">Hoạt động</option><option value="inactive" th:selected="${c.coachStatus == 'inactive'}">Ngừng</option></select></label>
+<label>Giới thiệu<input type="text" name="bio" th:value="${c.bio}"></label>
+<label>Chuyên môn<input type="text" name="specialization" th:value="${c.specialization}"></label>
+<label>Năm kinh nghiệm<input type="number" name="experienceYears" min="0" max="80" th:value="${c.experienceYears}"></label>
+<label>Tỷ lệ %<input type="number" name="sharePct" min="0" max="100" step="0.01" th:value="${c.sharePct}"></label><button>Lưu</button></form>
+<form class="row" method="post" th:action="|${path}/avatar|" enctype="multipart/form-data"><input type="hidden" name="branchId" th:value="${branchId}"><input type="file" name="file" required accept="image/png,image/jpeg"><button>Cập nhật ảnh</button></form>
+<form class="row" method="post" th:action="|${path}/transfer|"><input type="hidden" name="branchId" th:value="${branchId}">
+<label>Chi nhánh mới<select name="destinationId" required><option th:each="b : ${branches}" th:if="${b.branchId != c.branchId}" th:value="${b.branchId}" th:text="${b.name}"></option></select></label><button data-confirm="Chuyển huấn luyện viên sang chi nhánh mới?">Chuyển</button></form>
+<b th:text="${c.linkedStatus}"></b>
+<form th:if="${c.coachStatus == 'active' and c.linkedStatus == null}" class="row" method="post" th:action="|${path}/invite|"><input type="hidden" name="branchId" th:value="${branchId}"><input type="hidden" name="name" th:value="${c.name}"><label>Số điện thoại<input type="tel" name="phone" required pattern="0[0-9]{9}" maxlength="10"></label>
+<label>Email<input type="email" name="email" required maxlength="150"></label>
+<label>Mật khẩu ban đầu<input type="password" name="password" autocomplete="new-password" required minlength="8" maxlength="72"></label><button>Cấp tài khoản</button></form>
+<form th:if="${c.coachStatus == 'active' and (c.linkedStatus == 'active' or c.linkedStatus == 'pending_verification')}" method="post" th:action="|${path}/reissue|"><input type="hidden" name="branchId" th:value="${branchId}"><button class="secondary" data-confirm="Cấp lại mật khẩu tạm?">Gửi lại mật khẩu tạm</button></form></details></section>
+<th:block th:replace="~{fragments :: pager(${rows})}"/>
+</main></body></html>

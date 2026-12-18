@@ -27,6 +27,7 @@ import vn.edu.hsf302.pickleball.service.booking.BookingService;
 import vn.edu.hsf302.pickleball.support.BookingValidation;
 
 /** Customer booking endpoints (UC-009, UC-011..UC-013). Ownership is enforced in BookingService. */
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1/bookings")
 class BookingController {

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Xem trước lịch', ~{::main})}">
+<body><main>
+<h1>Xem trước lịch</h1><p th:text="|${preview.availableCount} buổi trống · ${preview.conflictCount} buổi trùng · ${preview.availableTotal} đ|"></p>
+<form method="post" th:action="@{/recurring/confirm}">
+<input type="hidden" name="series.branchId" th:value="${plan.branchId}">
+<input type="hidden" name="series.courtTypeId" th:value="${plan.courtTypeId}">
+<input type="hidden" name="series.courtCount" th:value="${plan.courtCount}">
+<input type="hidden" name="series.periodStart" th:value="${plan.periodStart}">
+<input type="hidden" name="series.periodEnd" th:value="${plan.periodEnd}">
+<input type="hidden" name="series.bookingRequestId" th:value="${plan.bookingRequestId}">
+<th:block th:each="w,i : ${plan.weeklySlots}">
+<input type="hidden" th:name="|series.weeklySlots[${i.index}].isoWeekday|" th:value="${w.isoWeekday}">
+<input type="hidden" th:name="|series.weeklySlots[${i.index}].startTime|" th:value="${w.startTime}">
+<input type="hidden" th:name="|series.weeklySlots[${i.index}].endTime|" th:value="${w.endTime}">
+</th:block>
+<p role="alert" hidden data-expired>Đã qua giờ chơi hoặc ngày bắt đầu. Hãy xem trước lại lịch.</p>
+<section th:attr="data-preview=|${o.originalSlot.date}T${o.originalSlot.startTime}:00+07:00|" th:each="o,i : ${preview.occurrences}" th:with="s=${o.originalSlot},a=${o.proposedSlot ?: s}">
+<strong th:text="|${s.date} · ${s.startTime} – ${s.endTime}|"></strong>
+<p th:text="${o.available ? o.quote + ' đ' : o.conflictMessage}"></p>
+<input type="hidden" th:name="|choices[${i.index}].originalDate|" th:value="${s.date}">
+<input type="hidden" th:name="|choices[${i.index}].originalStartTime|" th:value="${s.startTime}">
+<input type="hidden" th:name="|choices[${i.index}].originalEndTime|" th:value="${s.endTime}">
+<div class="row" th:if="${role == 'customer'}"><label>Phương án<select th:name="|choices[${i.index}].action|"><option value="keep">Giữ lịch</option><option value="omit" th:selected="${!o.available}">Bỏ buổi</option><option value="replace">Thay thế</option></select></label>
+<label>Ngày thay thế<input type="date" th:min="${plan.periodStart}" th:max="${plan.periodEnd}" th:name="|choices[${i.index}].replacement.date|" th:value="${a.date}"></label>
+<label>Từ<input type="time" th:name="|choices[${i.index}].replacement.startTime|" th:value="${a.startTime}"></label>
+<label>Đến<input type="time" th:name="|choices[${i.index}].replacement.endTime|" th:value="${a.endTime}"></label>
+</div></section><button th:if="${role == 'customer'}">Xác nhận đặt lịch định kỳ</button></form>
+</main></body></html>

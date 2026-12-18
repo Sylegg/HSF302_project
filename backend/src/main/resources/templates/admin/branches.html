@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org" th:replace="~{layout :: page('Chi nhánh', ~{::main})}">
+<body><main>
+<h1>Chi nhánh</h1>
+<form method="post" th:action="@{/admin/branches}" class="panel row"><label>Tên chi nhánh<input type="text" name="name" required></label>
+<label>Địa chỉ<input type="text" name="address" required></label>
+<label>Trạng thái<select name="operatingStatus" required><option value="active">Hoạt động</option><option value="inactive">Tạm ngưng</option></select></label><button>Tạo chi nhánh</button></form>
+<section th:each="b : ${rows.items}"><form method="post" th:action="@{/admin/branches}" class="row">
+<input type="hidden" name="branchId" th:value="${b.branchId}"><label>Tên chi nhánh<input type="text" name="name" required th:value="${b.name}"></label>
+<label>Địa chỉ<input type="text" name="address" required th:value="${b.address}"></label>
+<label>Trạng thái<select name="operatingStatus" required><option value="active" th:selected="${b.operatingStatus == 'active'}">Hoạt động</option><option value="inactive" th:selected="${b.operatingStatus == 'inactive'}">Tạm ngưng</option></select></label><button>Lưu thay đổi</button></form>
+<details><summary>Giờ mở cửa</summary><form method="post" th:action="|/admin/branches/${b.branchId}/hours|" th:with="slots=${b.slots}"><div class="row" th:each="h,i : ${slots}">
+<label>Thứ (1 = T2, 7 = CN)<input type="number" min="1" max="7" th:name="|slots[${i.index}].isoWeekday|" th:value="${h.isoWeekday}" required></label>
+<label>Mở<input type="time" th:name="|slots[${i.index}].openTime|" th:value="${h.openTime}" required></label>
+<label>Đóng<input type="time" th:name="|slots[${i.index}].closeTime|" th:value="${h.closeTime}" required></label><button type="button" data-remove class="danger">Bỏ dòng</button></div>
+<div class="row" th:if="${#lists.isEmpty(slots)}"><label>Thứ (1 = T2, 7 = CN)<input type="number" min="1" max="7" name="slots[0].isoWeekday" required></label><label>Mở<input type="time" name="slots[0].openTime" required></label><label>Đóng<input type="time" name="slots[0].closeTime" required></label></div>
+<button type="button" data-copy class="secondary">Thêm khung giờ</button><button>Lưu lịch</button></form></details></section>
+<th:block th:replace="~{fragments :: pager(${rows})}"/>
+</main></body></html>

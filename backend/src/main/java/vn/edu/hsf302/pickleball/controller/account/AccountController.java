@@ -26,6 +26,7 @@ import vn.edu.hsf302.pickleball.dto.account.AccountApi.StaffBranchRequest;
 import vn.edu.hsf302.pickleball.dto.account.AccountApi.VerifyRegistrationRequest;
 import vn.edu.hsf302.pickleball.service.account.AccountService;
 
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1")
 public class AccountController {

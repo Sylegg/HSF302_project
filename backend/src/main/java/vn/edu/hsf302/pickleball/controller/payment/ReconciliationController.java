@@ -13,6 +13,7 @@ import vn.edu.hsf302.pickleball.dto.payment.PaymentApi.ReconciliationView;
 import vn.edu.hsf302.pickleball.service.payment.PaymentService;
 
 /** UC-027 reconciliation list (Admin). Recheck needs a provider adapter and is not exposed yet. */
+@org.springframework.context.annotation.Profile("legacy-api")
 @RestController
 @RequestMapping("/api/v1/admin/reconciliation")
 class ReconciliationController {
