@@ -1,3 +1,4 @@
+import { phoneHint, validPhone } from '../utils/inputValidation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -258,10 +259,10 @@ export const AdminAccountsPage: React.FC = () => {
   const handleCreateStaff = async () => {
     const errs: Record<string, string> = {};
     const name = staffName.trim();
-    const phone = staffPhone.replace(/\s+/g, '');
+    const phone = staffPhone;
     const email = staffEmail.trim().toLowerCase();
     if (name.length < 2 || name.length > 100) errs.name = 'Họ và tên phải dài từ 2 đến 100 ký tự.';
-    if (!/^(?:0\d{9}|\+[1-9]\d{1,14})$/.test(phone)) errs.phone = 'Nhập SĐT Việt Nam 10 số hoặc số E.164 hợp lệ.';
+    if (!validPhone(phone)) errs.phone = phoneHint;
     if (email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       errs.email = 'Email bắt buộc, đúng định dạng và tối đa 150 ký tự.';
     }
@@ -573,7 +574,7 @@ export const AdminAccountsPage: React.FC = () => {
               required
               value={staffPhone}
               onChange={(e) => setStaffPhone(e.target.value)}
-              placeholder="0909 123 456…"
+              placeholder="0909123456"
               error={staffErr.phone}
             />
             <TextInput
@@ -1009,6 +1010,10 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
       addToast('Vui lòng chọn ít nhất 1 dịch vụ', 'warning');
       return;
     }
+    if (serviceOrderKind === 'standalone' && guestPhone && !validPhone(guestPhone)) {
+      addToast(phoneHint, 'warning');
+      return;
+    }
     if (serviceOrderKind === 'standalone' && guestName.trim().length < 2) {
       addToast('Vui lòng nhập tên khách vãng lai mua lẻ', 'warning');
       return;
@@ -1031,7 +1036,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
         })
         : await api<OrderRecord>(`${branchOrdersPath(branchId)}/standalone`, 'POST', {
           guestName: guestName.trim(),
-          guestPhone: guestPhone.trim() || undefined,
+          guestPhone: guestPhone || undefined,
           items: lines,
         });
       const mapped = toOrder(created, offerings);
@@ -1586,7 +1591,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <TextInput
                   label="Tên khách vãng lai"
-                  required
+                  minLength={2} maxLength={160} required
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
                   placeholder="Trần Văn Nam…"
@@ -1596,7 +1601,7 @@ export const OrderListPage: React.FC<{ opsMode?: boolean }> = ({ opsMode = false
                   type="tel"
                   value={guestPhone}
                   onChange={(e) => setGuestPhone(e.target.value)}
-                  placeholder="0912 345 678…"
+                  placeholder="0912345678"
               />
             </div>
           )}

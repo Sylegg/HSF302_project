@@ -1,3 +1,5 @@
+import { futureSlot } from '../utils/inputValidation';
+import { useVenueClock } from '../utils/useVenueClock';
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -335,6 +337,7 @@ export const TournamentDetailModal: React.FC<{ id: string; onClose: () => void }
   const [partnerPhone, setPartnerPhone] = useState('');
   const [regError, setRegError] = useState<string | undefined>();
 
+  const {today} = useVenueClock();
   const trn = tournaments.find((t) => t.id === id && t.status !== 'draft');
   if (!trn) {
     return (
@@ -370,6 +373,8 @@ export const TournamentDetailModal: React.FC<{ id: string; onClose: () => void }
     || [team.member1Phone, team.member2Phone].some(phone => phone.replace(/\s+/g, '') === memberPhone)
   );
 
+  const registrationOpen = trn.status === 'open' && trn.registrationOpen <= today &&
+    today <= trn.registrationDeadline && today <= trn.tournamentDate;
   const handleOpenRegister = () => {
     if (!member) {
       if (import.meta.env.DEV) {
@@ -390,7 +395,7 @@ export const TournamentDetailModal: React.FC<{ id: string; onClose: () => void }
       setRegError('Vui lòng đăng nhập bằng tài khoản Customer để đăng ký đội.');
       return;
     }
-    if (trn.status !== 'open') {
+    if (!registrationOpen) {
       setRegError('Giải đấu này hiện không trong thời gian mở cổng đăng ký.');
       return;
     }
@@ -404,7 +409,7 @@ export const TournamentDetailModal: React.FC<{ id: string; onClose: () => void }
     }
 
     const cleanM1Phone = member.phone.replace(/\s+/g, '');
-    const cleanM2Phone = partnerPhone.replace(/\s+/g, '');
+    const cleanM2Phone = partnerPhone;
     if (!/^0\d{9}$/.test(cleanM2Phone)) {
       setRegError('Số điện thoại thành viên 2 phải gồm 10 chữ số hợp lệ.');
       return;
@@ -495,7 +500,7 @@ export const TournamentDetailModal: React.FC<{ id: string; onClose: () => void }
               <span className="text-white/75">Lệ phí tham dự</span>
               <strong>Miễn phí 100%</strong>
             </div>
-            {trn.status === 'open' && !myTeam ? (
+            {registrationOpen && !myTeam ? (
               <Button variant="accent-dark" fullWidth disabled={import.meta.env.DEV && session?.loading} onClick={handleOpenRegister}>
                 Đăng ký đội đôi ngay
               </Button>
@@ -675,8 +680,8 @@ export const TournamentDetailModal: React.FC<{ id: string; onClose: () => void }
               required
               value={partnerPhone}
               onChange={(e) => setPartnerPhone(e.target.value)}
-              placeholder="0919 882 110 (Thử trùng)…"
-              hint="Thử nhập 0919 882 110 để kiểm tra lỗi trùng đội"
+              placeholder="0919882110 (Thử trùng)…"
+              hint="Thử nhập 0919882110 để kiểm tra lỗi trùng đội"
             />
           </div>
           {regError && <InlineBanner tone="danger" title="Không thể đăng ký đội" description={regError} />}
@@ -727,7 +732,8 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState('Giải Đôi Mở Rộng Quý 1/2027');
   const [newPrize, setNewPrize] = useState('Cúp vô địch + 2 vợt Carbon T700');
-  const [newDate, setNewDate] = useState('2027-01-18');
+  const {today, now} = useVenueClock();
+  const [newDate, setNewDate] = useState(today);
   const [publishTarget, setPublishTarget] = useState<Tournament | null>(null);
   const [closeRegConfirm, setCloseRegConfirm] = useState(false);
   const [previewTrnId, setPreviewTrnId] = useState<string | null>(null);
@@ -787,6 +793,10 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
     );
     if (!courtObj) {
       setSchedConflict409('Chọn sân thuộc chi nhánh tổ chức giải.');
+      return;
+    }
+    if (!futureSlot(activeTrn.tournamentDate, schedTime)) {
+      setSchedConflict409('Chọn thời gian thi đấu chưa qua.');
       return;
     }
     const sMin = timeToMinutes(schedTime);
@@ -1189,6 +1199,10 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
               <Button
                 variant="primary"
                 onClick={() => {
+                  if (!newName.trim() || newDate < today) {
+                    addToast('Nhập tên giải và chọn ngày thi đấu từ hôm nay.', 'warning');
+                    return;
+                  }
                   const created: Tournament = {
                     id: `trn-${Date.now()}`,
                     code: `TRN-2027-0${tournaments.length + 1}`,
@@ -1196,8 +1210,8 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
                     branchId: selectedBranchId,
                     status: 'draft',
                     tournamentDate: newDate,
-                    registrationOpen: TODAY_STR,
-                    registrationDeadline: '2027-01-12',
+                    registrationOpen: today,
+                    registrationDeadline: newDate,
                     maxTeams: 8,
                     formatDescription: 'Giải đôi loại trực tiếp miễn phí trong phạm vi chi nhánh.',
                     prizes: {
@@ -1231,7 +1245,7 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
             </label>
             <input
               id="new-trn-date"
-              type="date"
+              type="date" min={today} required
               value={newDate}
               onChange={(e) => setNewDate(e.target.value)}
               className="w-full h-10 rounded-control border border-line px-3 text-sm num-tabular bg-surface"
@@ -1248,6 +1262,10 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
           confirmLabel="Công bố & Mở đăng ký"
           onConfirm={() => {
             if (!publishTarget) return;
+            if (publishTarget.registrationDeadline < today || publishTarget.tournamentDate < today) {
+              addToast('Giải đã qua ngày thi đấu hoặc hạn đăng ký.', 'warning');
+              return;
+            }
             setTournaments((prev) =>
               prev.map((t) => (t.id === publishTarget.id ? { ...t, status: 'open' } : t))
             );
@@ -1282,7 +1300,8 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
               <Button variant="secondary" onClick={() => setScheduleMatch(null)}>
                 Hủy
               </Button>
-              <Button variant="primary" onClick={handleSaveMatchSchedule}>
+              <Button variant="primary" disabled={!activeTrn || !futureSlot(activeTrn.tournamentDate, schedTime, now)}
+                onClick={handleSaveMatchSchedule}>
                 Lưu lịch trận đấu
               </Button>
             </>
@@ -1306,8 +1325,12 @@ const ManageTournamentsContent = ({ adminMode, role, staffBranchId }: {
               setSchedTime(e.target.value);
               setSchedConflict409(null);
             }}
-            options={generateHalfHourSlots('08:00', '20:30').map((s) => ({ value: s, label: s }))}
+            options={generateHalfHourSlots('08:00', '20:30').map((s) => ({
+              value: s, label: s, disabled: !activeTrn || !futureSlot(activeTrn.tournamentDate, s, now),
+            }))}
           />
+          {activeTrn && !futureSlot(activeTrn.tournamentDate, schedTime, now) &&
+            <p role="alert">Ngày hoặc giờ thi đấu đã qua. Hãy chọn thời gian khác.</p>}
           {schedConflict409 && (
             <InlineBanner tone="danger" title="Không thể xếp sân" description={schedConflict409} />
           )}
@@ -1639,7 +1662,10 @@ export const AdminCoachesPage: React.FC = () => {
               <Button
                 variant="primary"
                 onClick={() => {
-                  if (!cName.trim()) return;
+                  if (!cName.trim() || !cRate || !Number.isFinite(Number(cRate)) || Number(cRate) < 0) {
+                    addToast('Nhập tên huấn luyện viên và đơn giá không âm.', 'warning');
+                    return;
+                  }
                   const created: Coach = {
                     id: `coach-${Date.now()}`,
                     branchId: activeBranchId,
@@ -1647,7 +1673,7 @@ export const AdminCoachesPage: React.FC = () => {
                     phone: '0911 222 333',
                     specialty: cSpecialty || 'Kỹ thuật toàn diện & Chiến thuật đôi',
                     certification: 'PPR Certified Coach',
-                    pricePerHour: Number(cRate) || 250000,
+                    pricePerHour: Number(cRate),
                     isActive: true,
                     avatarInitials: cName
                       .split(' ')
@@ -1671,7 +1697,7 @@ export const AdminCoachesPage: React.FC = () => {
         >
           <TextInput label="Họ tên HLV" required value={cName} onChange={(e) => setCName(e.target.value)} placeholder="HLV Nguyễn Hải Đăng…" />
           <TextInput label="Chuyên môn đào tạo" value={cSpecialty} onChange={(e) => setCSpecialty(e.target.value)} placeholder="Dink & Third-shot drop…" />
-          <TextInput label="Đơn giá huấn luyện mỗi giờ (VND)" type="number" value={cRate} onChange={(e) => setCRate(e.target.value)} />
+          <TextInput label="Đơn giá huấn luyện mỗi giờ (VND)" type="number" min={0} required value={cRate} onChange={(e) => setCRate(e.target.value)} />
         </Modal>
       </div>
     </PageStateBoundary>

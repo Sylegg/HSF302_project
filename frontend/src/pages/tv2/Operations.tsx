@@ -1,3 +1,5 @@
+import { useVenueClock } from '../../utils/useVenueClock';
+import { futureSlot } from '../../utils/inputValidation';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowRight, Calendar, CalendarClock, CircleCheck, Search } from 'lucide-react';
@@ -33,11 +35,7 @@ function slotStarted(date: string, startTime: string, now: number) {
 }
 
 function useQuoteWindow(selection: QuoteWindow) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setNow(Date.now()), 60_000 - now % 60_000);
-    return () => window.clearTimeout(timer);
-  }, [now]);
+  const {now, setNow} = useVenueClock();
   const durationMinutes = timeToMinutes(selection.endTime) - timeToMinutes(selection.startTime);
   const through = bookingThrough(venueClock.format(now).slice(0, 10));
   const slotError = !isVenueDate(selection.date) ? 'Nhập ngày chơi hợp lệ theo dạng dd/MM/yyyy.'
@@ -480,8 +478,9 @@ function AvailabilityView() {
       ]}
     />
   );
+  const requestedDate = params.get('date') ?? '';
   const initial = {
-    date: params.get('date') || localDate(),
+    date: isVenueDate(requestedDate) && requestedDate >= localDate() ? requestedDate : localDate(),
     startTime: params.get('startTime') ?? '',
     endTime: params.get('endTime') ?? '',
   };
@@ -550,7 +549,7 @@ export function OpsMaintenancePage() {
     courtId: params.get('courtId') ?? '',
   };
   const time = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
-  const valid = /^\d{4}-\d{2}-\d{2}$/.test(context.date) && time.test(context.startTime)
+  const valid = isVenueDate(context.date) && futureSlot(context.date, context.startTime) && time.test(context.startTime)
     && time.test(context.endTime) && context.startTime < context.endTime && /^[1-9]\d*$/.test(context.courtId);
   return <Access roles={['admin','staff']} venue>{account =>
     <div className="space-y-6">
@@ -567,16 +566,20 @@ function MaintenancePanel({branchId, initial}: {branchId:string; initial?: Maint
   const courts = useList<Court>(path + '/courts');
   const schedule = useList<Maintenance>(path + '/maintenance');
   const [picked,setPicked] = useState<string[]>(initial ? [initial.courtId] : []);
-  const [date,setDate] = useState(() => initial?.date ?? localDate());
+  const {today, now} = useVenueClock();
+  const [date,setDate] = useState(() => initial?.date ?? today);
   const [startTime,setStart] = useState(initial?.startTime ?? '08:00');
   const [endTime,setEnd] = useState(initial?.endTime ?? '09:00');
   const [reason,setReason] = useState('');
   const write = useWrite();
   const [saved,setSaved] = useState(false);
+  const timeError = !futureSlot(date, startTime, now) ? 'Chọn ngày và giờ bắt đầu bảo trì sau thời điểm hiện tại.'
+    : !endTime || endTime <= startTime ? 'Giờ kết thúc phải sau giờ bắt đầu.' : '';
   const allowed = picked.filter(id => courts.data?.some(court => court.courtId === id));
 
   return <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
     <form className="lg:col-span-5 card-surface p-6 space-y-4" onSubmit={submit(() => {
+      if (timeError || !futureSlot(date, startTime) || !reason.trim() || !allowed.length) return;
       setSaved(false);
       void write.write(() => api(path + '/maintenance','POST',{courtIds:allowed,date,startTime,endTime,reason}),() => {
         setSaved(true); setReason(''); schedule.refresh();
@@ -592,13 +595,14 @@ function MaintenancePanel({branchId, initial}: {branchId:string; initial?: Maint
                 values.filter(value => value !== court.courtId))}/>{court.courtCode}
           </label>)}
         </fieldset>
-        <VenueDateInput label="Ngày bảo trì" value={date} onChange={setDate}/>
+        <VenueDateInput label="Ngày bảo trì" min={today} value={date} onChange={setDate}/>
         <div className="grid grid-cols-2 gap-3">
           <VenueTimeInput label="Bắt đầu" value={startTime} onChange={setStart}/>
           <VenueTimeInput label="Kết thúc" value={endTime} onChange={setEnd}/>
         </div>
         <TextInput label="Lý do bảo trì" required maxLength={1000} value={reason} onChange={e=>setReason(e.target.value)}/>
-        <Button variant="primary" type="submit" disabled={!allowed.length} loading={write.pending}>Lập lịch bảo trì</Button>
+        {timeError && <p role="alert" className="text-sm text-state-danger">{timeError}</p>}
+        <Button variant="primary" type="submit" disabled={!allowed.length || !!timeError || !reason.trim()} loading={write.pending}>Lập lịch bảo trì</Button>
         <Notice error={write.error}/>{saved && <p role="status">Đã lưu lịch bảo trì.</p>}
       </DataPanel>
     </form>

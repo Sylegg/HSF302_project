@@ -1,3 +1,6 @@
+import { useVenueClock } from '../utils/useVenueClock';
+import { futureSlot } from '../utils/inputValidation';
+import { bookingThrough } from './tv2/availabilityState';
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -15,7 +18,6 @@ import { VenueDataPanel as DataPanel, VenueNotice as Notice, useJson, useList } 
 import { VenueDateInput } from './tv2/Fields';
 import { bookBranch, localDate } from '../api/tv2';
 import type { BranchOption, CourtType } from '../api/tv2';
-import { TODAY_STR } from '../data/mockData';
 import {
   addMinutesToTime,
   calculateDetailedQuote,
@@ -50,9 +52,11 @@ export const HomePage: React.FC = () => {
   const courtTypes = typeList.data ?? [];
   const [typeChoice, setTypeChoice] = useState('');
   const courtTypeId = (courtTypes.find(type => type.courtTypeId === typeChoice) ?? courtTypes[0])?.courtTypeId ?? '';
+  const {today, now} = useVenueClock();
   const [date, setDate] = useState(localDate);
   const [startTime, setStartTime] = useState('17:00');
   const [duration, setDuration] = useState('90');
+  const validStart = date >= today && date <= bookingThrough(today) && futureSlot(date, startTime, now);
   const endsOnSameDay = timeToMinutes(startTime) + Number(duration) < 24 * 60;
 
   function selectBranch(id: string) {
@@ -62,7 +66,7 @@ export const HomePage: React.FC = () => {
 
   const handleQuickSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!branchId || !courtTypeId || !date || !endsOnSameDay) return;
+    if (!branchId || !courtTypeId || !validStart || !futureSlot(date, startTime) || !endsOnSameDay) return;
     const params = new URLSearchParams({
       branch: branchId,
       courtTypeId,
@@ -147,7 +151,7 @@ export const HomePage: React.FC = () => {
                         ? courtTypes.map(type => ({ value: type.courtTypeId, label: type.name }))
                         : [{ value: '', label: typeList.loading ? 'Đang tải loại sân…' : 'Chưa có loại sân khả dụng' }]}
                     />
-                    <VenueDateInput id="hero-date" label="Ngày chơi" min={localDate()} value={date} onChange={setDate}/>
+                    <VenueDateInput id="hero-date" label="Ngày chơi" min={today} max={bookingThrough(today)} value={date} onChange={setDate}/>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
@@ -158,6 +162,7 @@ export const HomePage: React.FC = () => {
                       options={generateHalfHourSlots('00:00', '23:59').map((s) => ({
                         value: s,
                         label: s,
+                        disabled: !futureSlot(date, s, now),
                       }))}
                     />
                     <SelectInput
@@ -175,6 +180,7 @@ export const HomePage: React.FC = () => {
 
                   <Notice error={branchList.error} retry={branchList.refresh} />
                   <Notice error={typeList.error} retry={typeList.refresh} />
+                  {!validStart && <p role="alert" className="text-sm text-state-danger">Chọn ngày và giờ chơi chưa qua trong vòng 30 ngày.</p>}
                   {!endsOnSameDay && (
                     <p role="alert" className="text-sm text-state-danger">
                       Vui lòng chọn khung giờ kết thúc trong cùng ngày.
@@ -185,7 +191,7 @@ export const HomePage: React.FC = () => {
                     variant="primary"
                     size="lg"
                     fullWidth
-                    disabled={!branchId || !courtTypeId || !date || !endsOnSameDay}
+                    disabled={!branchId || !courtTypeId || !validStart || !endsOnSameDay}
                     rightIcon={<ArrowRight className="w-4 h-4" />}
                   >
                     Xem khung sân trống & báo giá
@@ -409,7 +415,9 @@ export const AvailabilityPage: React.FC = () => {
 
   const [branchId, setBranchId] = useState(searchParams.get('branch') || 'b-q1');
   const [selectedTypeId, setSelectedTypeId] = useState(searchParams.get('type') || 'all');
-  const [date, setDate] = useState(searchParams.get('date') || TODAY_STR);
+  const {today, now} = useVenueClock();
+  const requested = searchParams.get('date') ?? '';
+  const [date, setDate] = useState(requested >= today && requested <= bookingThrough(today) ? requested : today);
   const [selectedStart, setSelectedStart] = useState(searchParams.get('time') || '16:30');
   const [durationMinutes, setDurationMinutes] = useState(Number(searchParams.get('duration')) || 90);
   const [courtCount, setCourtCount] = useState(1);
@@ -428,7 +436,7 @@ export const AvailabilityPage: React.FC = () => {
   } => {
     const startMin = timeToMinutes(start);
     const endMin = startMin + durationMinutes;
-    if (startMin < timeToMinutes(selectedBranch.openTime) || endMin > timeToMinutes(selectedBranch.closeTime)) {
+    if (!futureSlot(date, start, now) || date > bookingThrough(today) || startMin < timeToMinutes(selectedBranch.openTime) || endMin > timeToMinutes(selectedBranch.closeTime)) {
       return { availableCount: 0, totalReadyCourts: 0, reason: 'outside_hours' };
     }
 
@@ -562,7 +570,7 @@ export const AvailabilityPage: React.FC = () => {
             </label>
             <input
               id="avail-date"
-              type="date"
+              type="date" min={today} max={bookingThrough(today)}
               value={date}
               onChange={(e) => setDate(e.target.value)}
               className="w-full h-10 rounded-control border border-line px-3 text-sm num-tabular bg-surface"

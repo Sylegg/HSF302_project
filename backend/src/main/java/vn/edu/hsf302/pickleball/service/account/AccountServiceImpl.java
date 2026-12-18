@@ -1,5 +1,6 @@
 package vn.edu.hsf302.pickleball.service.account;
 
+import vn.edu.hsf302.pickleball.support.PhoneValidation;
 import jakarta.mail.MessagingException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -119,7 +120,7 @@ public class AccountServiceImpl implements AccountService {
     @Transactional
     public OtpChallengeView registerCustomer(RegisterRequest request) {
         String name = normalizeName(request.name());
-        String phone = normalizePhone(request.phone());
+        String phone = PhoneValidation.requireValid(request.phone());
         String email = normalizeEmail(request.email());
         validatePassword(request.password());
 
@@ -171,7 +172,7 @@ public class AccountServiceImpl implements AccountService {
     @Transactional
     public void provisionCoach(long coachId, CoachInviteRequest request) {
         if (accountRepository.activeCoach(coachId) != 1) throw ContractException.notFound();
-        String phone = normalizePhone(request.phone());
+        String phone = PhoneValidation.requireValid(request.phone());
         String email = normalizeEmail(request.email());
         String temporary = temporaryPassword();
         var coach = Account.pendingCoach(normalizeName(request.name()), phone, email,
@@ -443,7 +444,7 @@ public class AccountServiceImpl implements AccountService {
     @Transactional
     public AccountView createStaff(CreateStaffRequest request) {
         String name = normalizeName(request.name());
-        String phone = normalizePhone(request.phone());
+        String phone = PhoneValidation.requireValid(request.phone());
         String email = normalizeEmail(request.email());
         validatePassword(request.password());
 
@@ -655,14 +656,6 @@ public class AccountServiceImpl implements AccountService {
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 unavailable", ex);
         }
-    }
-
-    private String normalizePhone(String phone) {
-        String normalized = phone == null ? "" : phone.trim().replaceAll("\\s+", "");
-        if (!normalized.matches("(?:0\\d{9}|\\+[1-9]\\d{1,14})")) {
-            throw ContractException.validation("Số điện thoại phải là số Việt Nam hợp lệ hoặc số E.164.");
-        }
-        return normalized;
     }
 
     private String normalizeEmail(String email) {

@@ -388,7 +388,7 @@ function AccountForm({ coach, close, done }: { coach: Profile; close: () => void
           Mật khẩu, phiên và OTP cũ sẽ hết hiệu lực. Chỉ gửi đến email đã liên kết.
         </p> : <>
         <TextInput label="Tên hiển thị" name="name" autoFocus defaultValue={coach.name.slice(0,100)} minLength={2} maxLength={100} required/>
-        <TextInput label="Điện thoại" name="phone" type="tel" pattern="(0[0-9]{9}|\+[1-9][0-9]{1,14})" maxLength={32} required/>
+        <TextInput label="Điện thoại" name="phone" type="tel" required/>
         <TextInput label="Email của HLV" name="email" type="email" maxLength={150} required/>
         </>}
         <p className="text-sm text-ink-secondary">Sau khi đăng nhập, HLV nhận OTP qua email để đổi mật khẩu.</p>

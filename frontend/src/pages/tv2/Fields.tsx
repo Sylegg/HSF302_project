@@ -43,32 +43,32 @@ function parseDate(value: string) {
   return isVenueDate(iso) ? iso : '';
 }
 
-export function VenueDateInput({id, label, value, onChange, hint, required = true, min, max}: Field & {
-  required?: boolean; min?: string; max?: string;
+export function VenueDateInput({id, label, value, onChange, hint, required = true, min, max, original}: Field & {
+  required?: boolean; min?: string; max?: string; original?: string | null;
 }) {
   const [draft, setDraft] = useState({display: venueDate(value), iso: value});
   const [touched, setTouched] = useState(false);
-  const input = useRef<HTMLInputElement>();
+  const input = useRef<HTMLInputElement>(null);
   const display = value === draft.iso ? draft.display : venueDate(value);
   const parsedDate = parseDate(display);
   const error = display && !parsedDate ? 'Nhập ngày hợp lệ theo dạng dd/MM/yyyy.'
-    : min && parsedDate && parsedDate < min ? `Chọn ngày từ ${venueDate(min)}.`
+    : min && parsedDate && parsedDate < min && parsedDate !== original ? `Chọn ngày từ ${venueDate(min)}.`
     : max && parsedDate && parsedDate > max ? `Chọn ngày đến hết ${venueDate(max)}.`
     : required && !display ? 'Nhập ngày.' : '';
   useEffect(() => { input.current?.setCustomValidity(error); }, [error]);
   function updateDate(display: string) {
     const parsed = parseDate(display);
-    const iso = parsed && (!min || parsed >= min) && (!max || parsed <= max) ? parsed : '';
+    const iso = parsed && (!min || parsed >= min || parsed === original) && (!max || parsed <= max) ? parsed : '';
     setDraft({iso, display});
     onChange(iso);
   }
-  return <TextInput id={id} label={label} value={display} placeholder="dd/MM/yyyy"
+  return <TextInput inputRef={input} id={id} label={label} value={display} placeholder="dd/MM/yyyy"
     endControl={
       <div className="relative flex h-10 w-10 items-center justify-center rounded-control text-brand hover:bg-brand-soft focus-within:ring-2 focus-within:ring-brand">
         <CalendarDays size={18} aria-hidden="true" />
         <input type="date" aria-label={`Mở lịch chọn ${label.toLowerCase()}`} title="Chọn ngày trên lịch"
           className="absolute inset-0 h-full w-full cursor-pointer opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
-          min={min} max={max} value={value}
+          min={min} max={max} value={min && value < min ? '' : value}
           onClick={event => {
             if (event.currentTarget.showPicker) {
               event.preventDefault();
@@ -83,10 +83,7 @@ export function VenueDateInput({id, label, value, onChange, hint, required = tru
     }
     required={required} hint={hint} error={touched && error ? error : undefined}
     onBlur={() => setTouched(true)} onInvalid={() => setTouched(true)}
-    onChange={event => {
-      input.current = event.currentTarget;
-      updateDate(event.target.value);
-    }}/>;
+    onChange={event => updateDate(event.target.value)}/>;
 }
 
 const hours = generateHalfHourSlots('00:00', '23:59').map(time => ({value: time, label: time}));

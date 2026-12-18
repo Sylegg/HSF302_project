@@ -85,6 +85,16 @@ public class Order {
         return order;
     }
 
+    public static Order principalForBooking(Long branchId, Long bookingId, Long customerAccountId,
+                                            Long createdByAccountId, BigDecimal amountDue, String currency,
+                                            LocalDateTime createdAt, String guestName, String guestPhone) {
+        var order = principalForBooking(branchId, bookingId, customerAccountId, createdByAccountId,
+                amountDue, currency, createdAt);
+        order.serviceGuestName = guestName;
+        order.serviceGuestPhone = guestPhone;
+        return order;
+    }
+
     public static Order additionalForBooking(
             Long branchId,
             Long bookingId,

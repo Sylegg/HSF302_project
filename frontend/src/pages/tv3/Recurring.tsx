@@ -1,3 +1,5 @@
+import { useVenueClock } from '../../utils/useVenueClock';
+import { futureSlot } from '../../utils/inputValidation';
 import { bookingCode, seriesCode } from '../../utils/format';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -65,7 +67,7 @@ function RecurringForm({operator, staffBranchId}: {operator: boolean; staffBranc
   const [typeChoice, setType] = useState(initial.courtTypeId);
   const selectedType = typeChoice ? types.data?.find(row => row.courtTypeId === typeChoice) : types.data?.[0];
   const courtTypeId = selectedType?.courtTypeId ?? '';
-  const today = localDate();
+  const {today, now} = useVenueClock();
   const through = bookingThrough(today);
   const firstDate = initial.date >= today && initial.date <= through ? initial.date : addDays(today, 1);
   const [periodStart, setStartDate] = useState(firstDate);
@@ -87,7 +89,13 @@ function RecurringForm({operator, staffBranchId}: {operator: boolean; staffBranc
   const edit = (update: () => void) => { update(); setPreview(undefined); setChoices({}); };
   const setSlot = (i: number, patch: Partial<WeeklySlot>) => edit(() => setSlots(rows => rows.map((r, j) => j === i ? { ...r, ...patch } : r)));
 
+  const validPeriod = periodStart >= today && periodStart <= through && periodEnd >= periodStart
+    && periodEnd <= plusOneMonth(periodStart);
+  const overlapping = slots.some((a, i) => slots.slice(i + 1).some(b =>
+    a.isoWeekday === b.isoWeekday && a.startTime < b.endTime && b.startTime < a.endTime));
+  const validCount = Number.isInteger(series.courtCount) && series.courtCount >= 1 && series.courtCount <= 20;
   const runPreview = () => check.write(async () => {
+    if (!validPeriod || periodStart < localDate() || overlapping || !validCount) return;
     const result = await bookingApi.previewSeries(request);
     setPreview({ requestId: bookingRequestId, preview: result });
     setChoices(Object.fromEntries(result.occurrences.map(o => [keyOf(o.originalSlot),
@@ -105,12 +113,19 @@ function RecurringForm({operator, staffBranchId}: {operator: boolean; staffBranc
       originalEndTime: o.originalSlot.endTime, action: choice.action,
       replacement: choice.action === 'replace' ? choice.replacement : null }];
   });
-  const invalidReplacement = decisions.some(choice => choice.action === 'replace'
-    && (!choice.replacement || choice.replacement.date < periodStart || choice.replacement.date > lastReplacementDate));
+  const invalidReplacementAt = (at: number) => decisions.some(choice => choice.action === 'replace'
+    && (!choice.replacement || choice.replacement.date < periodStart || choice.replacement.date > lastReplacementDate
+      || !futureSlot(choice.replacement.date, choice.replacement.startTime, at)));
+  const invalidReplacement = invalidReplacementAt(now);
   const confirmRequestId = useRequestId({ series, decisions });
-  const canConfirm = !operator && Boolean(preview) && unresolved === 0 && kept.length > 0 && !invalidReplacement;
+  // The server rebuilds the entire preview, including omitted sessions, on confirmation.
+  const expiredAt = (at: number) => preview?.occurrences.some(row =>
+    !futureSlot(row.originalSlot.date, row.originalSlot.startTime, at));
+  const expired = expiredAt(now);
+  const canConfirm = validPeriod && validCount && !overlapping && !expired && !operator && Boolean(preview) && unresolved === 0 && kept.length > 0 && !invalidReplacement;
   const confirm = () => {
-    if (!canConfirm) return;
+    const current = Date.now();
+    if (!canConfirm || periodStart < localDate(current) || expiredAt(current) || invalidReplacementAt(current)) return;
     void save.write(async () => {
       const created = await bookingApi.confirmSeries({ ...series, bookingRequestId: confirmRequestId }, decisions);
       navigate('/recurring/' + created.seriesId, { replace: true });
@@ -155,7 +170,7 @@ function RecurringForm({operator, staffBranchId}: {operator: boolean; staffBranc
               <SelectInput label="Loại sân" value={courtTypeId} onChange={e => edit(() => setType(e.target.value))}
                 options={[...(!courtTypeId ? [{ value: '', label: 'Chọn loại sân' }] : []),
                   ...(types.data ?? []).map(t => ({ value: t.courtTypeId, label: t.name }))]} />
-              <TextInput label="Số sân mỗi buổi" type="number" min={1} max={20} value={courtCount}
+              <TextInput label="Số sân mỗi buổi" type="number" min={1} max={20} required value={courtCount}
                 onChange={e => edit(() => setCourts(e.target.value))} />
               <TextInput label="Từ ngày" type="date" min={today} max={through} value={periodStart} required
                 onChange={e => edit(() => {
@@ -164,7 +179,7 @@ function RecurringForm({operator, staffBranchId}: {operator: boolean; staffBranc
                   if (start && periodEnd < start) setEndDate(start);
                   else if (start && periodEnd > plusOneMonth(start)) setEndDate(plusOneMonth(start));
                 })} />
-              <TextInput label="Đến ngày" type="date" min={periodStart} max={periodStart ? plusOneMonth(periodStart) : undefined}
+              <TextInput label="Đến ngày" type="date" min={periodStart > today ? periodStart : today} max={periodStart ? plusOneMonth(periodStart) : undefined}
                 value={periodEnd} onChange={e => edit(() => setEndDate(e.target.value))} hint="Tối đa 1 tháng" required />
             </div>
             {!selectedBranch && <InlineBanner tone="warning" title="Chi nhánh đã chọn không khả dụng" description="Vui lòng chọn lại chi nhánh." />}
@@ -200,12 +215,16 @@ function RecurringForm({operator, staffBranchId}: {operator: boolean; staffBranc
               </div>
             </div>
 
+            {!validPeriod && <p role="alert">Chọn ngày bắt đầu từ hôm nay và ngày kết thúc trong vòng một tháng.</p>}
+            {overlapping && <p role="alert">Các khung giờ cùng thứ không được trùng nhau.</p>}
+            {expired && <p role="alert">Có buổi đã bắt đầu. Hãy kiểm tra lại lịch.</p>}
+            {invalidReplacement && <p role="alert">Chọn giờ thay thế chưa qua trong kỳ đặt sân.</p>}
             <Notice error={check.error} />
             <div className="pt-2 border-t border-line flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs text-ink-secondary num-tabular">
                 Đang chọn <strong className="text-ink">{slots.length}</strong> khung giờ/tuần
               </span>
-              <Button type="submit" size="lg" loading={check.pending} leftIcon={<Search size={16} />} disabled={!branchId || !courtTypeId}>
+              <Button type="submit" size="lg" loading={check.pending} leftIcon={<Search size={16} />} disabled={!branchId || !courtTypeId || !validPeriod || !validCount || overlapping}>
                 Kiểm tra lịch
               </Button>
             </div>
@@ -235,7 +254,7 @@ function RecurringForm({operator, staffBranchId}: {operator: boolean; staffBranc
 
               <Table headings={['Buổi', 'Tình trạng', 'Giá', 'Lựa chọn']}>
                 {preview.occurrences.map(o => <PreviewRow key={keyOf(o.originalSlot)} row={o} choice={choices[keyOf(o.originalSlot)]}
-                  earliest={periodStart} latest={lastReplacementDate}
+                  earliest={periodStart > today ? periodStart : today} latest={lastReplacementDate}
                   onChange={c => setChoices(all => ({ ...all, [keyOf(o.originalSlot)]: c }))} />)}
               </Table>
 
@@ -365,7 +384,7 @@ function PreviewRow({ row, choice, earliest, latest, onChange }: {
           <select aria-label="Giờ bắt đầu thay thế" className="h-9 rounded-control border border-line px-2 text-sm" value={r.startTime}
             onChange={e => onChange({ ...c, replacement: { ...r, startTime: e.target.value,
               endTime: addMinutes(e.target.value, duration) } })}>
-            {bookingStartTimes.filter(time => bookingDurations(time).includes(duration)).map(t => <option key={t}>{t}</option>)}
+            {bookingStartTimes.filter(time => bookingDurations(time).includes(duration)).map(t => <option key={t} disabled={!futureSlot(r.date, t)}>{t}</option>)}
           </select>
           <span className="text-sm text-ink-secondary">→ {r.endTime}</span>
         </>}
